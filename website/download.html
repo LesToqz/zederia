@@ -58,6 +58,7 @@
             </a>
             <a class="btn btn-ghost" data-release="notes" data-attr="href" href="https://github.com/LesToqz/zederia/releases/tag/v1.0.1">Release notes</a>
           </div>
+          <p class="warn" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><strong>Not code-signed.</strong> Windows may say “Windows protected your PC”: click <em>More info</em>, then <em>Run anyway</em>. <a href="#not-signed">Learn more</a></span></p>
           <div class="checksum">
             <span class="label">SHA-256</span>
             <code id="sha256" data-release="sha256">61fdf7c0b1aa5d597d8434a5829de045655224c9dcc5ff90b53296318ce166de</code>
@@ -93,6 +94,38 @@
             </tbody>
           </table>
           <p class="caption">Hosts find the plug-ins in these standard folders, with no extra search folder to add.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="not-signed" aria-labelledby="not-signed-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Not code-signed</p>
+          <h2 id="not-signed-title">Why Windows warns you about the installer</h2>
+          <p>“Windows protected your PC” means Windows does not recognise the installer yet. It is not a virus alert.</p>
+        </div>
+        <div class="grid-2">
+          <div class="card block">
+            <h3>What the message means</h3>
+            <p>Microsoft Defender SmartScreen looks at who signed an app and how many people have run it. A new installer with no signature is unknown to it, so it asks you to confirm. The message says <em>unrecognized app</em>, not that a threat was found.</p>
+          </div>
+          <div class="card block">
+            <h3>Why the installer is not signed</h3>
+            <p>Signing needs a code-signing certificate, which costs money every year. Zederia is free and no certificate has been bought yet, so Windows shows <em>Unknown publisher</em> instead of a name.</p>
+          </div>
+          <div class="card block">
+            <h3>How to continue</h3>
+            <p>Click <em>More info</em>, check that the app is <code data-release="file">ZederiaSetup-1.0.1.exe</code>, then click <em>Run anyway</em>. If Smart App Control is on in Windows 11, there is no Run anyway: it blocks every unsigned installer.</p>
+          </div>
+          <div class="card block">
+            <h3>How to check the file yourself</h3>
+            <ul class="facts">
+              <li>Download it only from this page or the <a href="https://github.com/LesToqz/zederia/releases">GitHub releases page</a>.</li>
+              <li>In PowerShell, <code>Get-FileHash</code> must print the SHA-256 shown at the top of this page.</li>
+              <li>The <a href="https://github.com/LesToqz/zederia">source code</a> is public: read it, or build the installer from it yourself.</li>
+            </ul>
+          </div>
         </div>
       </div>
     </section>

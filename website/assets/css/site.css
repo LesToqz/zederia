@@ -375,6 +375,8 @@ h3 .badge { position: relative; top: -2px; }
 .block { padding: 32px; }
 .block h2 { font-size: 1.35rem; margin-bottom: 14px; }
 .block > p + p { margin-top: 12px; }
+.block h3 { margin-bottom: 10px; }
+.block h3 + .facts { margin-top: 0; }
 
 .steps { counter-reset: step; margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 22px; }
 .steps li { counter-increment: step; position: relative; padding-left: 52px; }
@@ -401,6 +403,23 @@ h3 .badge { position: relative; top: -2px; }
   font-size: 0.95rem;
 }
 .note strong { color: var(--text); }
+
+/* The unsigned-installer warning, beside every button that leads to the installer. */
+.warn {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin: 0; padding: 11px 16px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(242, 165, 65, 0.5);
+  background: rgba(242, 165, 65, 0.11);
+  color: var(--text-dim);
+  font-size: 0.92rem; line-height: 1.5; text-align: left;
+}
+.warn svg { width: 18px; height: 18px; flex: none; margin-top: 2px; color: #f2a541; }
+.warn strong { color: #f7c27a; font-weight: 600; }
+.warn em { font-style: normal; color: var(--text); font-weight: 600; }
+.warn a { font-weight: 600; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.hero .warn { display: inline-flex; margin-top: 20px; }
+.release .warn { grid-column: 1 / -1; }
 
 .repo { margin-top: 44px; padding: 32px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px 28px; align-items: center; }
 .repo-icon { width: 56px; height: 56px; color: var(--text); }

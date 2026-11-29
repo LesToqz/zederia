@@ -14,6 +14,10 @@
 
 <p align="center">Zederia 1.0.1 · <a href="https://github.com/LesToqz/zederia/releases/tag/v1.0.1">Release notes</a> · <a href="https://github.com/LesToqz/zederia/releases">All versions</a></p>
 
+> [!WARNING]
+> **Not code-signed.** Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
+> [Learn more](https://lestoqz.github.io/zederia/download.html#not-signed): why Windows shows this, and how to check the file.
+
 <h3 align="center">A wavetable synthesizer for Windows, with a bridge for AI agents</h3>
 
 <p align="center"><b>VST3 · CLAP · Standalone · MCP server for Claude Code, Codex and Antigravity</b></p>
