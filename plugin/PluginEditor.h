@@ -43,6 +43,7 @@ public:
     void showPage(int page);
     int currentPage() const { return current_; }
     zui::Page& page(int page); // built on first use
+    bool pageMade(int page) const { return page >= 0 && page < NumPages && pages_[static_cast<std::size_t>(page)] != nullptr; }
     bool revealModule(const juce::String& module);
     bool revealParam(int index);
     void setScalePercent(int percent);
@@ -97,7 +98,7 @@ private:
     class Root;
     void paintFrame(juce::Graphics& g);  // the chassis, and the header (cached) under the header's parts
     void paintHeader(juce::Graphics& g); // the header plate and the logo
-    zui::CachedDrawing frameCache_;
+    zui::CachedDrawing frameCache_{zui::CachedDrawing::Keep::Shared};
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void tickTree(juce::Component& c, std::vector<juce::Rectangle<int>>& dirty);
@@ -121,6 +122,10 @@ private:
     zui::Button simpleButton_{"Simple"}, mapButton_{"Mod map", zui::Glyph::Map}, findButton_{"Find", zui::Glyph::Search},
         prefsButton_{"", zui::Glyph::Gear};
     std::array<std::unique_ptr<zui::Page>, NumPages> pages_;
+    // The saved state of pages not made yet (JSON text): a page is made when it is first shown and
+    // then takes its state, so opening the window never builds pages nobody looks at (the LIBRARY
+    // page reads the preset folders).
+    std::array<std::string, NumPages> pendingStates_;
     int current_ = Synth;
     std::unique_ptr<zui::ModDock> dock_;
     std::unique_ptr<zui::KeyboardLayer> keys_;

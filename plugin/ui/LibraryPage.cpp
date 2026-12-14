@@ -64,6 +64,12 @@ bool inUserPresets(const juce::String& path) {
     return path.upToFirstOccurrenceOf("/", false, false).equalsIgnoreCase(LibraryPage::userPresetsName());
 }
 
+// Factory favourites are kept in the preferences by path. Earlier versions wrote some of those
+// paths with a '/' in them ("C:\ProgramData\Zederia/Factory\..."), so they are compared as files.
+juce::String fileKey(const juce::String& path) {
+    return (juce::File::isAbsolutePath(path) ? juce::File(path).getFullPathName() : path).toLowerCase();
+}
+
 } // namespace
 
 // --- Folders -------------------------------------------------------------------------------------------
@@ -321,8 +327,11 @@ void LibraryPage::rescan() {
     const auto library = ctx_.processor.library();
     const std::string user = library.userDir().empty() ? ctx_.prefs.userContentFolder().getFullPathName().toStdString() : library.userDir();
     presets_ = zed::scanPresets(library.factoryDir(), user, &problems_);
-    for (auto& p : presets_) // favourites of factory presets live in the preferences
-        if (p.factory && ctx_.prefs.factoryFavourites.contains(str(p.path)))
+    std::set<juce::String> favourites; // favourites of factory presets live in the preferences
+    for (const auto& f : ctx_.prefs.factoryFavourites)
+        favourites.insert(fileKey(f));
+    for (auto& p : presets_)
+        if (p.factory && favourites.count(fileKey(str(p.path))) > 0)
             p.meta.favourite = true;
     // The tree: the folders on disk (empty ones too) and the folders the presets are in (factory
     // presets of a kind share the folder of that kind).
@@ -796,10 +805,13 @@ int LibraryPage::setFavourite(bool favourite) {
     for (const int r : selectedRows()) {
         const auto& p = result(r);
         if (p.factory) {
+            auto& list = ctx_.prefs.factoryFavourites;
+            const juce::String key = fileKey(str(p.path));
+            for (int i = list.size(); --i >= 0;) // every spelling of this file
+                if (fileKey(list[i]) == key)
+                    list.remove(i);
             if (favourite)
-                ctx_.prefs.factoryFavourites.addIfNotAlreadyThere(str(p.path));
-            else
-                ctx_.prefs.factoryFavourites.removeString(str(p.path));
+                list.add(str(p.path));
             ++n;
         } else {
             n += rewrite(p, [&](zed::PatchMeta& m) { m.favourite = favourite; }) ? 1 : 0;
@@ -855,8 +867,8 @@ bool LibraryPage::exportPack(const juce::File& file, const juce::String& name) {
 int LibraryPage::importPack(const juce::File& source, int& skipped) {
     skipped = 0;
     std::set<std::uint64_t> known;
-    for (const auto& p : presets_)
-        known.insert(p.soundHash);
+    for (const std::uint64_t sound : zed::presetSoundHashes(presets_))
+        known.insert(sound);
     // A pack becomes a folder of your own presets: User Presets/<pack name>.
     const juce::File target = presetsFolder().getChildFile(userPresetsName()).getChildFile(juce::File::createLegalFileName(source.getFileNameWithoutExtension()));
     int added = 0;

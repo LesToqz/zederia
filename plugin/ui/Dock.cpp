@@ -1097,7 +1097,7 @@ void KeyboardLayer::resized() {
 }
 
 void KeyboardLayer::paint(juce::Graphics& g) {
-    background_.draw(g, getLocalBounds(), static_cast<std::uint64_t>(piano_.getX()), true, [this](juce::Graphics& bg) {
+    background_.draw(g, *this, getLocalBounds(), static_cast<std::uint64_t>(piano_.getX()), true, [this](juce::Graphics& bg) {
         const Theme& t = theme();
         drawPanel(bg, getLocalBounds().toFloat(), t.raised);
         const auto bed = piano_.getBounds().toFloat().expanded(3.0f, 3.0f);

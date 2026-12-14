@@ -151,7 +151,7 @@ private:
     std::unique_ptr<Wheel> pitch_, mod_;
     Button octDown_{"", Glyph::Minus}, octUp_{"", Glyph::Plus}, velDown_{"", Glyph::Minus}, velUp_{"", Glyph::Plus};
     Caption octave_{"Oct 3", kTextSmall, false}, velocity_{"Vel 100", kTextSmall, false};
-    CachedDrawing background_;
+    CachedDrawing background_{CachedDrawing::Keep::Shared};
 };
 
 } // namespace zui

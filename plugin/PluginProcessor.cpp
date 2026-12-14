@@ -2,8 +2,10 @@
 
 #include "AgentLink.h"
 #include "PluginEditor.h"
+#include "Prefs.h"
 #include "ProcessorParts.h"
 #include "Session.h"
+#include "zederia/content/PresetIndex.h"
 #include "zederia/midi/MidiFile.h"
 #include "zederia/render/OfflineRenderer.h"
 #include "zederia/rt/AudioThreadGuard.h"
@@ -20,6 +22,9 @@
 #include <nlohmann/json.hpp>
 
 namespace {
+
+// Instances alive in this process: the drawings kept for the next editor go with the last one.
+std::atomic<int> liveInstances{0};
 
 // Plug-in state in a host project (plan 5.6): a small header followed by the deflated payload.
 // Version 1: the patch JSON. Version 2: the patch JSON, a zero byte, then the instrument's own
@@ -138,6 +143,10 @@ ZederiaProcessor::ZederiaProcessor()
     midiThruIndex_ = reg.indexOf("global.midi_thru");
     locked_.assign(static_cast<std::size_t>(reg.size()), false);
     keyboard_.addListener(this);
+    liveInstances.fetch_add(1);
+    // What the preset scans read is kept beside the settings, so a new session's LIBRARY page reads
+    // only the presets that changed since the last one.
+    zed::setPresetIndexFile(Prefs::file().getSiblingFile("PresetIndex.json").getFullPathName().toStdString());
     tableBuilder_ = std::make_unique<TableBuilder>(*this);
     session_ = std::make_unique<Session>(*this);
     session_->startWithDefault(); // yours, the factory's, or the built-in init sound
@@ -159,12 +168,17 @@ ZederiaProcessor::ZederiaProcessor()
 }
 
 ZederiaProcessor::~ZederiaProcessor() {
+    stopWarming_.store(true); // the preset reader stops after the file it is on
+    if (presetWarmer_.joinable())
+        presetWarmer_.join();
     stopTimer();
     agentLink_.reset(); // closes the pipe and removes the discovery file before anything it uses goes
     session_.reset();
     tableBuilder_.reset(); // stops its thread before anything it touches goes away
     keyboard_.removeListener(this);
     cancelPendingUpdate();
+    if (liveInstances.fetch_sub(1) == 1) // the last instance: no editor will open again to use them
+        zui::CachedDrawing::clearShared();
 }
 
 void ZederiaProcessor::prepareToPlay(double sampleRate, int) {
@@ -563,6 +577,22 @@ void ZederiaProcessor::setContentFolders(const std::string& factoryDir, const st
 zed::ContentLibrary ZederiaProcessor::library() const {
     const juce::ScopedLock lock(documentLock_);
     return library_;
+}
+
+void ZederiaProcessor::warmPresetIndex(const std::string& userDir) {
+    if (warming_.load())
+        return;
+    if (presetWarmer_.joinable())
+        presetWarmer_.join(); // the last one has finished
+    warming_.store(true);
+    try {
+        presetWarmer_ = std::thread([this, factory = library().factoryDir(), userDir] {
+            zed::warmPresetIndex(factory, userDir, stopWarming_);
+            warming_.store(false);
+        });
+    } catch (...) {
+        warming_.store(false); // no thread to be had: the library reads the folders when it opens
+    }
 }
 
 std::string ZederiaProcessor::setTableReference(int osc, const std::string& reference) {

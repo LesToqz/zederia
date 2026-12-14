@@ -19,8 +19,6 @@ juce::Image softwareImage(int w, int h) {
     return juce::Image(juce::Image::ARGB, juce::jmax(1, w), juce::jmax(1, h), true, juce::SoftwareImageType());
 }
 
-float physicalScale(juce::Graphics& g) { return juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor()); }
-
 // Quarter-cycle divisions and a stronger zero baseline keep the phase and sign of a cycle visible.
 void drawScopeGrid(juce::Graphics& g, juce::Rectangle<float> plot) {
     const auto& t = theme();
@@ -261,15 +259,15 @@ void WavetableView::updateViewButton() {
 }
 
 void WavetableView::resized() {
-    cache_ = {};
+    surface_.clear();
     viewButton_.setBounds(getLocalBounds().reduced(5, 4).removeFromTop(18).removeFromLeft(34));
 }
 
 void WavetableView::setOsc(int osc) {
     osc_ = osc;
     bindParams();
-    cache_ = {};
-    cachedTable_ = nullptr;
+    surface_.clear();
+    surfaceShown_ = false;
     warpKey_ = 0;
     updateViewButton();
     repaint();
@@ -301,7 +299,7 @@ bool WavetableView::tick() {
     }
     if (!show3d || classic) {
         whole = oscCycle(ctx_, osc_, cycle_, warpKey_) || whole || moved || captionChanged;
-    } else if (moved && !whole && cache_.isValid() && table != nullptr && litDrawn_.size() == static_cast<std::size_t>(kLitPoints + 1)) {
+    } else if (moved && !whole && surfaceShown_ && table != nullptr && litDrawn_.size() == static_cast<std::size_t>(kLitPoints + 1)) {
         // Only the lit line moved: repaint the band where it was and where it goes. (Narrow slices
         // along the line repaint fewer pixels but cost more: every drawing call then works
         // through each slice.)
@@ -342,15 +340,7 @@ std::vector<juce::Point<float>> WavetableView::litPoints(const zed::TableData& t
 // The table's surface, drawn once into an opaque image at the display's pixel density (the
 // background and frame included), so a frame of animation is one plain copy plus the lit line.
 // On: warm layers that fade towards the back. Off: the same layers in thin graphite.
-void WavetableView::build3d(juce::Rectangle<int> size, bool active) {
-    const auto table = ctx_.processor.engine().table(osc_);
-    cachedTable_ = table.get();
-    cachedTheme_ = theme().name;
-    cacheActive_ = active;
-    const float scale = static_cast<float>(size.getWidth()) / static_cast<float>(juce::jmax(1, getWidth()));
-    cache_ = juce::Image(juce::Image::RGB, juce::jmax(1, size.getWidth()), juce::jmax(1, size.getHeight()), true, juce::SoftwareImageType());
-    juce::Graphics g(cache_);
-    g.addTransform(juce::AffineTransform::scale(scale));
+void WavetableView::paintSurface(juce::Graphics& g, const zed::TableData* table, bool active) const {
     const Theme& t = theme();
     g.fillAll(t.bg);
     drawWell(g, getLocalBounds().toFloat());
@@ -417,17 +407,16 @@ void WavetableView::draw(juce::Graphics& g) {
     const bool classicNow = classic();
     const bool active = oscOn();
     activeShown_ = active;
-    if (!show3d || classicNow) {
+    surfaceShown_ = show3d && !classicNow;
+    if (!surfaceShown_) {
         g.fillAll(t.bg); // opaque: the corners outside the rounded well
         drawWell(g, area);
         drawCycle(g, plot_, active);
     } else {
-        const float scale = physicalScale(g);
-        const auto size = juce::Rectangle<int>(juce::roundToInt(area.getWidth() * scale), juce::roundToInt(area.getHeight() * scale));
         const auto table = ctx_.processor.engine().table(osc_);
-        if (!cache_.isValid() || cache_.getBounds() != size || table.get() != cachedTable_ || cachedTheme_ != t.name || cacheActive_ != active)
-            build3d(size, active);
-        g.drawImage(cache_, area); // one pixel of the image per pixel of the display: a plain copy
+        // Named by the table's contents (its hash), never by its address, which a later table may reuse.
+        const std::uint64_t key = (table != nullptr ? table->hash() * 4u + 2u : 0u) + (active ? 1u : 0u);
+        surface_.draw(g, *this, getLocalBounds(), key, true, [&](juce::Graphics& sg) { paintSurface(sg, table.get(), active); });
         // The playing position across the surface: crisp and white while the oscillator sounds, a
         // thin graphite line while it is off.
         if (table != nullptr) {
@@ -565,7 +554,7 @@ void FilterResponseView::draw(juce::Graphics& g) {
     const double cutoff = ctx_.processor.plainValue(idx("filter" + juce::String(slot_ + 1) + ".cutoff"));
     const std::uint64_t key = mix(zed::fnv1a(still_.data(), still_.size() * sizeof(float),
                                          static_cast<std::uint64_t>(slot_ * 4 + (showPhase ? 2 : 0) + (on_[slot_] ? 1 : 0))), cutoff);
-    staticLayer_.draw(g, getLocalBounds(), key, true, [&](juce::Graphics& sg) {
+    staticLayer_.draw(g, *this, getLocalBounds(), key, true, [&](juce::Graphics& sg) {
         sg.fillAll(t.panel); // the corners outside the rounded well
         drawWell(sg, area);
         drawFrequencyAxis(sg, plot);
@@ -859,7 +848,7 @@ void SpectrumView::draw(juce::Graphics& g) {
     const Theme& t = theme();
     const auto area = getLocalBounds().toFloat();
     const auto plot = area.reduced(8.0f).withTrimmedLeft(28.0f).withTrimmedBottom(12.0f);
-    axes_.draw(g, getLocalBounds(), 0, true, [&](juce::Graphics& sg) {
+    axes_.draw(g, *this, getLocalBounds(), 0, true, [&](juce::Graphics& sg) {
         drawWell(sg, area);
         drawFrequencyAxis(sg, plot);
         drawText(sg, "dBFS", {2.0f, 3.0f, plot.getX() - 6.0f, 15.0f}, kTextSmall, t.textDim, juce::Justification::centredRight);

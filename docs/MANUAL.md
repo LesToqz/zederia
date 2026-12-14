@@ -286,7 +286,7 @@ preset, Offline quality, the default author for saved presets, Content folder, a
 | Your wavetables, textures, shapes, clips, effect racks | `Documents\Zederia\Wavetables`, `Textures`, `Shapes`, `Clips`, `Racks` |
 | Renders and packs from agents | `Documents\Zederia\Renders`, `Documents\Zederia\Packs` |
 | Factory content (read-only) | `%PROGRAMDATA%\Zederia\Factory` |
-| Settings, agent permissions | `%APPDATA%\Zederia` |
+| Settings, agent permissions, what the library read of the preset folders (`PresetIndex.json`) | `%APPDATA%\Zederia` |
 | Agent link discovery files | `%LOCALAPPDATA%\Zederia\link` |
 
 The Content folder preference moves `Documents\Zederia` elsewhere. Presets are JSON documents

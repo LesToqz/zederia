@@ -19,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <nlohmann/json.hpp>
 
 using namespace zed;
 using Catch::Approx;
@@ -520,6 +521,168 @@ TEST_CASE("editing: the installer's copies of the factory presets in Documents a
     for (const auto& p : presets)
         if (!p.factory)
             CHECK(p.folder == "Bass");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST_CASE("editing: a preset scan reads a file again only when it changes, and lists copies changed in text once", "[editing][library]") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("zederia_test_rescan_" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path factory = root / "Factory", user = root / "Documents";
+    const auto write = [&](const fs::path& base, const std::string& rel, const Patch& patch) {
+        const fs::path file = base / "Presets" / rel;
+        fs::create_directories(file.parent_path());
+        std::string error;
+        const std::string text = savePatch(patch);
+        REQUIRE(writeFile(file.string(), std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error));
+    };
+    const auto names = [](const std::vector<PresetInfo>& presets) {
+        std::vector<std::string> out;
+        for (const auto& p : presets)
+            out.push_back(p.meta.name + (p.factory ? " (factory)" : ""));
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    Patch bass;
+    bass.meta.name = "Deep Bass";
+    bass.set(idx("filter1.cutoff"), 300.0);
+    Patch lead;
+    lead.meta.name = "Lead One";
+    lead.set(idx("filter1.cutoff"), 6000.0);
+    write(factory, "Bass/Deep Bass.zpreset", bass);
+    write(user, "Bass/Deep Bass.zpreset", bass); // the installer's copy
+    write(user, "Mine/Lead One.zpreset", lead);
+    // Folders spelled with '/' as the standard folders are ("C:\ProgramData\Zederia/Factory").
+    const std::string factoryDir = factory.parent_path().string() + "/" + factory.filename().string();
+    const std::string userDir = user.parent_path().string() + "/" + user.filename().string();
+
+    auto presets = scanPresets(factoryDir, userDir);
+    CHECK(names(presets) == std::vector<std::string>{"Deep Bass (factory)", "Lead One"});
+    for (const auto& p : presets) {
+        CHECK(p.path == fs::path(p.path).make_preferred().string()); // one spelling: the platform's separators
+        CHECK(fs::exists(p.path));
+    }
+    // A file written again is read again; the others come from what the last scan read.
+    lead.meta.name = "Lead Two";
+    write(user, "Mine/Lead One.zpreset", lead);
+    presets = scanPresets(factoryDir, userDir);
+    CHECK(names(presets) == std::vector<std::string>{"Deep Bass (factory)", "Lead Two"});
+    // The copy of a factory preset changed only in its text (a rating): still the factory preset.
+    Patch rated = bass;
+    rated.meta.rating = 4;
+    write(user, "Bass/Deep Bass.zpreset", rated);
+    presets = scanPresets(factoryDir, userDir);
+    CHECK(names(presets) == std::vector<std::string>{"Deep Bass (factory)", "Lead Two"});
+    // Changed in its sound: the user's own now.
+    Patch louder = bass;
+    louder.set(idx("filter1.cutoff"), 900.0);
+    write(user, "Bass/Deep Bass.zpreset", louder);
+    presets = scanPresets(factoryDir, userDir);
+    CHECK(names(presets) == std::vector<std::string>{"Deep Bass", "Deep Bass (factory)", "Lead Two"});
+    // A file that goes is gone from the next scan; a broken one is reported.
+    fs::remove(user / "Presets" / "Mine" / "Lead One.zpreset");
+    {
+        const fs::path junk = user / "Presets" / "broken.zpreset";
+        std::string error;
+        const std::string text = "{ not a patch";
+        REQUIRE(writeFile(junk.string(), std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error));
+    }
+    std::vector<std::string> problems;
+    presets = scanPresets(factoryDir, userDir, &problems);
+    CHECK(names(presets) == std::vector<std::string>{"Deep Bass", "Deep Bass (factory)"});
+    CHECK(problems.size() == 1);
+    // Sound hashes are worked out on request, the same as the patch's own.
+    const auto sounds = presetSoundHashes(presets);
+    REQUIRE(sounds.size() == presets.size());
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        REQUIRE(readFile(presets[i].path, bytes, error));
+        const auto loaded = loadPatch(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        CHECK(sounds[i] == soundHash(loaded.patch));
+        CHECK(presetSoundHash(presets[i]) == sounds[i]);
+    }
+    CHECK(sounds[0] != sounds[1]);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST_CASE("editing: what the scans read is kept in a file, and the next session reads only presets that changed", "[editing][library]") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("zederia_test_index_file_" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path user = root / "Documents";
+    const auto write = [&](const std::string& rel, const Patch& patch) {
+        const fs::path file = user / "Presets" / rel;
+        fs::create_directories(file.parent_path());
+        std::string error;
+        const std::string text = savePatch(patch);
+        REQUIRE(writeFile(file.string(), std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error));
+    };
+    const auto names = [](const std::vector<PresetInfo>& presets) {
+        std::vector<std::string> out;
+        for (const auto& p : presets)
+            out.push_back(p.meta.name);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    Patch warm;
+    warm.meta.name = "Warm Pad";
+    warm.meta.tags = {"warm"};
+    Patch sharp;
+    sharp.meta.name = "Sharp Lead";
+    sharp.set(idx("filter1.cutoff"), 7000.0);
+    write("Pads/Warm.zpreset", warm);
+    write("Leads/Sharp.zpreset", sharp);
+    // Written an hour ago: what is read of them can be kept (a file written just before it is read
+    // is read again next time, since a second write in the same clock tick would not show).
+    for (const auto& entry : fs::recursive_directory_iterator(user))
+        if (entry.is_regular_file())
+            fs::last_write_time(entry.path(), fs::file_time_type::clock::now() - std::chrono::hours(1));
+    const fs::path index = root / "PresetIndex.json", other = root / "Other.json";
+    setPresetIndexFile(index.string());
+    auto presets = scanPresets("", user.string());
+    CHECK(names(presets) == std::vector<std::string>{"Sharp Lead", "Warm Pad"});
+    REQUIRE(fs::exists(index));
+
+    // A new session takes the names from the file without reading the presets: a name changed in
+    // the file alone shows.
+    {
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        REQUIRE(readFile(index.string(), bytes, error));
+        auto doc = nlohmann::json::parse(bytes.begin(), bytes.end());
+        int edited = 0;
+        for (auto& [path, entry] : doc.at("files").items())
+            if (entry.contains("meta") && entry["meta"]["name"] == "Warm Pad") {
+                entry["meta"]["name"] = "Warm Pad (kept)";
+                ++edited;
+            }
+        REQUIRE(edited == 1);
+        const std::string text = doc.dump();
+        REQUIRE(writeFile(index.string(), std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error));
+    }
+    setPresetIndexFile(other.string()); // forgets this session's reading
+    setPresetIndexFile(index.string()); // and starts again from the file, as a new session does
+    presets = scanPresets("", user.string());
+    CHECK(names(presets) == std::vector<std::string>{"Sharp Lead", "Warm Pad (kept)"});
+    // A preset written since is read from its file.
+    sharp.meta.name = "Sharper Lead";
+    write("Leads/Sharp.zpreset", sharp);
+    presets = scanPresets("", user.string());
+    CHECK(names(presets) == std::vector<std::string>{"Sharper Lead", "Warm Pad (kept)"});
+    // A damaged file is ignored: everything is read from the presets again.
+    {
+        const std::string text = "{ \"format\": \"zederia.preset-index\", \"version\": 1, \"files\": { \"x\": 3 } ";
+        std::string error;
+        REQUIRE(writeFile(index.string(), std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error));
+    }
+    setPresetIndexFile(other.string());
+    setPresetIndexFile(index.string());
+    presets = scanPresets("", user.string());
+    CHECK(names(presets) == std::vector<std::string>{"Sharper Lead", "Warm Pad"});
+    setPresetIndexFile("");
     std::error_code ec;
     fs::remove_all(root, ec);
 }
