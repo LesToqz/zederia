@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Zederia VERSION 1.0.1 LANGUAGES C CXX)
+project(Zederia VERSION 1.0.2 LANGUAGES C CXX)
 # The release is the project version plus this suffix ("-rc1": the first release candidate; "" for the release).
 # Binaries carry the numeric version in their version resources and the full one in their text.
 set(ZED_VERSION_SUFFIX "")
