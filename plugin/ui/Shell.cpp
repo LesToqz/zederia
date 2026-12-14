@@ -50,7 +50,7 @@ bool Nameplate::tick() {
 void Nameplate::draw(juce::Graphics& g) {
     const auto bounds = getLocalBounds();
     const auto& t = theme();
-    plate_.draw(g, bounds, 0, true, [&](juce::Graphics& pg) {
+    plate_.draw(g, *this, bounds, 0, true, [&](juce::Graphics& pg) {
         drawPanel(pg, bounds.toFloat(), t.bg);
         // The wordmark: the Z mark (plugin/brand/zederia-mark.svg), then six engraved letters drawn
         // as strokes. The mark is fitted to the inked capitals (brand::markBesideLetters) and the

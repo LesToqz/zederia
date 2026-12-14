@@ -140,6 +140,9 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     loadUiState(); // sets the page and the size
     ctx_.refresh();
     startTimerHz(ctx_.prefs.frameCap);
+    // The preset folders are read in the background while the window opens: the LIBRARY page, the
+    // preset arrows and the palette then find them read.
+    processor_.warmPresetIndex(ctx_.userFolder().getFullPathName().toStdString());
 }
 
 ZederiaEditor::~ZederiaEditor() {
@@ -172,7 +175,7 @@ void ZederiaEditor::paintFrame(juce::Graphics& g) {
     const auto area = juce::Rectangle<int>(0, 0, kBaseWidth, kHeaderHeight);
     const auto window = topBar_ != nullptr ? topBar_->presetWindow() + topBar_->getPosition() : juce::Rectangle<int>();
     if (g.clipRegionIntersects(area))
-        frameCache_.draw(g, area, static_cast<std::uint64_t>(window.getX()) << 32 | static_cast<std::uint64_t>(window.getRight()), true,
+        frameCache_.draw(g, *this, area, static_cast<std::uint64_t>(window.getX()) << 32 | static_cast<std::uint64_t>(window.getRight()), true,
                          [this, window](juce::Graphics& hg) {
                              paintHeader(hg);
                              if (!window.isEmpty())
@@ -355,6 +358,15 @@ Page& ZederiaEditor::page(int id) {
         slot->toBehind(&modMap_);
         slot->setBounds(pageArea());
         slot->applySimpleView();
+        if (auto& pending = pendingStates_[static_cast<std::size_t>(id)]; !pending.empty()) {
+            const std::string text = std::exchange(pending, {});
+            try {
+                const auto state = nlohmann::json::parse(text);
+                if (state.is_object())
+                    slot->loadState(state);
+            } catch (const std::exception&) {
+            }
+        }
     }
     return *slot;
 }
@@ -1077,12 +1089,19 @@ void ZederiaEditor::saveUiState() {
     state["selected_source"] = ctx_.selectedSource.toStdString();
     state["modulator"] = dock_->selected().toStdString();
     nlohmann::json pages = nlohmann::json::object();
-    for (int i = 0; i < NumPages; ++i)
-        if (pages_[static_cast<std::size_t>(i)] != nullptr) {
+    for (int i = 0; i < NumPages; ++i) {
+        const auto slot = static_cast<std::size_t>(i);
+        if (pages_[slot] != nullptr) {
             nlohmann::json s = nlohmann::json::object();
-            pages_[static_cast<std::size_t>(i)]->saveState(s);
+            pages_[slot]->saveState(s);
             pages[std::to_string(i)] = s;
+        } else if (!pendingStates_[slot].empty()) { // a page not opened this time keeps its state
+            try {
+                pages[std::to_string(i)] = nlohmann::json::parse(pendingStates_[slot]);
+            } catch (const std::exception&) {
+            }
         }
+    }
     state["pages"] = pages;
     processor_.setUiState(state.dump());
 }
@@ -1107,12 +1126,18 @@ void ZederiaEditor::loadUiState() {
     }
     setScalePercent(percent > 0 ? percent : ctx_.prefs.defaultScale); // the resize limits may already have set a size
     fitPending_ = true; // once on a screen: never larger than the screen
-    showPage(pageId);
+    // Pages already made take their state now; the others when they are first shown (page()).
+    for (auto& pending : pendingStates_)
+        pending.clear();
     if (pages.is_object())
         for (const auto& [key, value] : pages.items()) {
             const int i = std::atoi(key.c_str());
-            if (i >= 0 && i < NumPages && value.is_object())
-                page(i).loadState(value);
+            if (i < 0 || i >= NumPages || !value.is_object())
+                continue;
+            if (auto& made = pages_[static_cast<std::size_t>(i)]; made != nullptr)
+                made->loadState(value);
+            else
+                pendingStates_[static_cast<std::size_t>(i)] = value.dump();
         }
     showPage(pageId);
 }

@@ -82,7 +82,7 @@ public:
 private:
     Context& ctx_;
     int polyParam_, modeParam_, active_ = 0, polyphony_ = 16;
-    CachedDrawing plate_;
+    CachedDrawing plate_{CachedDrawing::Keep::Shared};
 };
 
 // Eight macros, visible on every page (plan 3.7): knob, editable name, drag chip.

@@ -15,18 +15,41 @@ namespace zui {
 
 // A static drawing (a panel with its grain, bevel and screws; a knob's cap) kept as an image at the
 // display's pixel density and redrawn only when its area, the theme or its key change, so a repaint
-// over it costs one copy. `paint` draws in the component's own coordinates.
+// over it costs one copy. `paint` draws in the coordinates of the Graphics given; `owner` is the
+// part this drawing is a member of, which names it.
+//
+// Hosts make a new editor each time their window opens, so a drawing that depends only on where its
+// owner sits, its area, its key and the theme can also be kept for the next editor (Keep::Shared):
+// the next window's first paint copies it instead of drawing it again. One drawing is kept per
+// place, the latest, so memory stays bounded however often a value changes, and they all go with
+// the last instance of the plug-in (clearShared). Drawings that change while sound plays (a
+// modulated knob's face) stay with their editor (Keep::Own).
+//
+// The copy normally fills `area` exactly. Blit::WholePixels instead copies the image unscaled at
+// the nearest whole pixel of the display, never resampled: text in it stays as sharp as drawn
+// directly, and the drawing as a whole may sit up to half a pixel off. For a drawing that is
+// complete in itself, with nothing drawn over it in register (a knob at rest).
 class CachedDrawing {
 public:
-    void draw(juce::Graphics& g, juce::Rectangle<int> area, std::uint64_t key, bool opaque, const std::function<void(juce::Graphics&)>& paint);
+    enum class Keep { Own, Shared };
+    enum class Blit { Fill, WholePixels };
+    explicit CachedDrawing(Keep keep = Keep::Own, Blit blit = Blit::Fill) : keep_(keep), blit_(blit) {}
+    void draw(juce::Graphics& g, const juce::Component& owner, juce::Rectangle<int> area, std::uint64_t key, bool opaque,
+              const std::function<void(juce::Graphics&)>& paint);
     void clear() { image_ = {}; }
+    // How many drawings are kept for the next editors (tests), and forgetting them.
+    static int sharedCount();
+    static void clearShared();
 
 private:
+    Keep keep_;
+    Blit blit_;
     juce::Image image_;
     juce::Rectangle<int> area_;
     std::uint64_t key_ = 0;
     juce::String theme_;
     float textScale_ = 1.0f;
+    float scale_ = 1.0f; // the display density the image was drawn for (Blit::WholePixels)
 };
 
 // --- Base -------------------------------------------------------------------------------------------
@@ -231,8 +254,12 @@ public:
 protected:
     juce::Rectangle<float> knobArea() const;
     juce::Rectangle<int> liveArea() const override { return knobArea().getSmallestIntegerContainer(); }
-    CachedDrawing cap_;  // the machined cap, which does not turn with the value
+    CachedDrawing cap_{CachedDrawing::Keep::Shared}; // the machined cap, which does not turn with the value
     CachedDrawing face_; // a modulated knob's face, under its moving live marker
+    // A knob at rest, whole: it changes only with its value and states, so it is one copy per
+    // repaint and is kept for the next editor.
+    CachedDrawing still_{CachedDrawing::Keep::Shared, CachedDrawing::Blit::WholePixels};
+    std::uint64_t faceKey() const; // everything drawFace() draws from
 };
 
 // A horizontal bar: route amounts, mixes, anything that reads better as a length.
@@ -419,7 +446,7 @@ public:
 private:
     juce::String title_;
     bool bypassShown_ = false;
-    CachedDrawing background_; // panel and plate; the card is opaque, so nothing behind it repaints
+    CachedDrawing background_{CachedDrawing::Keep::Shared}; // panel and plate; the card is opaque, so nothing behind it repaints
 };
 
 // A modulation source to drag onto any control (plan 3.7). Click selects it; hovering it lights up
@@ -450,7 +477,7 @@ public:
 
 private:
     bool open_ = false;
-    CachedDrawing body_;
+    CachedDrawing body_{CachedDrawing::Keep::Shared};
     Context& ctx_;
     juce::String source_;
     bool dragging_ = false;

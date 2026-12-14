@@ -17,6 +17,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 class ZederiaProcessor;
@@ -241,6 +242,11 @@ public:
     void stopAudition();
     bool auditioning() const { return auditionLeft_.load(std::memory_order_relaxed) > 0; }
 
+    // Reads the preset folders on a worker thread, so the LIBRARY page, the preset arrows and the
+    // command palette find them read (zed::warmPresetIndex). The editor asks for it when it opens;
+    // after the first time it costs a directory listing. Message thread.
+    void warmPresetIndex(const std::string& userDir);
+
     // The instance's interface state (open page, selections), kept in the host project.
     std::string uiState() const;
     void setUiState(std::string state);
@@ -354,6 +360,8 @@ private:
     std::atomic<double> tableLatencyMs_{0.0};
     std::unique_ptr<Session> session_;
     std::unique_ptr<AgentLink> agentLink_;
+    std::thread presetWarmer_;               // warmPresetIndex(); stopped and joined by the destructor
+    std::atomic<bool> stopWarming_{false}, warming_{false};
     bool forceAgentLink_ = false; // ZEDERIA_AGENT_LINK=1 (automated live-link tests)
     bool insideHost_ = false;
 

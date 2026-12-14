@@ -3,6 +3,9 @@
 #include "HostKeys.h"
 
 #include <cmath>
+#include <mutex>
+#include <typeinfo>
+#include <unordered_map>
 
 namespace zui {
 
@@ -714,25 +717,41 @@ juce::RectangleList<int> Knob::dirtyArea() {
     return list;
 }
 
-void Knob::draw(juce::Graphics& g) {
-    if (arcs_.empty()) {
-        drawFace(g);
-        return;
-    }
-    // A modulated knob repaints every frame for its live marker: its face is kept as an image and
-    // only the marker is drawn over it.
+std::uint64_t Knob::faceKey() const {
     std::uint64_t key = static_cast<std::uint64_t>(label_.hashCode64()) ^ (static_cast<std::uint64_t>(valueText().hashCode64()) << 1);
     const auto add = [&key](double v) { key = (key ^ std::hash<double>{}(v)) * 1099511628211ull; };
     add(norm());
-    for (const bool b : {isEnabled(), isMouseOverOrDragging(), dragging_, depthDrag_, highlighted_, dropTarget_, learning_, locked_, hasKeyboardFocus(true), bypassed_})
+    add(static_cast<double>(param_));
+    for (const bool b : {isEnabled(), isMouseOverOrDragging(), dragging_, depthDrag_, highlighted_, dropTarget_, learning_, locked_, hasKeyboardFocus(true),
+                         showsFocus(), bypassed_, small, showValue, showLabel})
         add(b ? 1.0 : 0.0);
+    for (const float f : {valueSize, labelRow, trackInset})
+        add(static_cast<double>(f));
+    add(arcs_.empty() ? live_ : -2.0); // a knob without routes draws its live marker in its face
+    if (highlighted_)
+        add(static_cast<double>(ctx_.sourceColour(ctx_.hoveredSource).getARGB()));
     for (const auto& a : arcs_) {
         add(a.low);
         add(a.high);
         add((a.muted ? 1.0 : 0.0) + (a.selected ? 2.0 : 0.0));
         add(static_cast<double>(a.colour.getARGB()));
     }
-    face_.draw(g, getLocalBounds(), key, false, [this](juce::Graphics& fg) { drawFace(fg); });
+    return key;
+}
+
+void Knob::draw(juce::Graphics& g) {
+    if (arcs_.empty()) {
+        // At rest, the whole knob is one copy, kept for the next editor too; while the pointer
+        // turns it, it is drawn as it moves.
+        if (dragging_ || depthDrag_)
+            drawFace(g);
+        else
+            still_.draw(g, *this, getLocalBounds(), faceKey(), false, [this](juce::Graphics& fg) { drawFace(fg); });
+        return;
+    }
+    // A modulated knob repaints every frame for its live marker: its face is kept as an image and
+    // only the marker is drawn over it.
+    face_.draw(g, *this, getLocalBounds(), faceKey(), false, [this](juce::Graphics& fg) { drawFace(fg); });
     drawLiveMarker(g, knobArea().getCentre(), radius());
 }
 
@@ -753,7 +772,7 @@ void Knob::drawFace(juce::Graphics& g) {
     if (t.metal > 0.0f) {
         // The bezel and stationary lighting stay cached while the pointer turns.
         const bool hot = isMouseOverOrDragging();
-        cap_.draw(g, bodyBox.expanded(2.0f, 3.0f).getSmallestIntegerContainer(), hot ? 1u : 0u, false, [&](juce::Graphics& cg) {
+        cap_.draw(g, *this, bodyBox.expanded(2.0f, 3.0f).getSmallestIntegerContainer(), hot ? 1u : 0u, false, [&](juce::Graphics& cg) {
             const auto socket = bodyBox.expanded(1.4f);
             cg.setColour(t.bg.darker(0.9f));
             cg.fillEllipse(socket.translated(0.0f, 1.0f));
@@ -1582,7 +1601,7 @@ void Card::draw(juce::Graphics& g) {
     for (const int v : {collapsed ? 1 : 0, screws ? 1 : 0, walnut ? 1 : 0, getX(), getY(), headerHeight, collapsible ? 1 : 0, powerSwitch != nullptr ? 1 : 0,
                         juce::roundToInt(right), static_cast<int>(family), bypassShown_ ? 1 : 0})
         key = key * 1099511628211ull + static_cast<std::uint64_t>(v + 1);
-    background_.draw(g, getLocalBounds(), key, true, [&](juce::Graphics& bg) {
+    background_.draw(g, *this, getLocalBounds(), key, true, [&](juce::Graphics& bg) {
         if (walnut && t.texture > 0.0f)
             drawWalnut(bg, area, -getX());
         else {
@@ -1660,7 +1679,7 @@ void DragChip::draw(juce::Graphics& g) {
     // dock shows is a seated tab, lighter and bold, with a notch towards the graph.
     const std::uint64_t key = ((static_cast<std::uint64_t>(text.hashCode64()) ^ static_cast<std::uint64_t>(c.getARGB())) << 2) | (selected ? 1u : 0u) |
                               (open_ ? 2u : 0u);
-    body_.draw(g, getLocalBounds(), key, false, [&](juce::Graphics& cg) {
+    body_.draw(g, *this, getLocalBounds(), key, false, [&](juce::Graphics& cg) {
         drawPanel(cg, area, open_ ? t.control : t.raised);
         auto inner = area.reduced(5.0f, 0.0f);
         const auto socket = inner.removeFromLeft(6.0f).withSizeKeepingCentre(6.0f, 6.0f);
@@ -1860,27 +1879,144 @@ juce::Rectangle<int> placeRow(juce::Rectangle<int> area, std::initializer_list<s
 
 // --- Cached drawing -------------------------------------------------------------------------------------
 
-void CachedDrawing::draw(juce::Graphics& g, juce::Rectangle<int> area, std::uint64_t key, bool opaque, const std::function<void(juce::Graphics&)>& paint) {
+namespace {
+
+// The drawings kept for the next editors: for each place (a part and which of its drawings), the
+// latest one and what it was drawn for. The least recently used places go first should they ever
+// hold more than about 100 MB. Message thread only, but guarded all the same.
+struct SharedDrawings {
+    struct Item {
+        juce::String name; // what the image shows: area, key, density, theme, text size
+        juce::Image image;
+        std::uint64_t used = 0;
+    };
+    std::mutex lock;
+    std::unordered_map<juce::String, Item> places;
+    std::size_t pixels = 0;
+    std::uint64_t clock = 0;
+    static constexpr std::size_t kMaxPixels = 24u * 1024u * 1024u;
+
+    static SharedDrawings& get() {
+        static SharedDrawings shared;
+        return shared;
+    }
+    static std::size_t pixelsOf(const juce::Image& image) {
+        return image.isValid() ? static_cast<std::size_t>(image.getWidth()) * static_cast<std::size_t>(image.getHeight()) : 0u;
+    }
+    juce::Image find(const juce::String& place, const juce::String& name) {
+        const std::lock_guard<std::mutex> guard(lock);
+        const auto it = places.find(place);
+        if (it == places.end() || it->second.name != name)
+            return {};
+        it->second.used = ++clock;
+        return it->second.image;
+    }
+    void keep(const juce::String& place, const juce::String& name, const juce::Image& image) {
+        const std::lock_guard<std::mutex> guard(lock);
+        auto& item = places[place];
+        pixels -= pixelsOf(item.image);
+        item.name = name;
+        item.image = image;
+        item.used = ++clock;
+        pixels += pixelsOf(image);
+        while (pixels > kMaxPixels && places.size() > 1) {
+            auto oldest = places.begin();
+            for (auto i = places.begin(); i != places.end(); ++i)
+                if (i->second.used < oldest->second.used)
+                    oldest = i;
+            pixels -= pixelsOf(oldest->second.image);
+            places.erase(oldest);
+        }
+    }
+};
+
+// Where a part sits, the same in every editor: its type, then each title and child position up to
+// the top of the window.
+juce::String placeOf(const juce::Component& c) {
+    juce::String out(typeid(c).name());
+    for (const juce::Component* p = &c; p != nullptr; p = p->getParentComponent()) {
+        out << '/' << p->getTitle();
+        if (const auto* parent = p->getParentComponent())
+            out << '#' << parent->getIndexOfChildComponent(p);
+    }
+    return out;
+}
+
+} // namespace
+
+int CachedDrawing::sharedCount() {
+    auto& shared = SharedDrawings::get();
+    const std::lock_guard<std::mutex> guard(shared.lock);
+    return static_cast<int>(shared.places.size());
+}
+
+void CachedDrawing::clearShared() {
+    auto& shared = SharedDrawings::get();
+    const std::lock_guard<std::mutex> guard(shared.lock);
+    shared.places.clear();
+    shared.pixels = 0;
+}
+
+void CachedDrawing::draw(juce::Graphics& g, const juce::Component& owner, juce::Rectangle<int> area, std::uint64_t key, bool opaque,
+                         const std::function<void(juce::Graphics&)>& paint) {
     if (area.isEmpty())
         return;
     if (AuditRecorder::active()) { // the snapshot checks see every text drawn, so nothing comes from a copy
         paint(g);
         return;
     }
-    const float scale = juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    const int w = juce::jmax(1, juce::roundToInt(static_cast<float>(area.getWidth()) * scale));
-    const int h = juce::jmax(1, juce::roundToInt(static_cast<float>(area.getHeight()) * scale));
+    const bool whole = blit_ == Blit::WholePixels;
+    const float density = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const float scale = whole ? juce::jlimit(0.25f, 8.0f, density) : juce::jmax(1.0f, density);
+    const auto pixelsFor = [&](int size) {
+        const float exact = static_cast<float>(size) * scale;
+        return juce::jmax(1, whole ? static_cast<int>(std::ceil(exact - 0.001f)) : juce::roundToInt(exact));
+    };
+    const int w = pixelsFor(area.getWidth()), h = pixelsFor(area.getHeight());
     if (!image_.isValid() || image_.getWidth() != w || image_.getHeight() != h || area != area_ || key != key_ || theme_ != theme().name ||
-        textScale_ != textScale()) {
-        image_ = juce::Image(opaque ? juce::Image::RGB : juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
-        juce::Graphics ig(image_);
-        ig.addTransform(juce::AffineTransform::translation(static_cast<float>(-area.getX()), static_cast<float>(-area.getY()))
-                            .scaled(static_cast<float>(w) / static_cast<float>(area.getWidth()), static_cast<float>(h) / static_cast<float>(area.getHeight())));
-        paint(ig);
+        textScale_ != textScale() || (whole && scale != scale_)) {
+        // A shared drawing is named by its place and by everything it depends on; an image is
+        // never drawn into once made, so editors can hold the same one.
+        // Which of the owner's drawings this is: where it sits inside the owner, the same in every
+        // instance of the owner's class. A drawing that is not part of its owner cannot be named
+        // that way and is not shared.
+        const auto offset = reinterpret_cast<const char*>(this) - reinterpret_cast<const char*>(&owner);
+        const bool shared = keep_ == Keep::Shared && offset >= 0 && offset < 65536;
+        jassert(keep_ == Keep::Own || shared); // a shared drawing must be a member of the part it names as owner
+        juce::String place, name;
+        if (shared) {
+            place << placeOf(owner) << '@' << static_cast<int>(offset);
+            name << area.toString() << '|' << juce::String(static_cast<juce::int64>(key)) << '|' << w << 'x' << h << '|' << juce::String(scale, 4) << '|'
+                 << (opaque ? 'o' : 't') << '|' << theme().name << '|' << juce::String(textScale(), 3);
+            image_ = SharedDrawings::get().find(place, name);
+        } else {
+            image_ = {};
+        }
+        if (!image_.isValid()) {
+            image_ = juce::Image(opaque ? juce::Image::RGB : juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+            {
+                juce::Graphics ig(image_);
+                const auto origin = juce::AffineTransform::translation(static_cast<float>(-area.getX()), static_cast<float>(-area.getY()));
+                ig.addTransform(whole ? origin.scaled(scale)
+                                      : origin.scaled(static_cast<float>(w) / static_cast<float>(area.getWidth()),
+                                                      static_cast<float>(h) / static_cast<float>(area.getHeight())));
+                paint(ig);
+            }
+            if (shared)
+                SharedDrawings::get().keep(place, name, image_);
+        }
         area_ = area;
         key_ = key;
         theme_ = theme().name;
         textScale_ = textScale();
+        scale_ = scale;
+    }
+    if (whole) {
+        // Unscaled, at the nearest whole pixel: a plain copy that is never resampled.
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        g.drawImageTransformed(image_, juce::AffineTransform::scale(1.0f / scale).translated(static_cast<float>(area.getX()), static_cast<float>(area.getY())));
+        return;
     }
     g.drawImage(image_, area.toFloat()); // at the display's density: one pixel of the image per pixel
 }

@@ -551,7 +551,7 @@ public:
     void draw(juce::Graphics& g) override {
         const Theme& t = theme();
         const auto area = getLocalBounds().toFloat();
-        background_.draw(g, getLocalBounds(), 0, true, [&](juce::Graphics& bg) {
+        background_.draw(g, *this, getLocalBounds(), 0, true, [&](juce::Graphics& bg) {
             bg.fillAll(t.bg);
             drawPanel(bg, area, t.panel);
             // The name plate: the effect's name, its address in the rack and its power.
@@ -649,7 +649,7 @@ private:
     std::array<int, 5> state_{};
     bool idle_ = false;
     bool onShown_ = true;
-    CachedDrawing background_;
+    CachedDrawing background_{CachedDrawing::Keep::Shared};
 };
 
 // --- The chain: the selected lane's effects as a list -----------------------------------------------

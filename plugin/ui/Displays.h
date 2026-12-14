@@ -58,7 +58,7 @@ public:
 
 private:
     void drawCycle(juce::Graphics& g, juce::Rectangle<float> area, bool active);
-    void build3d(juce::Rectangle<int> size, bool active);
+    void paintSurface(juce::Graphics& g, const zed::TableData* table, bool active) const;
     void updateViewButton();
     bool oscOn() const;
     bool classic() const;
@@ -74,15 +74,15 @@ private:
     double position_ = -1.0;
     bool classicShown_ = false;
     bool activeShown_ = true;  // the power state the display shows
-    bool cacheActive_ = true;  // the power state the 3D image was drawn for
     int captionPercent_ = -1; // the patch's position the caption shows
     std::vector<juce::Point<float>> litDrawn_; // where the lit line was last painted
     juce::RectangleList<int> dirty_;
     std::uint64_t warpKey_ = 0;
-    const zed::TableData* cachedTable_ = nullptr;
     const zed::TableData* tickedTable_ = nullptr;
-    juce::String cachedTheme_;
-    juce::Image cache_;
+    // The table's surface, by the table's contents and the power state: the same table looks the
+    // same in the next editor, so it is kept for it (CachedDrawing::Keep::Shared).
+    CachedDrawing surface_{CachedDrawing::Keep::Shared};
+    bool surfaceShown_ = false; // the last paint drew the 3D surface
     std::vector<float> cycle_;
     juce::Rectangle<float> plot_;
 };
@@ -166,7 +166,7 @@ private:
     std::vector<float> smoothed_;
     std::vector<double> responseHz_;
     std::vector<float> responseDb_;
-    CachedDrawing axes_;
+    CachedDrawing axes_{CachedDrawing::Keep::Shared};
     int quietFrames_ = 0;
 };
 
