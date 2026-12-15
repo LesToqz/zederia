@@ -35,6 +35,9 @@ struct Transport {
     bool playing = false;
     int timeSigNumerator = 4, timeSigDenominator = 4;
     double barStartPpq = 0.0; // position of a bar line (any one): bar phase is counted from it
+    // False when the host gave no tempo (the Standalone): `bpm` is then only the 120 assumed for
+    // tempo-linked times, and a clip that a key or Play starts keeps its own tempo.
+    bool tempoKnown = true;
 };
 
 struct ProcessArgs {
@@ -134,6 +137,20 @@ public:
     // --- Play (any non-audio thread) -----------------------------------------------------------
     // The arpeggiator's patterns, the chord memory and the clips of a patch (loadPatch() does this).
     void setPlayData(const Patch& patch);
+    // The clip player's transport (Play, Pause and Stop on the PLAY page). Play starts the selected
+    // clip from its beginning, or from where Pause left it, as a key at its root would, whatever
+    // the trigger and also while the player is switched off; it repeats as Loop says and otherwise
+    // ends with the clip. Pause ends its notes and keeps its place; Stop forgets the place. A key
+    // that starts the clip takes over. Any thread; the next block acts on it.
+    void playClip();
+    void pauseClip();
+    void stopClip();
+    bool clipPlaying() const noexcept; // a run that Play started goes on
+    bool clipPaused() const noexcept;  // Pause holds a place to go on from
+    // Where the clip player is in its clip, in beats from the start, as of the last block (Pause's
+    // place while paused); -1 while it plays nothing. For the piano roll's playhead: it changes
+    // nothing that plays.
+    double clipPosition() const noexcept;
 
     // --- Effects rack (any non-audio thread) --------------------------------------------------
     // Hands over the patch's rack: the effect in each slot, the slot values and the drawn curves,

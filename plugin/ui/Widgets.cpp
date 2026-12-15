@@ -1227,6 +1227,10 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         break;
     case Glyph::Play: p.addTriangle(P(0.25f, 0.15f), P(0.25f, 0.85f), P(0.85f, 0.5f)); break;
     case Glyph::Stop: p.addRectangle(x + w * 0.2f, y + h * 0.2f, w * 0.6f, h * 0.6f); break;
+    case Glyph::Pause:
+        p.addRectangle(x + w * 0.22f, y + h * 0.15f, w * 0.2f, h * 0.7f);
+        p.addRectangle(x + w * 0.58f, y + h * 0.15f, w * 0.2f, h * 0.7f);
+        break;
     case Glyph::History: {
         juce::Path c;
         c.addEllipse(x + w * 0.1f, y + h * 0.1f, w * 0.8f, h * 0.8f);
@@ -1269,6 +1273,29 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         break;
     }
     case Glyph::Check: line(0.15f, 0.55f, 0.42f, 0.8f, 0.16f); line(0.42f, 0.8f, 0.88f, 0.22f, 0.16f); break;
+    case Glyph::Expand:   // four corners pointing out
+    case Glyph::Collapse: // and in
+        for (const auto& [cx, cy] : {std::pair{0.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{1.0f, 1.0f}}) {
+            // Each corner in its own quarter, with room between them: pointing out, its point is at
+            // the box's corner and its arms run inwards; pointing in, its point faces the middle and
+            // its arms run out to the edges.
+            const float out = cx > 0.5f ? -1.0f : 1.0f, down = cy > 0.5f ? -1.0f : 1.0f;
+            const bool expand = glyph == Glyph::Expand;
+            const float px = cx > 0.5f ? (expand ? 0.9f : 0.64f) : (expand ? 0.1f : 0.36f);
+            const float py = cy > 0.5f ? (expand ? 0.9f : 0.64f) : (expand ? 0.1f : 0.36f);
+            const float arm = expand ? 0.26f : -0.26f;
+            line(px, py, px + out * arm, py, 0.13f);
+            line(px, py, px, py + down * arm, 0.13f);
+        }
+        break;
+    case Glyph::Export: { // an open box with an arrow leaving it
+        line(0.15f, 0.45f, 0.15f, 0.88f, 0.11f);
+        line(0.15f, 0.88f, 0.85f, 0.88f, 0.11f);
+        line(0.85f, 0.88f, 0.85f, 0.45f, 0.11f);
+        line(0.5f, 0.66f, 0.5f, 0.1f, 0.12f);
+        p.addTriangle(P(0.28f, 0.3f), P(0.72f, 0.3f), P(0.5f, 0.04f));
+        break;
+    }
     // The drawing shapes, as the line each draws across a segment.
     case Glyph::ShapeLine: line(0.1f, 0.8f, 0.9f, 0.2f, 0.13f); break;
     case Glyph::ShapeFlat: line(0.1f, 0.5f, 0.9f, 0.5f, 0.13f); line(0.1f, 0.25f, 0.1f, 0.75f, 0.08f); line(0.9f, 0.25f, 0.9f, 0.75f, 0.08f); break;
@@ -1352,10 +1379,10 @@ void Button::draw(juce::Graphics& g) {
         content.removeFromLeft(5.0f);
     }
     if (glyph != Glyph::None) {
-        const float s = std::min(14.0f, area.getHeight() - 8.0f);
+        const float s = std::min(glyphSize, area.getHeight() - 8.0f);
         const auto box = text_.isEmpty() ? area.withSizeKeepingCentre(s, s)
                                          : juce::Rectangle<float>(s, s).withPosition(content.getX(), area.getCentreY() - s * 0.5f);
-        g.setColour(ink);
+        g.setColour(lampGlyph && toggled_ && isEnabled() ? t.lamp : ink);
         g.fillPath(glyphPath(glyph, box));
         if (text_.isNotEmpty())
             content.removeFromLeft(s + 5.0f);

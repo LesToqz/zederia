@@ -54,6 +54,11 @@ LRESULT CALLBACK onMouse(int code, WPARAM wParam, LPARAM lParam) {
             for (auto* w : watchers())
                 w->clicked(reinterpret_cast<const MOUSEHOOKSTRUCT*>(lParam)->hwnd);
             break;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+            for (auto* w : watchers())
+                w->wheel();
+            break;
         default:
             break;
         }
@@ -117,7 +122,10 @@ bool PresetKeys::hookKey(int virtualKey, std::int64_t flags) {
     return false;
 }
 
+void PresetKeys::setAltTap(std::function<void()> tap) { altTap_ = std::make_shared<std::function<void()>>(std::move(tap)); }
+
 void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
+    altAlone_ = false; // Alt with a click: no tap
 #ifdef _WIN32
     armed_ = ownWindow(static_cast<HWND>(nativeWindow));
 #endif
@@ -125,6 +133,29 @@ void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
 
 bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down) {
 #ifdef _WIN32
+    if (virtualKey == VK_MENU || virtualKey == VK_LMENU || virtualKey == VK_RMENU) {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (down) {
+            if (!altHeld_) { // a held key repeats its press
+                altHeld_ = altAlone_ = true;
+                altSince_ = now;
+            }
+            return false;
+        }
+        const bool tap = altHeld_ && altAlone_ && now - altSince_ < 600.0;
+        altHeld_ = altAlone_ = false;
+        // A Zederia window with the keyboard reads Alt itself (the editor's own tap).
+        if (tap && armed_ && altTap_ != nullptr && window_ != nullptr && window_->isShowing() && !ownWindow(GetFocus())) {
+            const std::weak_ptr<std::function<void()>> run = altTap_;
+            juce::MessageManager::callAsync([run] {
+                if (auto r = run.lock())
+                    (*r)();
+            });
+        }
+        return false; // Alt stays the host's
+    }
+    if (down)
+        altAlone_ = false; // another key with Alt: a shortcut, not a tap
     const int which = virtualKey == VK_UP ? 0 : virtualKey == VK_DOWN ? 1 : -1;
     if (which < 0)
         return false;

@@ -30,6 +30,11 @@ public:
     virtual void loadState(const nlohmann::json& state) { juce::ignoreUnused(state); }
     // Called when the patch changed structure (routes, rack, clips): rebuild what depends on it.
     virtual void structureChanged() {}
+    // The page covers the modulation dock and the keyboard as well (the clip player's full screen):
+    // the editor gives it their room and hides them while it shows.
+    virtual bool fullScreen() const { return false; }
+    // Escape: leaves the page's full screen; false when it was not in one.
+    virtual bool exitFullScreen() { return false; }
 
 protected:
     Context& ctx_;

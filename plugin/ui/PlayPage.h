@@ -1,14 +1,22 @@
 // The PLAY page (plan 3.9): the arpeggiator with its step lane and twelve patterns, chord memory,
 // scale lock and strum, and the clip player with a piano-roll view, MIDI file import and export.
+//
+// The clip player opens to full screen: it then covers the page, the modulation dock and the
+// keyboard, with a large piano roll that scrolls and zooms (an overview of the clip, a ruler, a
+// keyboard beside the rows, a velocity lane) and the clip's tempo, length, Play and Stop, copying
+// to the host and between slots.
 #pragma once
 
 #include "Shell.h"
+
+#include <nlohmann/json_fwd.hpp>
 
 namespace zui {
 
 class StepLane;
 class ChordEditor;
 class PianoRoll;
+class ClipNumber;
 
 class PlayPage final : public Page, public juce::FileDragAndDropTarget {
 public:
@@ -19,18 +27,37 @@ public:
     bool reveal(const juce::String& module) override;
     void structureChanged() override;
     void applySimpleView() override;
+    void saveState(nlohmann::json& state) const override;
+    void loadState(const nlohmann::json& state) override;
+
+    // Full screen: the clip player over the page, the dock and the keyboard.
+    bool fullScreen() const override { return full_; }
+    void setFullScreen(bool on);
+    bool exitFullScreen() override;
+    // The clip player's transport: Play goes on from Pause's place; Stop goes back to the start.
+    void togglePlay();
+    void stopPlay();
 
     int clipSlot() const;  // 0..7
     int patternSlot() const; // 0..11
+    // The clip in the chosen slot as the document holds it, read again only when it changed.
+    const zed::Clip& clip() const;
     juce::Component& pianoRoll();
     juce::Component& stepLane();
+    juce::Component& clipCard();
     bool importClipFile(const juce::File& file, juce::String& error);
     bool exportClipFile(const juce::File& file);
+    // The clip as a MIDI file on the system clipboard, for a host or a folder to paste (Copy to DAW).
+    bool copyClipForHost(juce::String& message);
+    // The file a clip goes out as (Drag to host, Copy to DAW): named after the clip.
+    juce::File clipFile() const;
     void mouseDrag(const juce::MouseEvent& e) override; // dragging the clip out to the host
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
+    void layoutClips(juce::Rectangle<int> body);
+
     Parts parts_;
     std::unique_ptr<Card> arp_, chords_, clips_;
     std::unique_ptr<StepLane> lane_;
@@ -38,11 +65,22 @@ private:
     std::unique_ptr<PianoRoll> roll_;
     std::vector<FlowItem> arpItems_, chordItems_, clipItems_;
     Segmented* clipTabs_ = nullptr; // the clip slot, 1 to 8
+    Segmented* trigger_ = nullptr;
     Caption* clipInfo_ = nullptr;
+    Caption* triggerCaption_ = nullptr;
+    Button *fullButton_ = nullptr, *playButton_ = nullptr, *stopButton_ = nullptr;
+    Button *importButton_ = nullptr, *exportButton_ = nullptr, *quantizeButton_ = nullptr, *clearButton_ = nullptr;
+    Button *copyHostButton_ = nullptr, *copyClipButton_ = nullptr, *pasteClipButton_ = nullptr;
+    Toggle *latch_ = nullptr, *loop_ = nullptr, *midiOut_ = nullptr, *midiThru_ = nullptr, *sync_ = nullptr;
+    ClipNumber *tempo_ = nullptr, *bars_ = nullptr;
+    std::vector<juce::Component*> fullOnly_; // parts that show in full screen only
     std::unique_ptr<juce::Component> ticker_;
-    int seenSlot_ = -1;
+    mutable zed::Clip clipCache_;
+    mutable int cacheSlot_ = -1, cacheGeneration_ = -1;
+    int seenSlot_ = -1, seenPlay_ = -1;
     juce::Component* dragButton_ = nullptr;
     bool draggingOut_ = false;
+    bool full_ = false;
 };
 
 } // namespace zui

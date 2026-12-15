@@ -67,6 +67,7 @@ std::shared_ptr<const PlayData> PlayData::fromPatch(const Patch& patch) {
                          [](const ClipNote& a, const ClipNote& b) { return a.start < b.start; });
         out.lengthBeats = std::max(clip.lengthBeats(), 1.0 / 16.0);
         out.root = clip.root;
+        out.tempo = std::clamp(clip.tempo, 20.0, 999.0);
     }
     return data;
 }
@@ -104,6 +105,9 @@ void Player::reset(std::uint64_t seed) {
     clipKeysDown_ = 0;
     std::fill(std::begin(clipKeys_), std::end(clipKeys_), std::uint8_t{0});
     transportWasPlaying_ = false;
+    runTempo_ = -1.0;
+    previewing_ = paused_ = false;
+    clipBeatShown_ = -1.0;
 }
 
 std::uint32_t Player::random() noexcept {
@@ -504,35 +508,52 @@ void Player::runArp(const Transport& transport, std::int64_t a, std::int64_t b) 
 
 // --- Clip player -------------------------------------------------------------------------------------
 
+// The tempo of a run that a key or Play started: the host's when the clip follows it and the host
+// has one, otherwise the clip's own.
+double Player::clipTempo(const Transport& transport, const PlayData::ClipData& clip) const noexcept {
+    return std::max(s_.clipSync && transport.tempoKnown ? transport.bpm : clip.tempo, 1.0);
+}
+
 void Player::runClip(const Transport& transport, std::int64_t a, std::int64_t b) noexcept {
-    if (!s_.clipOn)
+    // Play's run plays whatever the trigger, and while the player is off.
+    const bool fromStart = previewing_ || s_.clipFromKey;
+    if (!s_.clipOn && !previewing_)
         return;
     const auto& clip = data_->clips[std::clamp(s_.clipSlot, 0, kNumClips - 1)];
-    if (clip.notes.empty())
-        return;
-    const double samplesPerBeat = 60.0 / std::max(transport.bpm, 1.0) * sampleRate_;
     const double length = clip.lengthBeats;
-    double beatA = 0.0, beatB = 0.0;
+    double samplesPerBeat = 0.0, beatA = 0.0, beatB = 0.0;
     std::int64_t origin = 0; // the absolute sample where clip beat 0 of the current pass is
     int transpose = 0;
-    if (s_.clipFromKey) {
+    if (fromStart) {
         if (!clipRunning_)
             return;
+        const double tempo = clipTempo(transport, clip);
+        if (runTempo_ > 0.0 && tempo != runTempo_) {
+            // The tempo changed (a new BPM, the host's tempo, another slot): the run carries on
+            // from the beat it has reached. Tempo stays put within a block, so this is its start.
+            const double reached = static_cast<double>(now_ - clipStart_) * runTempo_ / (60.0 * sampleRate_);
+            clipStart_ = now_ - static_cast<std::int64_t>(std::llround(reached * 60.0 / tempo * sampleRate_));
+        }
+        runTempo_ = tempo;
+        samplesPerBeat = 60.0 / tempo * sampleRate_;
         beatA = static_cast<double>(a - clipStart_) / samplesPerBeat;
         beatB = static_cast<double>(b - clipStart_) / samplesPerBeat;
         origin = clipStart_;
         transpose = clipTranspose_;
         if (!s_.clipLoop && beatA >= length) {
-            clipRunning_ = false;
+            clipRunning_ = previewing_ = false;
             return;
         }
     } else {
         if (!transport.playing)
             return;
+        samplesPerBeat = 60.0 / std::max(transport.bpm, 1.0) * sampleRate_;
         beatA = transport.ppqPosition + static_cast<double>(a - now_) / samplesPerBeat;
         beatB = transport.ppqPosition + static_cast<double>(b - now_) / samplesPerBeat;
         origin = now_ - static_cast<std::int64_t>(std::llround(transport.ppqPosition * samplesPerBeat));
     }
+    if (clip.notes.empty())
+        return;
     // A note belongs to this stretch when its sample position does: a position is computed the same
     // way in every block, so a note on a block boundary plays exactly once.
     const double firstPass = std::floor(beatA / length) - 1.0, lastPass = std::floor(beatB / length) + 1.0;
@@ -556,6 +577,26 @@ void Player::runClip(const Transport& transport, std::int64_t a, std::int64_t b)
     }
 }
 
+// Where the clip player is at the end of the block, for the piano roll's playhead.
+void Player::showClipPosition(const Transport& transport, int frames) noexcept {
+    clipBeatShown_ = -1.0;
+    const auto& clip = data_->clips[std::clamp(s_.clipSlot, 0, kNumClips - 1)];
+    const double length = clip.lengthBeats;
+    double beat = -1.0;
+    if ((previewing_ || (s_.clipOn && s_.clipFromKey)) && clipRunning_ && runTempo_ > 0.0)
+        beat = static_cast<double>(now_ + frames - clipStart_) * runTempo_ / (60.0 * sampleRate_);
+    else if (s_.clipOn && !s_.clipFromKey && transport.playing)
+        beat = transport.ppqPosition + static_cast<double>(frames) * std::max(transport.bpm, 1.0) / (60.0 * sampleRate_);
+    else if (paused_)
+        beat = pausedBeat_;
+    if (beat < 0.0 || length <= 0.0)
+        return;
+    if (s_.clipLoop)
+        clipBeatShown_ = std::fmod(beat, length);
+    else if (beat < length)
+        clipBeatShown_ = beat;
+}
+
 // --- The block ------------------------------------------------------------------------------------------
 
 int Player::process(const Settings& settings, const PlayData& data, const Transport& transport, int frames,
@@ -566,7 +607,38 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     data_ = &data;
     outCount_ = 0;
     seq_ = 0;
-    shaping_ = s_.arpOn || s_.chordMemory || s_.scaleLock || s_.strumMs > 0.0 || s_.clipOn;
+    // Play, Pause and Stop. Play starts the clip from its beginning or from Pause's place; Pause
+    // ends the notes and keeps the place; Stop forgets it.
+    if (s_.clipPreviewCount != previewSeen_) {
+        previewSeen_ = s_.clipPreviewCount;
+        const auto& clip = data_->clips[std::clamp(s_.clipSlot, 0, kNumClips - 1)];
+        if (s_.clipPreview == 1) {
+            if (!previewing_) {
+                stopSounding(kClip, now_); // a key's run gives way
+                const double from = paused_ ? pausedBeat_ : 0.0;
+                runTempo_ = clipTempo(transport, clip);
+                clipStart_ = now_ - static_cast<std::int64_t>(std::llround(from * 60.0 / runTempo_ * sampleRate_));
+                clipTranspose_ = 0;
+                previewing_ = clipRunning_ = true;
+                paused_ = false;
+            }
+        } else if (s_.clipPreview == 2) {
+            if (previewing_) {
+                const double reached = runTempo_ > 0.0 ? static_cast<double>(now_ - clipStart_) * runTempo_ / (60.0 * sampleRate_) : 0.0;
+                pausedBeat_ = s_.clipLoop ? std::fmod(std::max(reached, 0.0), clip.lengthBeats) : std::clamp(reached, 0.0, clip.lengthBeats);
+                stopSounding(kClip, now_);
+                previewing_ = clipRunning_ = false;
+                paused_ = true;
+            }
+        } else {
+            if (previewing_) {
+                stopSounding(kClip, now_);
+                clipRunning_ = false;
+            }
+            previewing_ = paused_ = false;
+        }
+    }
+    shaping_ = s_.arpOn || s_.chordMemory || s_.scaleLock || s_.strumMs > 0.0 || s_.clipOn || previewing_;
     const std::int64_t blockEnd = now_ + frames;
 
     // Switches that changed since the last block.
@@ -598,10 +670,13 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     }
     if (s_.arpMode != before.arpMode || s_.octaves != before.octaves)
         seqDirty_ = true;
-    if ((!s_.clipOn && before.clipOn) || s_.clipSlot != before.clipSlot || s_.clipFromKey != before.clipFromKey ||
-        (transportWasPlaying_ && !transport.playing && !s_.clipFromKey)) {
+    // Play's run goes on through the power switch, the trigger and the host's transport; a new slot
+    // ends the notes of the old one in every case.
+    const bool switched = (!s_.clipOn && before.clipOn) || s_.clipFromKey != before.clipFromKey;
+    if ((switched && !previewing_) || s_.clipSlot != before.clipSlot ||
+        (transportWasPlaying_ && !transport.playing && !s_.clipFromKey && !previewing_)) {
         stopSounding(kClip, now_);
-        if (!s_.clipOn || s_.clipFromKey != before.clipFromKey)
+        if (switched && !previewing_)
             clipRunning_ = false;
     }
     if (clipKeysDown_ > 0 && !(s_.clipOn && s_.clipFromKey)) { // the clip no longer takes keys: its keys are let go
@@ -628,6 +703,7 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
                 --through_[key];
         }
         generatedCount = 0;
+        showClipPosition(transport, frames); // nothing runs: at most Pause's place shows
         now_ = blockEnd;
         return static_cast<int>(n);
     }
@@ -711,6 +787,8 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
                 if (on) {
                     stopSounding(kClip, at); // every key starts the clip over, transposed to it
                     clipRunning_ = true;
+                    previewing_ = paused_ = false; // and takes over from Play
+                    runTempo_ = -1.0;
                     clipStart_ = at;
                     clipTranspose_ = e.number - clip.root;
                     clipKey_ = e.number;
@@ -720,7 +798,7 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
                 } else {
                     clipKeys_[e.number & 127] = 0;
                     clipKeysDown_ = std::max(clipKeysDown_ - 1, 0);
-                    if (clipKeysDown_ == 0 && !s_.clipLatch && s_.clipOn && s_.clipFromKey) {
+                    if (clipKeysDown_ == 0 && !s_.clipLatch && s_.clipOn && s_.clipFromKey && !previewing_) {
                         stopSounding(kClip, at);
                         clipRunning_ = false;
                     }
@@ -738,6 +816,7 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
             chordNoteOn(group, groupCount, at);
     }
     advanceTo(blockEnd);
+    showClipPosition(transport, frames);
 
     // Sorted by time; at the same sample a note-off comes before a note-on.
     std::sort(outBuf_, outBuf_ + outCount_, [](const OutEvent& x, const OutEvent& y) {

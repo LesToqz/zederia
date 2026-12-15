@@ -37,11 +37,16 @@ public:
     PresetKeys& operator=(const PresetKeys&) = delete;
 
     bool armed() const { return armed_; }
+    // Alt pressed and let go on its own while the user works in Zederia (the clip player's Play and
+    // Pause): the host gets the key as well, so its Alt shortcuts work as always. Runs on the
+    // message thread.
+    void setAltTap(std::function<void()> tap);
     // What the thread's input hooks call (public for the tests). A mouse button went down over
     // `nativeWindow`. A key went down or up: true when it is taken from the host (its step runs
-    // asynchronously, on the message thread).
+    // asynchronously, on the message thread). The wheel turned (with Alt held it is no tap).
     void clicked(void* nativeWindow);
     bool key(int virtualKey, bool down);
+    void wheel() { altAlone_ = false; }
 
     // For the tests: whether the thread's input hooks are in place, and a key message as the keyboard
     // hook gets it (its virtual key and its lParam flags); true when it is taken from the host.
@@ -53,6 +58,9 @@ private:
     std::shared_ptr<std::function<void(int)>> step_;
     bool armed_ = false;
     bool taken_[2] = {false, false}; // Up and Down: their release is taken when their press was
+    std::shared_ptr<std::function<void()>> altTap_;
+    bool altHeld_ = false, altAlone_ = false; // Alt is down, and nothing else happened since
+    double altSince_ = 0.0;
 };
 
 } // namespace zui

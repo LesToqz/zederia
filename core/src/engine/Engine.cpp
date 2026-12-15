@@ -216,6 +216,17 @@ struct Engine::Impl {
     std::atomic<float> fxMeterValue[kRackSlots];
     std::atomic<int> fxRunning{0};
     std::atomic<int> arpStepShown{-1}; // the arpeggiator step that sounded last, for the interface
+    // The clip player's Play, Pause and Stop (written by any thread, read at the start of a block:
+    // the latest command and a count of commands), and what the interface shows of it (0 stopped,
+    // 1 playing, 2 paused; the place in the clip).
+    std::atomic<int> clipPreviewCommand{0};
+    std::atomic<std::uint32_t> clipPreviewCount{0};
+    std::atomic<int> clipPreviewShown{0};
+    std::atomic<double> clipBeatShown{-1.0};
+    void clipCommand(int command) {
+        clipPreviewCommand.store(command, std::memory_order_relaxed);
+        clipPreviewCount.fetch_add(1, std::memory_order_release);
+    }
     std::atomic<int> recoveries{0};    // runs muted because the output was not finite (guardOutput)
 
     void updateSmoothing() {
@@ -708,6 +719,10 @@ struct Engine::Impl {
         st.clipFromKey = choice(ids.clip.trigger) == 1;
         st.clipLatch = flag(ids.clip.latch);
         st.clipLoop = flag(ids.clip.loop);
+        st.clipSync = flag(ids.clip.sync);
+        // The count first: a command counted here was stored before it.
+        st.clipPreviewCount = clipPreviewCount.load(std::memory_order_acquire);
+        st.clipPreview = clipPreviewCommand.load(std::memory_order_relaxed);
         return st;
     }
 
@@ -832,6 +847,8 @@ void Engine::reset() {
     s.followerLevel = 0.0f;
     s.rng.seed(s.seed);
     s.player.reset(s.seed);
+    s.clipPreviewShown.store(0, std::memory_order_relaxed);
+    s.clipBeatShown.store(-1.0, std::memory_order_relaxed);
     for (int k = 0; k < kNumLfos; ++k) {
         s.lfo[k].state = LfoState{};
         s.lfo[k].state.age = 1.0e12; // a shared LFO that no note has started yet runs without delay
@@ -1179,6 +1196,14 @@ int Engine::fxSlotsRunning() const noexcept { return impl_->fxRunning.load(std::
 
 int Engine::arpStep() const noexcept { return impl_->arpStepShown.load(std::memory_order_relaxed); }
 
+void Engine::playClip() { impl_->clipCommand(1); }
+void Engine::pauseClip() { impl_->clipCommand(2); }
+void Engine::stopClip() { impl_->clipCommand(0); }
+bool Engine::clipPlaying() const noexcept { return impl_->clipPreviewShown.load(std::memory_order_relaxed) == 1; }
+bool Engine::clipPaused() const noexcept { return impl_->clipPreviewShown.load(std::memory_order_relaxed) == 2; }
+
+double Engine::clipPosition() const noexcept { return impl_->clipBeatShown.load(std::memory_order_relaxed); }
+
 bool Engine::fxResponse(int lane, int slot, std::span<const double> hz, std::span<float> magnitudeDb) const {
     if (lane < 0 || lane >= kNumFxLanes || slot < 0 || slot >= kNumFxSlots)
         return false;
@@ -1312,6 +1337,8 @@ void Engine::process(const ProcessArgs& args) noexcept {
                                            s.playEvents, sendOut ? args.midiOut : nullptr,
                                            sendOut ? args.midiOutCapacity : 0, generated);
     s.arpStepShown.store(s.player.playingStep(), std::memory_order_relaxed);
+    s.clipBeatShown.store(s.player.clipPosition(), std::memory_order_relaxed);
+    s.clipPreviewShown.store(s.player.previewing() ? 1 : s.player.previewPaused() ? 2 : 0, std::memory_order_relaxed);
     if (args.midiOutCount != nullptr)
         *args.midiOutCount = sendOut ? generated : 0;
     const std::span<const MidiEvent> midi(s.playEvents, static_cast<std::size_t>(playCount));

@@ -464,6 +464,10 @@ void declarePlay(Builder& b) {
              "Transport follows the host; Key starts the clip from a played note and transposes it.").noAuto();
     b.toggle("latch", "Latch", false, "Keeps the clip playing after the key is released.");
     b.toggle("loop", "Loop", true, "Repeats the clip.");
+    b.toggle("sync", "Sync", true,
+             "A clip that a key or Play starts follows the host's tempo; off, it plays at its own BPM. Without a host "
+             "tempo it plays at its own.")
+        .noAuto();
     b.end();
 }
 

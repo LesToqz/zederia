@@ -70,7 +70,8 @@ Usage: zederia-cli <command> [options]
       --report-only            print the verdicts but always exit with code 0
 
   ui-snapshot                  Render editor pages offscreen to PNG and check them (plan 6.1)
-      --page NAME|all          synth fx mod table play library agent kit, or all (default all)
+      --page NAME|all          synth fx mod table play library agent kit, or all (default all);
+                               play-full: the PLAY page with the clip player in full screen
       --scale LIST             percentages, comma separated (default 100,150,200)
       --theme NAME|all         Graphite (the only theme), or all
       --out DIR                folder for the images (default ui-snapshots)

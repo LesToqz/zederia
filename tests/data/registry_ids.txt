@@ -862,3 +862,4 @@ clip.slot
 clip.trigger
 clip.latch
 clip.loop
+clip.sync

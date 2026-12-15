@@ -503,7 +503,7 @@ struct Ids {
         int memory, scaleLock, key, scale, lockMode, strum, strumDirection;
     } chord;
     struct {
-        int on, slot, trigger, latch, loop;
+        int on, slot, trigger, latch, loop, sync;
     } clip;
 
     Ids() {
@@ -680,5 +680,6 @@ struct Ids {
         clip.trigger = at("clip.trigger");
         clip.latch = at("clip.latch");
         clip.loop = at("clip.loop");
+        clip.sync = at("clip.sync");
     }
 };

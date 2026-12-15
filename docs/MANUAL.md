@@ -220,9 +220,51 @@ What turns the keys you play into other notes.
 - **Clip player**: eight clip slots with a piano roll. Trigger by the host's transport, or by a
   key (which transposes the clip). Latch and loop. Import a clip from the factory, your Clips
   folder or any MIDI file (or drop one on the page), export it as a MIDI file, or drag it from
-  the page into your host's arrangement.
+  the page into your host's arrangement. **Play** (it turns into **Pause** while the clip plays)
+  and **Stop** in the card's header play the clip whatever the trigger, also with the player
+  switched off; Stop goes back to the start. **Alt**, pressed and let go on its own, plays and
+  pauses it while the PLAY page shows (inside a host, once you have clicked in Zederia's window;
+  the host still gets Alt for its own shortcuts).
 - **MIDI out** sends the notes these features make to the host; **MIDI thru** passes incoming
   MIDI on unchanged.
+
+### The clip player in full screen
+
+**Full screen** in the clip player's header opens the clip editor over the whole window below the
+header: the page, the modulation dock and the keyboard (the computer keys still play). **Exit full
+screen** or **Esc** comes back; another page brings the dock and the keyboard back, and the PLAY
+page stays in full screen for when you return.
+
+- Above the piano roll: the clip slots; **BPM**, the clip's own tempo, and **Bars**, its length;
+  **Copy to DAW**, **Copy clip** and **Paste clip**; the trigger, Latch and Loop; large **Play /
+  Pause** and **Stop** buttons; Import, Export, Drag to host, Quantize, Clear clip, MIDI out and
+  MIDI thru.
+- **BPM**: without a host tempo (the Standalone) a clip that a key or Play starts plays at its
+  own BPM. Inside a host, **Sync** (on by default) follows the host's tempo instead; switch it off
+  to play the clip at its own BPM. With the Transport trigger the clip always follows the host.
+  The BPM goes out with the MIDI file. The factory clips come with the tempo they were written at.
+- **Bars**: notes after the end stay in the clip but do not play; a note drawn after the end makes
+  the clip longer.
+- **Copy to DAW** puts the clip on the Windows clipboard as a MIDI file, as Explorer's Copy does:
+  paste it into a host that takes pasted files, or into a folder. Hosts that do not take pasted
+  files take the clip with **Drag to host**. **Copy clip** and **Paste clip** carry a clip to
+  another slot, or to another Zederia.
+- The piano roll: an overview of the whole clip across the top (drag the window to move along,
+  its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
+  rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
+  splitter you can drag. **Snap** in the corner sets the note value notes snap to (1/1 to 1/32,
+  triplets, or none).
+- Editing (here and in the piano roll on the page): a click on empty space adds a note, as long
+  as the last one you stretched, and dragging on places it; drag a note to move it, its right edge
+  to stretch it. The right button removes the notes you click or drag over; a double-click on a
+  note removes it too. Ctrl+drag across empty space selects (Shift adds to the selection), Ctrl+A
+  selects all. The arrow keys move the selected notes (Up and Down a semitone, an octave with
+  Shift; Left and Right a snap step, a bar with Shift); Delete removes them; Esc lets go of them.
+  Drag in the velocity lane to set the velocity of the notes under the pointer (only the selected
+  ones when there are any).
+- The wheel scrolls the rows; Shift+wheel moves along the clip, Ctrl+wheel zooms in time, and
+  Alt+wheel makes the rows taller or shorter. While Play runs, the view follows the playhead a page
+  at a time; the keys of the notes under the playhead light up.
 
 ## 9. The LIBRARY page
 
@@ -303,6 +345,8 @@ same on another computer.
 | Ctrl+B | Switch between A and B |
 | Ctrl+M | Mod map |
 | F1 | Keep the help strip on the control under the pointer |
+| Alt (on its own) | Play or pause the clip player's clip, on the PLAY page |
+| Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
 | Down, Up | Computer keys softer, harder |
 | Tab | Move the keyboard focus between controls |
@@ -842,9 +886,12 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Control | Help strip |
 |---|---|
 | Clip On | Power switch. |
+| Play and Pause | Plays the clip from the start or from where it paused, and pauses it (or press Alt). It plays whatever the trigger, even with the player off. |
+| Stop | Stops the clip and goes back to its start. |
+| Full screen | Shows the clip player over the whole window, with a large piano roll; this button or Esc comes back. |
 | Clip Slot | Which of the eight clips plays. |
 | Clip Trigger | Transport follows the host; Key starts the clip from a played note and transposes it. |
-| Piano roll | Double-click to add a note; drag to move, drag the right edge for length, drag in the lower strip for velocity. Delete removes; the Quantize menu snaps starts. |
+| Piano roll | Click adds a note; drag to move, the right edge for length, the lower strip for velocity. Right-click removes; Ctrl+drag selects. |
 | Clip Latch | Keeps the clip playing after the key is released. |
 | Clip Loop | Repeats the clip. |
 | Import MIDI | Put a clip from the factory or your Clips folder, or any Standard MIDI File, into this clip slot (or drop a file on the page). |
@@ -853,6 +900,13 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Quantize | Snap note starts (the selected notes, or all) to a grid. |
 | Global MIDI Out | Sends notes made by the arpeggiator, chord tools and clip player to the host. |
 | Global MIDI Thru | Passes incoming MIDI on to the host unchanged. |
+| BPM | The clip's own tempo: Play and the keys use it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, wheel or double-click to type. |
+| Copy to DAW | Puts the clip on the clipboard as a MIDI file: paste it into a host that takes pasted files, or into a folder. Drag to host works in every host. |
+| Copy clip | Copies this slot's clip, to paste into another slot or another Zederia. |
+| Paste clip | Replaces this slot's clip with the one copied. |
+| Bars | The clip's length. Notes after the end stay but do not play. Drag, turn the wheel or double-click to type. |
+| Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
+| Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 
 ### The LIBRARY page
 

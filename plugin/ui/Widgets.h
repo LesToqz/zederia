@@ -340,6 +340,8 @@ enum class Glyph {
     None, Prev, Next, Undo, Redo, Menu, Close, Plus, Minus, Power, Lock, Search, Keyboard, Map, Speaker, Star, StarFilled,
     Folder, Save, Copy, Paste, Dice, Wand, Blend, ChevronDown, ChevronRight, ChevronUp, Grip, Pencil, Erase, Play, Stop,
     History, Gear, Link, Trash, Help, Check,
+    Expand, Collapse, Export, // full screen in and out; a file going out to another program
+    Pause,
     // Drawing shapes (the workshop's tools): the silhouette each draws.
     ShapeLine, ShapeFlat, ShapeRampUp, ShapeRampDown, ShapeSine, ShapeCurve
 };
@@ -376,6 +378,8 @@ public:
     bool tab = false, checkbox = false, switchStyle = false, latch = false;
     float textSize = kTextBody;
     Glyph glyph;
+    float glyphSize = 14.0f;  // at most; a large transport button draws a larger one
+    bool lampGlyph = false;   // while toggled the glyph lights in the lamp colour (Play while it plays)
 
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;

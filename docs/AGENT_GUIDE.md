@@ -202,7 +202,9 @@ working material. `get_patch` returns it (`form: "diff"` gives only what differs
 `arp` (arpeggiator with a step lane), `chord` (chord memory), scale lock and strum, and the
 `clip` player (eight clips, triggered by the transport or by a key). `write_clip` with `target`
 and `slot` puts a clip into the clip player; `activate: true` switches the clip player on so a
-played key starts and transposes it.
+played key starts and transposes it. A clip that a key starts follows the host's tempo while
+`clip.sync` is on (the default); off, or without a host tempo (the Standalone), it plays at the
+clip's own `tempo`.
 
 ## 5. Recipes
 

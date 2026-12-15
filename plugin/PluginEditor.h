@@ -35,6 +35,10 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    // Alt pressed and let go on its own: Play or Pause of the clip player while the PLAY page shows.
+    void modifierKeysChanged(const juce::ModifierKeys& modifiers) override;
+    void altTapped();
     // The keyboard belongs to the editor (the computer keys play) unless a text field or a part
     // with editing keys of its own holds it: a click on empty panel never gives it to a control.
     std::unique_ptr<juce::ComponentTraverser> createFocusTraverser() override;
@@ -139,6 +143,8 @@ private:
     double hoverSince_ = 0.0, hoverLeft_ = 0.0;
     int seenGeneration_ = -1, seenSession_ = -1, seenRestores_ = 0;
     bool layingOut_ = false;
+    bool altHeld_ = false, altAlone_ = false; // Alt is down, and nothing else happened since
+    double altSince_ = 0.0;
     std::unique_ptr<zui::PresetKeys> presetKeys_; // inside a host only; last, so it goes first
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ZederiaEditor)

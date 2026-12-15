@@ -50,6 +50,13 @@ struct Settings {
     int clipSlot = 0;
     bool clipFromKey = true; // a key starts the clip; otherwise it follows the host transport
     bool clipLatch = false, clipLoop = true;
+    // A clip that a key or Play starts follows the host's tempo when the host has one; otherwise
+    // (and always without a host tempo) it plays at its own.
+    bool clipSync = true;
+    // Play, Pause and Stop (Engine::playClip): the latest command and a count of commands, so each
+    // is acted on once (Play after the clip ended by itself starts it again).
+    int clipPreview = 0; // 0 stop, 1 play, 2 pause
+    std::uint32_t clipPreviewCount = 0;
 };
 
 // The structure the player needs from a patch, laid out for the audio thread.
@@ -61,6 +68,7 @@ struct PlayData {
         std::vector<ClipNote> notes; // sorted by start
         double lengthBeats = 4.0;
         int root = 60;
+        double tempo = 120.0; // its own tempo (Settings::clipSync)
     } clips[kNumClips];
     static std::shared_ptr<const PlayData> fromPatch(const Patch& patch);
 };
@@ -90,6 +98,12 @@ public:
     // The step of the arpeggiator's lane that sounded last while it runs (a key held, the
     // arpeggiator on), -1 otherwise. For the step lane's marker; it changes nothing that plays.
     int playingStep() const noexcept { return s_.arpOn && running_ && heldCount_ > 0 ? playedStep_ : -1; }
+    // A run that Play started goes on; Pause holds a place to go on from.
+    bool previewing() const noexcept { return previewing_; }
+    bool previewPaused() const noexcept { return paused_ && !previewing_; }
+    // Where the clip player is in its clip at the end of the last block, in beats; -1 while it
+    // plays nothing.
+    double clipPosition() const noexcept { return clipBeatShown_; }
 
 private:
     struct Timed {
@@ -123,6 +137,8 @@ private:
     void arpStep(std::int64_t at, std::int64_t stepLength) noexcept;
     void runArp(const Transport& transport, std::int64_t from, std::int64_t until) noexcept;
     void runClip(const Transport& transport, std::int64_t from, std::int64_t until) noexcept;
+    double clipTempo(const Transport& transport, const PlayData::ClipData& clip) const noexcept;
+    void showClipPosition(const Transport& transport, int frames) noexcept;
     void allOff(std::int64_t at) noexcept;
     std::uint32_t random() noexcept;
 
@@ -184,6 +200,14 @@ private:
     std::uint8_t clipKeys_[128] = {}; // the keys the clip took (key trigger); only their releases are the clip's
     double clipPos_ = 0.0; // beats into the clip at the start of the block (key trigger)
     bool transportWasPlaying_ = false;
+    // A run from clipStart_ (a key or Play) is counted in this tempo; -1 until its first block. When
+    // the tempo changes, the run carries on from where it is.
+    double runTempo_ = -1.0;
+    bool previewing_ = false;          // the run is Play's
+    bool paused_ = false;              // Pause keeps pausedBeat_ for Play to go on from
+    double pausedBeat_ = 0.0;
+    std::uint32_t previewSeen_ = 0;    // transport commands acted on
+    double clipBeatShown_ = -1.0;
 };
 
 } // namespace play

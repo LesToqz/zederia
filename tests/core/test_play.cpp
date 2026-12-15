@@ -80,7 +80,133 @@ Patch arpPatch(const char* mode, const char* rate = "1/16") {
 
 int choiceOf(const char* id, const char* token) { return Registry::get().find(id)->choiceIndex(token); }
 
+// Drives the engine block by block as a host would, keeping the notes the play features send out.
+struct PlayRig {
+    Engine engine;
+    Transport transport;
+    std::vector<SeqEvent> out;
+    std::int64_t now = 0;
+    explicit PlayRig(const Patch& p) {
+        engine.prepare(kRate);
+        engine.loadPatch(p);
+    }
+    void run(int frames, const std::vector<MidiEvent>& events = {}) {
+        std::vector<float> l(static_cast<std::size_t>(frames)), r(static_cast<std::size_t>(frames));
+        std::vector<MidiEvent> made(2048);
+        int count = 0;
+        ProcessArgs args{l.data(), r.data(), frames, events, transport};
+        args.midiOut = made.data();
+        args.midiOutCapacity = static_cast<int>(made.size());
+        args.midiOutCount = &count;
+        engine.process(args);
+        for (int i = 0; i < count; ++i)
+            out.push_back({now + made[static_cast<std::size_t>(i)].offset, made[static_cast<std::size_t>(i)]});
+        now += frames;
+        if (transport.playing)
+            transport.ppqPosition += frames * transport.bpm / (60.0 * kRate);
+    }
+    void runFor(std::int64_t samples, int block = 256) {
+        for (; samples > 0; samples -= block)
+            run(static_cast<int>(std::min<std::int64_t>(block, samples)));
+    }
+    std::vector<Played> notes() const {
+        RenderResult r;
+        r.midiOut = out;
+        return notesOf(r);
+    }
+};
+
 } // namespace
+
+TEST_CASE("play: Play, Pause and Stop run the clip at its own tempo without a host tempo, and say where it is", "[play][clip]") {
+    Patch p;
+    Clip& clip = p.clips[0];
+    clip.bars = 1;
+    clip.tempo = 60.0; // a beat is a second
+    clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.8}, {2.0, 0.5, 64, 0.8}, {3.0, 0.5, 65, 0.8}};
+    // The player is switched off and waits for a key: Play plays the clip all the same.
+    PlayRig rig(p);
+    rig.transport.tempoKnown = false; // the Standalone
+    rig.run(256);
+    CHECK(rig.engine.clipPosition() < 0.0);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    rig.engine.playClip();
+    rig.runFor(72000); // a beat and a half
+    CHECK(rig.engine.clipPlaying());
+    auto played = rig.notes();
+    REQUIRE(played.size() == 2);
+    CHECK(played[0].key == 60);
+    CHECK(played[0].on == 256);
+    CHECK(played[1].key == 62);
+    CHECK(played[1].on == 256 + 48000);
+    CHECK(rig.engine.clipPosition() == Approx(1.5).margin(1.0e-6));
+    // Pause ends the notes and keeps the place; Play goes on from it.
+    rig.engine.pauseClip();
+    rig.runFor(48000 * 3);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    CHECK(rig.engine.clipPaused());
+    CHECK(rig.engine.clipPosition() == Approx(1.5).margin(1.0e-6));
+    played = rig.notes();
+    REQUIRE(played.size() == 2);
+    CHECK(played[1].off >= 0);
+    const std::int64_t resumed = rig.now;
+    rig.engine.playClip();
+    rig.runFor(48000);
+    played = rig.notes();
+    REQUIRE(played.size() == 3);
+    CHECK(played[2].key == 64);
+    CHECK(played[2].on == resumed + 24000); // beat 2 is half a beat after the place it paused at
+    // Stop forgets the place: Play starts over.
+    rig.engine.stopClip();
+    rig.run(256);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    CHECK_FALSE(rig.engine.clipPaused());
+    CHECK(rig.engine.clipPosition() < 0.0);
+    const std::int64_t restarted = rig.now;
+    rig.engine.playClip();
+    rig.run(256);
+    played = rig.notes();
+    REQUIRE(played.size() == 4);
+    CHECK(played[3].key == 60);
+    CHECK(played[3].on == restarted);
+    // Without Loop it plays once, then stops by itself.
+    rig.engine.loadPatch([&] {
+        Patch once = p;
+        once.set("clip.loop", 0);
+        return once;
+    }());
+    rig.engine.stopClip();
+    rig.run(256);
+    rig.engine.playClip();
+    rig.runFor(48000 * 5);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    CHECK(rig.engine.clipPosition() < 0.0);
+}
+
+TEST_CASE("play: a clip a key starts follows the host's tempo, or its own with Sync off or without a host tempo", "[play][clip]") {
+    Patch p;
+    p.clips[0].bars = 1;
+    p.clips[0].tempo = 60.0;
+    p.clips[0].notes = {{0.0, 0.25, 60, 0.8}, {1.0, 0.25, 62, 0.8}};
+    p.set("clip.on", 1);
+    p.set("clip.trigger", choiceOf("clip.trigger", "key"));
+    p.set("clip.latch", 1);
+    const auto secondNote = [&](bool tempoKnown, bool sync) {
+        Patch q = p;
+        q.set("clip.sync", sync ? 1.0 : 0.0);
+        PlayRig rig(q);
+        rig.transport.bpm = 120.0;
+        rig.transport.tempoKnown = tempoKnown;
+        rig.run(256, {MidiEvent::noteOn(0, 60, 0.8f)});
+        rig.runFor(48000 * 2);
+        const auto played = rig.notes();
+        return played.size() >= 2 ? played[1].on : std::int64_t{-1};
+    };
+    CHECK(secondNote(true, true) == kBeat); // the host's 120 bpm
+    CHECK(secondNote(true, false) == 48000); // its own 60
+    CHECK(secondNote(false, true) == 48000); // no host tempo: its own
+    CHECK(Registry::get().find("clip.sync")->def == 1.0); // a patch from before keeps following the host
+}
 
 TEST_CASE("play: arpeggiator order in every mode", "[play][arp]") {
     const auto run = [](Patch p, int octaves = 1, std::uint64_t seed = 1) {
