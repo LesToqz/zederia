@@ -1,5 +1,10 @@
-// The clip on its way into a host: its copies on the clipboard (ui/FileClipboard.h).
+// The clip on its way into a host: its copies on the clipboard (ui/FileClipboard.h), and FL Studio's
+// piano roll as Zederia reaches it from inside FL Studio (ui/HostPianoRoll.h). A stand-in of FL's
+// windows takes the place of FL Studio: the same classes and titles, the piano roll a drop target as
+// FL's is.
+#include "FakeFlStudio.h"
 #include "ui/FileClipboard.h"
+#include "ui/HostPianoRoll.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -33,6 +38,63 @@ TEST_CASE("clipboard: a copied clip is text, a Standard MIDI File and a file at 
     CHECK(zui::clipboardSequence() != sequence);
     CHECK(zui::midiOnClipboard().empty());
     CHECK(zui::filesOnClipboard().isEmpty());
+}
+
+TEST_CASE("piano roll: FL Studio's piano roll is the open window of its class and title", "[editor][host][clip]") {
+    CHECK(zui::pianoroll::isPianoRoll("TEventEditForm", "Piano roll -"));
+    CHECK(zui::pianoroll::isPianoRoll("TEventEditForm", "Piano roll - Zederia"));
+    CHECK_FALSE(zui::pianoroll::isPianoRoll("TEventEditForm", "Playlist - Arrangement"));
+    CHECK_FALSE(zui::pianoroll::isPianoRoll("TPluginForm", "Piano roll -"));
+
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    CHECK(zui::pianoroll::open() == fl.roll);
+    // The window with the keyboard is the piano roll itself, or a part of it; the playlist is not.
+    CHECK(zui::pianoroll::containing(fl.roll) == fl.roll);
+    CHECK(zui::pianoroll::containing(fl.scroller) == fl.roll);
+    CHECK(zui::pianoroll::containing(fl.playlist) == nullptr);
+    CHECK(zui::pianoroll::containing(fl.main) == nullptr);
+    CHECK(zui::pianoroll::containing(nullptr) == nullptr);
+    // Closed (FL hides it): not open.
+    ShowWindow(fl.roll, SW_HIDE);
+    CHECK(zui::pianoroll::open() == nullptr);
+    ShowWindow(fl.roll, SW_SHOWNA);
+    CHECK(zui::pianoroll::open() == fl.roll);
+}
+
+TEST_CASE("piano roll: a MIDI file is dropped on the start of the note grid, as a drag of it ends", "[editor][host][clip]") {
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    const juce::File file = midiFile("Lead Melody.mid", kMidi);
+    const ULONG references = fl.target.references; // the target's own, and the system's while registered
+
+    REQUIRE(zui::pianoroll::drop(fl.roll, file));
+    CHECK(fl.target.entered == 1);
+    CHECK(fl.target.over == 1);
+    CHECK(fl.target.drops == 1);
+    CHECK(fl.target.left == 0);
+    CHECK(fl.target.files == juce::StringArray{file.getFullPathName()});
+    CHECK(fl.target.dropKeys == 0); // the button is up when a drop comes
+    // On the grid: right of the keyboard, at the start of the scroll bar along its top, and halfway
+    // down its rows.
+    const RECT scroller = ztest::FakeFlStudio::rect(fl.scroller), rows = ztest::FakeFlStudio::rect(fl.rows);
+    CHECK(fl.target.at.x >= scroller.left);
+    CHECK(fl.target.at.x <= scroller.left + 6);
+    CHECK(fl.target.at.y == (rows.top + rows.bottom) / 2);
+    CHECK(fl.target.references == references); // every reference taken was given back
+
+    // A piano roll that refuses the file: the drag leaves it, and nothing is dropped.
+    fl.target.accept = false;
+    CHECK_FALSE(zui::pianoroll::drop(fl.roll, file));
+    CHECK(fl.target.drops == 1);
+    CHECK(fl.target.left == 1);
+    fl.target.accept = true;
+
+    // No file, no window, or a window that takes no drops: nothing.
+    CHECK_FALSE(zui::pianoroll::drop(fl.roll, file.getSiblingFile("missing.mid")));
+    CHECK_FALSE(zui::pianoroll::drop(nullptr, file));
+    CHECK_FALSE(zui::pianoroll::drop(fl.playlist, file));
+    CHECK(fl.target.drops == 1);
 }
 
 #endif

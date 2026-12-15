@@ -5,6 +5,7 @@
 // empty and selected states (FX, MOD, TABLE, PLAY, LIBRARY, AGENT). Snapshots of the states go to
 // build/<preset>/snapshots/states.
 #include "../support/TestUtil.h"
+#include "FakeFlStudio.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Prefs.h"
@@ -1068,6 +1069,19 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     CHECK(juce::File(files[0]).existsAsFile());
     CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2));
     CHECK(rig.processor.session().clipboardClass() == "clip"); // Paste clip reads it too
+#ifdef _WIN32
+    // Inside FL Studio with its piano roll open, Copy to DAW drops the clip's MIDI file there.
+    {
+        ztest::FakeFlStudio fl;
+        REQUIRE(fl.ready());
+        REQUIRE(play.copyClipForHost(message));
+        CHECK(fl.target.drops == 1);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(message.contains("FL Studio's piano roll"));
+        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well
+    }
+#endif
     // An empty slot has nothing to copy.
     rig.processor.session().setValue(idx("clip.slot"), 8);
     rig.frames(1);

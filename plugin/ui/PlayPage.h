@@ -50,8 +50,8 @@ public:
     // Copy clip: the clip on the system clipboard, for Paste clip (another slot, another Zederia)
     // and for hosts. `message` says what happened.
     bool copyClip(juce::String& message);
-    // Copy to DAW: the clip on the system clipboard as Copy clip puts it, for a host or a folder to
-    // paste.
+    // Copy to DAW: the clip in FL Studio's piano roll when it is open there (ui/HostPianoRoll.h), and
+    // on the system clipboard as Copy clip puts it, for any host or folder to paste.
     bool copyClipForHost(juce::String& message);
     // The file a clip goes out as (Drag to host, Copy to DAW): named after the clip.
     juce::File clipFile() const;

@@ -2,6 +2,7 @@
 
 #include "ContentMenu.h"
 #include "FileClipboard.h"
+#include "HostPianoRoll.h"
 
 #include "zederia/params/ValueText.h"
 
@@ -2221,15 +2222,25 @@ bool PlayPage::copyClip(juce::String& message) {
 }
 
 bool PlayPage::copyClipForHost(juce::String& message) {
+    const juce::String slot(clipSlot() + 1);
     if (clip().empty()) {
-        message = "Clip " + juce::String(clipSlot() + 1) + " is empty: there is nothing to copy.";
+        message = "Clip " + slot + " is empty: there is nothing to copy.";
         return false;
     }
     if (!putClipOnClipboard()) {
         message = "Could not put the clip on the clipboard.";
         return false;
     }
-    message = "Copied " + clipFile().getFileName() + ": paste it into your host or a folder (or use Drag to host).";
+    // FL Studio takes notes from elsewhere as a MIDI file dropped on its piano roll: the clip goes
+    // there at once when it is open.
+    if (void* roll = pianoroll::open(); roll != nullptr && pianoroll::drop(roll, clipFile())) {
+        message = "Put clip " + slot + " in FL Studio's piano roll (" + juce::String(static_cast<int>(clip().notes.size())) + " notes).";
+        return true;
+    }
+    if (juce::PluginHostType().isFruityLoops())
+        message = "Clip " + slot + " is on the clipboard. Open FL Studio's piano roll (F7) on Zederia's channel, then Copy to DAW again.";
+    else
+        message = "Copied " + clipFile().getFileName() + ": paste it into your host or a folder (or use Drag to host).";
     return true;
 }
 
