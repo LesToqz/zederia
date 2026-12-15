@@ -569,11 +569,14 @@ juce::String Session::clipboardText() const {
 
 juce::String Session::clipboardClass() const { return str(zed::moduleDocumentClass(clipboardText().toStdString())); }
 
-bool Session::copyModule(const juce::String& moduleId) {
+bool Session::copyModule(const juce::String& moduleId, const std::function<bool(const juce::String& text)>& write) {
     const std::string text = zed::copyModule(p_.snapshot(), moduleId.toStdString());
     if (text.empty())
         return false;
-    return copyText(str(text));
+    if (write == nullptr)
+        return copyText(str(text));
+    clipboard_ = str(text);
+    return write(clipboard_);
 }
 
 bool Session::pasteModule(const juce::String& moduleId, juce::String& error) {

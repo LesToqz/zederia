@@ -1045,12 +1045,15 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     rig.editor->modifierKeysChanged(juce::ModifierKeys());
     rig.frames(2);
     CHECK(rig.processor.engine().clipPaused());
-    // Copy clip and Paste clip carry a clip to another slot; Copy to DAW puts it on the clipboard as a file.
+    // Copy clip and Paste clip carry a clip to another slot. The clipboard holds the clip for hosts as
+    // well, as a Standard MIDI File and as its MIDI file; Copy to DAW puts it there the same way.
     auto* copy = dynamic_cast<zui::Button*>(widgetTitled(play, "Copy clip"));
     auto* paste = dynamic_cast<zui::Button*>(widgetTitled(play, "Paste clip"));
     REQUIRE(copy != nullptr);
     REQUIRE(paste != nullptr);
     copy->onClick();
+    CHECK(zui::midiOnClipboard() == rig.processor.exportClip(0));
+    CHECK(zui::filesOnClipboard().size() == 1);
     rig.processor.session().setValue(idx("clip.slot"), 3);
     rig.frames(1);
     CHECK(rig.processor.clip(2).notes.empty());
@@ -1063,6 +1066,8 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     REQUIRE(files.size() == 1);
     CHECK(files[0].endsWithIgnoreCase("Steps.mid"));
     CHECK(juce::File(files[0]).existsAsFile());
+    CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2));
+    CHECK(rig.processor.session().clipboardClass() == "clip"); // Paste clip reads it too
     // An empty slot has nothing to copy.
     rig.processor.session().setValue(idx("clip.slot"), 8);
     rig.frames(1);

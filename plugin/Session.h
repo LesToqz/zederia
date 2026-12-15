@@ -107,7 +107,9 @@ public:
     bool moduleLocked(const juce::String& module) const;
 
     // --- Copy and paste --------------------------------------------------------------------------
-    bool copyModule(const juce::String& moduleId);
+    // The module's text goes to the system clipboard, by `write` when given (a caller that puts more
+    // formats beside it: the clip player's MIDI), and is kept here as well.
+    bool copyModule(const juce::String& moduleId, const std::function<bool(const juce::String& text)>& write = nullptr);
     bool pasteModule(const juce::String& moduleId, juce::String& error);
     juce::String clipboardClass() const; // the class of module or shape on the clipboard, "" when none
     bool copyText(const juce::String& text); // to the system clipboard (and kept here as well)

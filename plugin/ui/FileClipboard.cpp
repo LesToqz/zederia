@@ -12,12 +12,14 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 #endif
+#else
+#include <juce_gui_basics/juce_gui_basics.h>
 #endif
 
 #include "FileClipboard.h"
 
 #include <cstring>
-#include <vector>
+#include <utility>
 
 namespace zui {
 
@@ -35,13 +37,29 @@ bool openClipboard() {
     return false;
 }
 
+// The name FL Studio registers for MIDI data on the clipboard (its Tools menu offers to save it).
+UINT midiFormat() { return RegisterClipboardFormatW(L"Standard MIDI File"); }
+
+HGLOBAL globalCopy(const void* bytes, std::size_t size) {
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (memory == nullptr)
+        return nullptr;
+    void* to = GlobalLock(memory);
+    if (to == nullptr) {
+        GlobalFree(memory);
+        return nullptr;
+    }
+    std::memcpy(to, bytes, size);
+    GlobalUnlock(memory);
+    return memory;
+}
+
 } // namespace
 
-bool copyFilesToClipboard(const juce::StringArray& paths) {
+std::vector<std::uint8_t> fileListBytes(const juce::StringArray& paths) {
     if (paths.isEmpty())
-        return false;
-    // CF_HDROP: a DROPFILES header, then the paths as wide strings, each ended by a zero and the
-    // list by another.
+        return {};
+    // The paths as wide strings, each ended by a zero and the list by another.
     std::vector<wchar_t> list;
     for (const auto& path : paths) {
         const wchar_t* wide = path.toWideCharPointer();
@@ -49,42 +67,51 @@ bool copyFilesToClipboard(const juce::StringArray& paths) {
         list.push_back(L'\0');
     }
     list.push_back(L'\0');
-    const SIZE_T bytes = sizeof(DROPFILES) + list.size() * sizeof(wchar_t);
-    HGLOBAL files = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
-    if (files == nullptr)
-        return false;
-    auto* header = static_cast<DROPFILES*>(GlobalLock(files));
-    if (header == nullptr) {
-        GlobalFree(files);
-        return false;
+    std::vector<std::uint8_t> bytes(sizeof(DROPFILES) + list.size() * sizeof(wchar_t), 0);
+    DROPFILES header{};
+    header.pFiles = sizeof(DROPFILES);
+    header.fWide = TRUE;
+    std::memcpy(bytes.data(), &header, sizeof header);
+    std::memcpy(bytes.data() + sizeof(DROPFILES), list.data(), list.size() * sizeof(wchar_t));
+    return bytes;
+}
+
+std::uint32_t copyClipToClipboard(const juce::String& text, const std::vector<std::uint8_t>& midi, const juce::File& midiFile) {
+    std::vector<std::pair<UINT, HGLOBAL>> items;
+    const auto add = [&items](UINT format, const void* bytes, std::size_t size) {
+        if (HGLOBAL memory = globalCopy(bytes, size))
+            items.emplace_back(format, memory);
+    };
+    if (text.isNotEmpty()) {
+        const wchar_t* wide = text.toWideCharPointer();
+        add(CF_UNICODETEXT, wide, (std::wcslen(wide) + 1) * sizeof(wchar_t));
     }
-    header->pFiles = sizeof(DROPFILES);
-    header->fWide = TRUE;
-    std::memcpy(reinterpret_cast<char*>(header) + sizeof(DROPFILES), list.data(), list.size() * sizeof(wchar_t));
-    GlobalUnlock(files);
-    // Pasted as a copy, never a move of the file.
-    HGLOBAL effect = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD));
-    if (effect != nullptr) {
-        if (auto* value = static_cast<DWORD*>(GlobalLock(effect))) {
-            *value = DROPEFFECT_COPY;
-            GlobalUnlock(effect);
-        }
+    if (!midi.empty())
+        add(midiFormat(), midi.data(), midi.size());
+    if (midiFile.existsAsFile()) {
+        const auto list = fileListBytes({midiFile.getFullPathName()});
+        add(CF_HDROP, list.data(), list.size());
+        const DWORD effect = DROPEFFECT_COPY; // pasted as a copy, never a move of the file
+        add(RegisterClipboardFormatW(L"Preferred DropEffect"), &effect, sizeof effect);
     }
-    if (!openClipboard()) {
-        GlobalFree(files);
-        if (effect != nullptr)
-            GlobalFree(effect);
-        return false;
+    if (items.empty() || !openClipboard()) {
+        for (auto& item : items)
+            GlobalFree(item.second);
+        return 0;
     }
     EmptyClipboard();
-    const bool ok = SetClipboardData(CF_HDROP, files) != nullptr;
-    if (!ok)
-        GlobalFree(files); // the clipboard owns it only when it took it
-    if (effect != nullptr && SetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"), effect) == nullptr)
-        GlobalFree(effect);
+    bool any = false;
+    for (auto& [format, memory] : items) {
+        if (SetClipboardData(format, memory) != nullptr)
+            any = true;
+        else
+            GlobalFree(memory); // the clipboard owns it only when it took it
+    }
     CloseClipboard();
-    return ok;
+    return any ? static_cast<std::uint32_t>(GetClipboardSequenceNumber()) : 0;
 }
+
+std::uint32_t clipboardSequence() { return static_cast<std::uint32_t>(GetClipboardSequenceNumber()); }
 
 juce::StringArray filesOnClipboard() {
     juce::StringArray out;
@@ -103,10 +130,34 @@ juce::StringArray filesOnClipboard() {
     return out;
 }
 
+std::vector<std::uint8_t> midiOnClipboard() {
+    std::vector<std::uint8_t> out;
+    if (!openClipboard())
+        return out;
+    if (HANDLE memory = GetClipboardData(midiFormat())) {
+        if (const void* from = GlobalLock(memory)) {
+            const auto* bytes = static_cast<const std::uint8_t*>(from);
+            out.assign(bytes, bytes + GlobalSize(memory));
+            GlobalUnlock(memory);
+        }
+    }
+    CloseClipboard();
+    return out;
+}
+
 #else
 
-bool copyFilesToClipboard(const juce::StringArray&) { return false; }
+// Text only: the formats above are Windows ones.
+std::uint32_t copyClipToClipboard(const juce::String& text, const std::vector<std::uint8_t>&, const juce::File&) {
+    if (text.isEmpty())
+        return 0;
+    juce::SystemClipboard::copyTextToClipboard(text);
+    return 1;
+}
+std::uint32_t clipboardSequence() { return 0; }
+std::vector<std::uint8_t> fileListBytes(const juce::StringArray&) { return {}; }
 juce::StringArray filesOnClipboard() { return {}; }
+std::vector<std::uint8_t> midiOnClipboard() { return {}; }
 
 #endif
 

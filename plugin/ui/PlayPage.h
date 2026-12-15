@@ -47,7 +47,11 @@ public:
     juce::Component& clipCard();
     bool importClipFile(const juce::File& file, juce::String& error);
     bool exportClipFile(const juce::File& file);
-    // The clip as a MIDI file on the system clipboard, for a host or a folder to paste (Copy to DAW).
+    // Copy clip: the clip on the system clipboard, for Paste clip (another slot, another Zederia)
+    // and for hosts. `message` says what happened.
+    bool copyClip(juce::String& message);
+    // Copy to DAW: the clip on the system clipboard as Copy clip puts it, for a host or a folder to
+    // paste.
     bool copyClipForHost(juce::String& message);
     // The file a clip goes out as (Drag to host, Copy to DAW): named after the clip.
     juce::File clipFile() const;
@@ -57,6 +61,9 @@ public:
 
 private:
     void layoutClips(juce::Rectangle<int> body);
+    // The chosen clip on the clipboard at once as Zederia's text, a Standard MIDI File and its MIDI
+    // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
+    bool putClipOnClipboard();
 
     Parts parts_;
     std::unique_ptr<Card> arp_, chords_, clips_;

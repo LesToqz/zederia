@@ -2026,14 +2026,10 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(message);
     };
     copyClipButton_->onClick = [this] {
-        const juce::String slot = juce::String(clipSlot() + 1);
-        if (clip().empty()) {
-            if (ctx_.notify)
-                ctx_.notify("Clip " + slot + " is empty: there is nothing to copy.");
-            return;
-        }
-        if (ctx_.session.copyModule("clip" + slot) && ctx_.notify)
-            ctx_.notify("Copied clip " + slot + ": choose another slot and Paste clip.");
+        juce::String message;
+        copyClip(message);
+        if (ctx_.notify)
+            ctx_.notify(message);
     };
     pasteClipButton_->onClick = [this] {
         juce::String error;
@@ -2200,17 +2196,40 @@ juce::File PlayPage::clipFile() const {
     return folder.getChildFile(name + ".mid");
 }
 
+bool PlayPage::putClipOnClipboard() {
+    const int slot = clipSlot();
+    const auto midi = ctx_.processor.exportClip(slot);
+    const juce::File file = clipFile();
+    if (midi.empty() || !file.replaceWithData(midi.data(), midi.size()))
+        return false;
+    return ctx_.session.copyModule("clip" + juce::String(slot + 1),
+                                   [&](const juce::String& text) { return copyClipToClipboard(text, midi, file) != 0; });
+}
+
+bool PlayPage::copyClip(juce::String& message) {
+    const juce::String slot(clipSlot() + 1);
+    if (clip().empty()) {
+        message = "Clip " + slot + " is empty: there is nothing to copy.";
+        return false;
+    }
+    if (!putClipOnClipboard()) {
+        message = "Could not put the clip on the clipboard.";
+        return false;
+    }
+    message = "Copied clip " + slot + ": choose another slot and Paste clip.";
+    return true;
+}
+
 bool PlayPage::copyClipForHost(juce::String& message) {
     if (clip().empty()) {
         message = "Clip " + juce::String(clipSlot() + 1) + " is empty: there is nothing to copy.";
         return false;
     }
-    const juce::File file = clipFile();
-    if (!exportClipFile(file) || !copyFilesToClipboard({file.getFullPathName()})) {
+    if (!putClipOnClipboard()) {
         message = "Could not put the clip on the clipboard.";
         return false;
     }
-    message = "Copied " + file.getFileName() + ": paste it into your host or a folder (or use Drag to host).";
+    message = "Copied " + clipFile().getFileName() + ": paste it into your host or a folder (or use Drag to host).";
     return true;
 }
 
