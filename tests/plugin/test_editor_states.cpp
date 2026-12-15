@@ -16,6 +16,7 @@
 #include "ui/Dock.h"
 #include "ui/FileClipboard.h"
 #include "ui/FxPage.h"
+#include "ui/HostKeys.h"
 #include "ui/LibraryPage.h"
 #include "ui/ModPage.h"
 #include "ui/PlayPage.h"
@@ -27,6 +28,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -1080,6 +1084,29 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
         CHECK(message.contains("FL Studio's piano roll"));
         CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well
+
+        // Copy clip, then Ctrl+V in FL's piano roll: the copy is dropped there, from the message loop.
+        REQUIRE(play.copyClip(message));
+        CHECK(play.hostClipboardKey('V', fl.scroller));
+        CHECK(fl.target.drops == 1);
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 2);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        // Elsewhere in FL Studio its own paste stays; in the piano roll again, pasted again.
+        CHECK_FALSE(play.hostClipboardKey('V', fl.playlist));
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 3);
+        // Notes copied in FL's piano roll: Ctrl+V pastes those, FL's own.
+        CHECK_FALSE(play.hostClipboardKey('C', fl.roll));
+        CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
+        // A later copy by any program: the clipboard no longer holds the clip.
+        REQUIRE(play.copyClip(message));
+        juce::SystemClipboard::copyTextToClipboard("something else");
+        CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 3);
     }
 #endif
     // An empty slot has nothing to copy.
@@ -1119,3 +1146,44 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     play.stopPlay();
     rig.frames(2);
 }
+
+#ifdef _WIN32
+TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
+    Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place
+    REQUIRE(zui::PresetKeys::hooked());
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 8, 140.0);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    juce::String message;
+    REQUIRE(play.copyClip(message));
+
+    // The user presses Ctrl+V with FL's piano roll in front: the host never sees the V.
+    SetFocus(fl.roll);
+    REQUIRE(GetFocus() == fl.roll);
+    BYTE saved[256] = {}, held[256] = {};
+    GetKeyboardState(saved);
+    std::copy(std::begin(saved), std::end(saved), std::begin(held));
+    held[VK_CONTROL] = held[VK_LCONTROL] = 0x80;
+    SetKeyboardState(held);
+    const bool pressTaken = zui::PresetKeys::hookKey('V', 0x00000001);
+    const bool releaseTaken = zui::PresetKeys::hookKey('V', static_cast<std::int64_t>(0xC0000001));
+    SetKeyboardState(saved);
+    CHECK(pressTaken);
+    CHECK(releaseTaken);
+    ztest::pumpMessages();
+    CHECK(fl.target.drops == 1);
+    REQUIRE(fl.target.files.size() == 1);
+    CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+    juce::MemoryBlock dropped;
+    REQUIRE(juce::File(fl.target.files[0]).loadFileAsData(dropped));
+    const auto clipFile = rig.processor.exportClip(0);
+    CHECK(dropped.getSize() == clipFile.size());
+    CHECK(std::memcmp(dropped.getData(), clipFile.data(), clipFile.size()) == 0);
+}
+#endif

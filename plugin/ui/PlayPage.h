@@ -53,6 +53,10 @@ public:
     // Copy to DAW: the clip in FL Studio's piano roll when it is open there (ui/HostPianoRoll.h), and
     // on the system clipboard as Copy clip puts it, for any host or folder to paste.
     bool copyClipForHost(juce::String& message);
+    // Ctrl+V, C or X in the host's window `focus` (ui/HostKeys.h). In FL Studio's piano roll a Ctrl+V
+    // drops the clip copied last there (asynchronously), while the clipboard still holds that copy;
+    // a copy made in the piano roll gives FL its own paste back. True takes the key from the host.
+    bool hostClipboardKey(char key, void* focus);
     // The file a clip goes out as (Drag to host, Copy to DAW): named after the clip.
     juce::File clipFile() const;
     void mouseDrag(const juce::MouseEvent& e) override; // dragging the clip out to the host
@@ -64,6 +68,17 @@ private:
     // The chosen clip on the clipboard at once as Zederia's text, a Standard MIDI File and its MIDI
     // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
     bool putClipOnClipboard();
+    void pasteInto(void* pianoRoll);
+
+    // The clip last put on the clipboard, as it was then: what a Ctrl+V in FL Studio's piano roll
+    // drops there.
+    struct HostCopy {
+        std::uint32_t sequence = 0; // the clipboard's after the copy; 0: nothing to paste
+        std::vector<std::uint8_t> midi;
+        juce::File file;
+        int slot = 0, notes = 0;
+    };
+    HostCopy hostCopy_;
 
     Parts parts_;
     std::unique_ptr<Card> arp_, chords_, clips_;

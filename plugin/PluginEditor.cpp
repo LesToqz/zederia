@@ -54,6 +54,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     if (processor.insideHost()) { // Up and Down still switch presets there, and an Alt tap plays the clip
         presetKeys_ = std::make_unique<zui::PresetKeys>(*this, [this](int direction) { browsePreset(direction); });
         presetKeys_->setAltTap([this] { altTapped(); });
+        presetKeys_->setHostClipboardKeys([this](char key, void* focus) { return hostClipboardKey(key, focus); });
     }
     root_ = std::make_unique<Root>(*this);
     addAndMakeVisible(*root_);
@@ -986,6 +987,11 @@ void ZederiaEditor::altTapped() {
         return;
     if (auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()))
         play->togglePlay();
+}
+
+bool ZederiaEditor::hostClipboardKey(char key, void* focus) {
+    auto* play = pageMade(Play) ? dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()) : nullptr;
+    return play != nullptr && play->hostClipboardKey(key, focus);
 }
 
 void ZederiaEditor::mouseDown(const juce::MouseEvent& e) {

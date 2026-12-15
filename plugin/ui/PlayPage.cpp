@@ -2199,12 +2199,19 @@ juce::File PlayPage::clipFile() const {
 
 bool PlayPage::putClipOnClipboard() {
     const int slot = clipSlot();
-    const auto midi = ctx_.processor.exportClip(slot);
+    auto midi = ctx_.processor.exportClip(slot);
     const juce::File file = clipFile();
     if (midi.empty() || !file.replaceWithData(midi.data(), midi.size()))
         return false;
-    return ctx_.session.copyModule("clip" + juce::String(slot + 1),
-                                   [&](const juce::String& text) { return copyClipToClipboard(text, midi, file) != 0; });
+    std::uint32_t sequence = 0;
+    const bool copied = ctx_.session.copyModule("clip" + juce::String(slot + 1), [&](const juce::String& text) {
+        sequence = copyClipToClipboard(text, midi, file);
+        return sequence != 0;
+    });
+    if (!copied)
+        return false;
+    hostCopy_ = {sequence, std::move(midi), file, slot, static_cast<int>(clip().notes.size())};
+    return true;
 }
 
 bool PlayPage::copyClip(juce::String& message) {
@@ -2217,8 +2224,39 @@ bool PlayPage::copyClip(juce::String& message) {
         message = "Could not put the clip on the clipboard.";
         return false;
     }
-    message = "Copied clip " + slot + ": choose another slot and Paste clip.";
+    if (juce::PluginHostType().isFruityLoops())
+        message = "Copied clip " + slot + ": press Ctrl+V in FL Studio's piano roll, or Paste clip in another slot.";
+    else
+        message = "Copied clip " + slot + ": choose another slot and Paste clip.";
     return true;
+}
+
+bool PlayPage::hostClipboardKey(char key, void* focus) {
+    void* roll = pianoroll::containing(focus);
+    if (roll == nullptr)
+        return false;
+    if (key != 'V') { // notes copied in FL's piano roll: its paste is theirs again
+        hostCopy_.sequence = 0;
+        return false;
+    }
+    if (hostCopy_.sequence == 0 || hostCopy_.sequence != clipboardSequence())
+        return false; // nothing copied here, or the clipboard holds a later copy
+    // Not inside the keyboard hook: from the message loop, as a click's work.
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<PlayPage>(this), roll] {
+        if (safe != nullptr)
+            safe->pasteInto(roll);
+    });
+    return true;
+}
+
+void PlayPage::pasteInto(void* pianoRoll) {
+    // The clip as it was copied (it may have changed since, and its file been written again).
+    const auto& copy = hostCopy_;
+    const bool pasted = !copy.midi.empty() && copy.file.getParentDirectory().createDirectory().wasOk() &&
+                        copy.file.replaceWithData(copy.midi.data(), copy.midi.size()) && pianoroll::drop(pianoRoll, copy.file);
+    if (ctx_.notify)
+        ctx_.notify(pasted ? "Pasted clip " + juce::String(copy.slot + 1) + " in FL Studio's piano roll (" + juce::String(copy.notes) + " notes)."
+                           : juce::String("FL Studio's piano roll did not take the clip: drag it there with Drag to host."));
 }
 
 bool PlayPage::copyClipForHost(juce::String& message) {
@@ -2238,7 +2276,7 @@ bool PlayPage::copyClipForHost(juce::String& message) {
         return true;
     }
     if (juce::PluginHostType().isFruityLoops())
-        message = "Clip " + slot + " is on the clipboard. Open FL Studio's piano roll (F7) on Zederia's channel, then Copy to DAW again.";
+        message = "Clip " + slot + " is on the clipboard: open FL Studio's piano roll (F7) and press Ctrl+V there.";
     else
         message = "Copied " + clipFile().getFileName() + ": paste it into your host or a folder (or use Drag to host).";
     return true;

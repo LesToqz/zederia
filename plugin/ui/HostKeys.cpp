@@ -115,14 +115,42 @@ bool PresetKeys::hooked() {
 }
 
 bool PresetKeys::hookKey(int virtualKey, std::int64_t flags) {
-    const bool down = (static_cast<std::uint64_t>(flags) & 0x80000000u) == 0; // bit 31: the key is going up
+    const auto bits = static_cast<std::uint64_t>(flags);
+    const bool down = (bits & 0x80000000u) == 0;   // bit 31: the key is going up
+    const bool repeat = down && (bits & 0x40000000u) != 0; // bit 30: it was down already (held)
     for (auto* w : watchers())
-        if (w->key(virtualKey, down))
+        if (w->key(virtualKey, down, repeat))
             return true;
     return false;
 }
 
 void PresetKeys::setAltTap(std::function<void()> tap) { altTap_ = std::make_shared<std::function<void()>>(std::move(tap)); }
+
+void PresetKeys::setHostClipboardKeys(std::function<bool(char, void*)> handler) { clipboardKeys_ = std::move(handler); }
+
+bool PresetKeys::clipboardKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
+#ifdef _WIN32
+    const bool paste = virtualKey == 'V';
+    if (!down || repeat) { // the rest of a press: taken with it
+        const bool taken = paste && pasteTaken_;
+        if (paste && !down)
+            pasteTaken_ = false;
+        return taken;
+    }
+    if (paste)
+        pasteTaken_ = false;
+    if (clipboardKeys_ == nullptr || GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_SHIFT) < 0 ||
+        GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0)
+        return false;
+    const HWND focus = GetFocus();
+    if (focus == nullptr || ownWindow(focus))
+        return false; // a Zederia window has the keyboard and reads its own keys
+    pasteTaken_ = clipboardKeys_(static_cast<char>(virtualKey), focus) && paste;
+    return pasteTaken_;
+#else
+    return false;
+#endif
+}
 
 void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
     altAlone_ = false; // Alt with a click: no tap
@@ -131,7 +159,7 @@ void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
 #endif
 }
 
-bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down) {
+bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
 #ifdef _WIN32
     if (virtualKey == VK_MENU || virtualKey == VK_LMENU || virtualKey == VK_RMENU) {
         const double now = juce::Time::getMillisecondCounterHiRes();
@@ -156,6 +184,8 @@ bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down
     }
     if (down)
         altAlone_ = false; // another key with Alt: a shortcut, not a tap
+    if (virtualKey == 'V' || virtualKey == 'C' || virtualKey == 'X')
+        return clipboardKey(virtualKey, down, repeat);
     const int which = virtualKey == VK_UP ? 0 : virtualKey == VK_DOWN ? 1 : -1;
     if (which < 0)
         return false;

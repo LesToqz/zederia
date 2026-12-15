@@ -39,6 +39,9 @@ public:
     // Alt pressed and let go on its own: Play or Pause of the clip player while the PLAY page shows.
     void modifierKeysChanged(const juce::ModifierKeys& modifiers) override;
     void altTapped();
+    // Ctrl+V, C or X in one of the host's windows (ui/HostKeys.h): the clip player's, once it is
+    // made (a Ctrl+V in FL Studio's piano roll pastes the clip copied last). True takes the key.
+    bool hostClipboardKey(char key, void* focus);
     // The keyboard belongs to the editor (the computer keys play) unless a text field or a part
     // with editing keys of its own holds it: a click on empty panel never gives it to a control.
     std::unique_ptr<juce::ComponentTraverser> createFocusTraverser() override;

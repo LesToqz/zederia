@@ -5,6 +5,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <initializer_list>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -150,6 +154,97 @@ TEST_CASE("host keys: Up and Down switch presets after a click in the plug-in, e
     CHECK_FALSE(zui::PresetKeys::hooked());
     CHECK_FALSE(zui::PresetKeys::hookKey(VK_DOWN, kPress));
 
+    plugin.removeFromDesktop();
+    DestroyWindow(hostWindow);
+}
+
+namespace {
+
+// Keys held as this thread's keyboard state has them (what the hook reads), until it goes.
+class KeysHeld {
+public:
+    explicit KeysHeld(std::initializer_list<int> keys) {
+        GetKeyboardState(saved_);
+        BYTE now[256];
+        std::copy(std::begin(saved_), std::end(saved_), std::begin(now));
+        for (const int k : keys)
+            now[k] = 0x80;
+        SetKeyboardState(now);
+    }
+    ~KeysHeld() { SetKeyboardState(saved_); }
+    KeysHeld(const KeysHeld&) = delete;
+    KeysHeld& operator=(const KeysHeld&) = delete;
+
+private:
+    BYTE saved_[256] = {};
+};
+
+} // namespace
+
+TEST_CASE("host keys: Ctrl+V, Ctrl+C and Ctrl+X in the host reach the clip player, which may take a Ctrl+V", "[editor][focus][host][clip]") {
+    const HWND hostWindow = CreateWindowExW(0, L"STATIC", L"host", WS_OVERLAPPEDWINDOW, -4000, -4000, 400, 300, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(hostWindow != nullptr);
+    ShowWindow(hostWindow, SW_SHOWNA);
+    juce::Component plugin;
+    juce::TextEditor field("name");
+    plugin.setBounds(0, 0, 300, 200);
+    field.setBounds(10, 10, 120, 24);
+    plugin.addAndMakeVisible(field);
+    plugin.addToDesktop(0, hostWindow);
+    plugin.setVisible(true);
+    REQUIRE(plugin.getPeer() != nullptr);
+
+    std::vector<std::pair<char, void*>> calls;
+    bool takePaste = true;
+    {
+        zui::PresetKeys keys(plugin, [](int) {});
+        keys.setHostClipboardKeys([&](char key, void* focus) {
+            calls.emplace_back(key, focus);
+            return takePaste;
+        });
+        SetFocus(hostWindow);
+        REQUIRE(GetFocus() == hostWindow);
+        {
+            const KeysHeld ctrl{VK_CONTROL, VK_LCONTROL};
+            // Ctrl+V taken: its press once, then its repeats and release without a second call.
+            CHECK(zui::PresetKeys::hookKey('V', kPress));
+            CHECK(zui::PresetKeys::hookKey('V', kPress | 0x40000000));
+            CHECK(zui::PresetKeys::hookKey('V', kRelease));
+            REQUIRE(calls.size() == 1);
+            CHECK(calls[0] == std::pair<char, void*>('V', hostWindow));
+            // Ctrl+C and Ctrl+X are told and go on to the host.
+            CHECK_FALSE(zui::PresetKeys::hookKey('C', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('C', kRelease));
+            CHECK_FALSE(zui::PresetKeys::hookKey('X', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('X', kRelease));
+            REQUIRE(calls.size() == 3);
+            CHECK(calls[1].first == 'C');
+            CHECK(calls[2].first == 'X');
+            // A Ctrl+V the clip player leaves: the host's, press and release.
+            takePaste = false;
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kRelease));
+            CHECK(calls.size() == 4);
+            takePaste = true;
+            // Typing in Zederia's own field: its own keys, nobody is told.
+            field.grabKeyboardFocus();
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kRelease));
+            CHECK(calls.size() == 4);
+            SetFocus(hostWindow);
+        }
+        {
+            // With Shift as well: another shortcut, not a paste.
+            const KeysHeld ctrlShift{VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT};
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('V', kRelease));
+        }
+        // A V without Ctrl is the host's typing keyboard.
+        CHECK_FALSE(zui::PresetKeys::hookKey('V', kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey('V', kRelease));
+        CHECK(calls.size() == 4);
+    }
     plugin.removeFromDesktop();
     DestroyWindow(hostWindow);
 }

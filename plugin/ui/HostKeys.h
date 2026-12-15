@@ -28,7 +28,8 @@ void giveKeysToHost(juce::Component& root);
 // two keys are taken before the host sees them, and every other key (Space) stays the host's.
 // Hosts ignore the keys a plug-in passes on to them, so Zederia cannot hold the keyboard and pass
 // Space along. Nothing is taken while a Zederia window has the keyboard (a text field being typed
-// in, a menu) or with Ctrl, Alt or Shift held. Windows only; elsewhere it does nothing.
+// in, a menu) or with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
+// a copied clip into FL Studio's piano roll. Windows only; elsewhere it does nothing.
 class PresetKeys {
 public:
     PresetKeys(juce::Component& window, std::function<void(int direction)> step);
@@ -41,11 +42,18 @@ public:
     // Pause): the host gets the key as well, so its Alt shortcuts work as always. Runs on the
     // message thread.
     void setAltTap(std::function<void()> tap);
+    // Ctrl+V, Ctrl+C and Ctrl+X pressed while the host has the keyboard (no Zederia window has it):
+    // `key` is 'V', 'C' or 'X' and `focus` the host's window with the keyboard. True takes a Ctrl+V
+    // from the host, its repeats and its release with it (the clip player pastes into FL Studio's
+    // piano roll); Ctrl+C and Ctrl+X always go on to the host. Called inside the keyboard hook:
+    // decide there, and do the work asynchronously.
+    void setHostClipboardKeys(std::function<bool(char key, void* focus)> handler);
     // What the thread's input hooks call (public for the tests). A mouse button went down over
-    // `nativeWindow`. A key went down or up: true when it is taken from the host (its step runs
-    // asynchronously, on the message thread). The wheel turned (with Alt held it is no tap).
+    // `nativeWindow`. A key went down (again, when `repeat`: held) or up: true when it is taken from
+    // the host (its step runs asynchronously, on the message thread). The wheel turned (with Alt held
+    // it is no tap).
     void clicked(void* nativeWindow);
-    bool key(int virtualKey, bool down);
+    bool key(int virtualKey, bool down, bool repeat = false);
     void wheel() { altAlone_ = false; }
 
     // For the tests: whether the thread's input hooks are in place, and a key message as the keyboard
@@ -54,6 +62,8 @@ public:
     static bool hookKey(int virtualKey, std::int64_t flags);
 
 private:
+    bool clipboardKey(int virtualKey, bool down, bool repeat);
+
     juce::Component::SafePointer<juce::Component> window_;
     std::shared_ptr<std::function<void(int)>> step_;
     bool armed_ = false;
@@ -61,6 +71,8 @@ private:
     std::shared_ptr<std::function<void()>> altTap_;
     bool altHeld_ = false, altAlone_ = false; // Alt is down, and nothing else happened since
     double altSince_ = 0.0;
+    std::function<bool(char, void*)> clipboardKeys_;
+    bool pasteTaken_ = false; // the V of a Ctrl+V taken: its repeats and release are taken too
 };
 
 } // namespace zui
