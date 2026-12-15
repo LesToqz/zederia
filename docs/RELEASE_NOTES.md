@@ -1,23 +1,34 @@
-# Zederia 1.0.2 release notes
+# Zederia 1.1.0 release notes
 
 Zederia, a wavetable synthesizer for Windows (VST3, CLAP and a Standalone application) with a
 local bridge for AI agents. Please report what does not work.
 
-## Changes since 1.0.1
+## Changes since 1.0.2
 
-- **The window opens quickly every time.** Hosts such as FL Studio make Zederia's window anew
-  each time it opens. Once the LIBRARY page had been used, every opening read all the presets
-  again and took several seconds; now a page is built only when it is shown, and what the window
-  draws is kept for the next one. Opening the window again took 5.6 s in the tests and now takes
-  under 0.1 s.
-- **The LIBRARY page opens at once.** The preset folders are read in the background while the
-  window opens, on several cores, and after that only presets that changed are read again. What
-  was read is kept in `%APPDATA%\Zederia\PresetIndex.json`, so the next session starts with it.
-  The installer's copies of the factory presets in Documents are recognised without being read.
-  The command palette (Ctrl+K) and the preset arrows no longer read the folders each time either.
-- **The preset arrows step from a factory preset to the next one** (and Up and Down in a host
-  do); they went back to the first preset. The library's Recent filter shows factory presets
-  too.
+- **The clip player opens to full screen.** **Full screen** in the clip player's header shows it
+  over the whole window below the header (the page, the modulation dock and the keyboard) with a
+  large piano roll: an overview of the clip to move along and zoom with, bar numbers, a keyboard
+  beside the rows that plays the key you click, a scroll bar for the keys, a velocity lane under
+  a splitter, a **Snap** menu and note names in the notes. **Exit full screen** or Esc comes
+  back. The wheel scrolls the rows; with Shift, Ctrl and Alt it moves in time, zooms and sizes
+  the rows.
+- **A click adds a note.** In both piano rolls a click on empty space adds a note and a drag
+  places it; the right button removes notes and Ctrl+drag selects. The arrow keys move the
+  selected notes. A double-click still adds one note, and removes one it lands on.
+- **Play, Pause and Stop** in the clip player's header (large in full screen) play the clip
+  whatever its trigger, also with the player switched off; Pause keeps the place and Stop goes
+  back to the start. **Alt**, pressed and let go on its own, plays and pauses on the PLAY page
+  (in a host, after a click in Zederia's window; the host still gets Alt).
+- **A clip's own BPM and length.** **BPM** and **Bars** set the clip's tempo and length, and the
+  BPM goes out with the MIDI file. In the Standalone a clip that a key or Play starts now plays
+  at its own BPM (it played at 120), and the factory clips carry the tempo they were written at.
+  In a host, the new **Sync** switch (on by default) follows the host's tempo; switch it off to
+  play the clip at its own.
+- **Copy to DAW** puts the clip on the clipboard as a MIDI file, as Explorer's Copy does: paste
+  it into a host that takes pasted files, or into a folder. **Drag to host** works in every host.
+  **Copy clip** and **Paste clip** carry a clip to another slot, or to another Zederia.
+- While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
+  redrawn while it is paused or stopped.
 
 ## What is in it
 
@@ -41,13 +52,13 @@ or the Standalone. About 90 MB of disk space.
 
 ## Installing
 
-1. Download `ZederiaSetup-1.0.2.exe`. A browser may say that it is not commonly downloaded:
+1. Download `ZederiaSetup-1.1.0.exe`. A browser may say that it is not commonly downloaded:
    choose to keep it.
 2. Run it. **The installer is not code-signed** (signing needs a certificate that has not been
    bought for this release), so Windows Defender SmartScreen may stop it first with a blue
    window, **"Windows protected your PC"**: "Microsoft Defender SmartScreen prevented an
    unrecognized app from starting. Running this app might put your PC at risk." To continue,
-   click **More info**: the window then shows the app's name (`ZederiaSetup-1.0.2.exe`) and
+   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.0.exe`) and
    **Publisher: Unknown publisher**. Click **Run anyway**.
 3. Windows then asks for administrator rights ("Do you want to allow this app from an unknown
    publisher to make changes to your device?"). Click **Yes**. This is the only time the
@@ -56,7 +67,7 @@ or the Standalone. About 90 MB of disk space.
    Standalone, agent tools; the factory content is always installed), and Install.
 
 Before running an unsigned installer, check that it is the file that was published: in
-PowerShell, `Get-FileHash .\ZederiaSetup-1.0.2.exe -Algorithm SHA256` must print the
+PowerShell, `Get-FileHash .\ZederiaSetup-1.1.0.exe -Algorithm SHA256` must print the
 SHA-256 value published beside the download. If **Smart App Control** is on (Windows 11), it
 blocks unsigned installers with no Run anyway button; the installer cannot be run while it is
 on.
@@ -101,6 +112,9 @@ the plug-in database under its own name.
   rendering it) and the Standalone (loading, playing, the factory library, the agent link).
   The CLAP plug-in passed its validator but was not loaded in a host, and no other host was
   tried.
+- The clip player's full screen, Play and Pause with Alt, and Copy to DAW are new in 1.1.0: the
+  automated tests and offscreen pictures of the window check them, but they have not been tried
+  by hand in a host yet. Copy to DAW pastes only where a host or a folder takes pasted files.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.
@@ -124,5 +138,5 @@ JUCE extensions, nlohmann/json, cpp-httplib, and the Inno Setup setup program) a
 their licences in `NOTICE.txt`.
 
 The complete corresponding source code of this release is the Zederia source tree at the tag
-`v1.0.2`. Whoever passes this installer on must also offer that source, as the licence's
+`v1.1.0`. Whoever passes this installer on must also offer that source, as the licence's
 section 6 requires.
