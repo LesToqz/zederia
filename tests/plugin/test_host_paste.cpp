@@ -75,11 +75,10 @@ TEST_CASE("piano roll: a MIDI file is dropped on the start of the note grid, as 
     CHECK(fl.target.left == 0);
     CHECK(fl.target.files == juce::StringArray{file.getFullPathName()});
     CHECK(fl.target.dropKeys == 0); // the button is up when a drop comes
-    // On the grid: right of the keyboard, at the start of the scroll bar along its top, and halfway
-    // down its rows.
+    // On the grid's first column of pixels (where the scroll bar along its top starts, right of the
+    // keyboard), halfway down its rows.
     const RECT scroller = ztest::FakeFlStudio::rect(fl.scroller), rows = ztest::FakeFlStudio::rect(fl.rows);
-    CHECK(fl.target.at.x >= scroller.left);
-    CHECK(fl.target.at.x <= scroller.left + 6);
+    CHECK(fl.target.at.x == scroller.left + 1);
     CHECK(fl.target.at.y == (rows.top + rows.bottom) / 2);
     CHECK(fl.target.references == references); // every reference taken was given back
 

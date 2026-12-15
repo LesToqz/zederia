@@ -227,8 +227,9 @@ BOOL CALLBACK findParts(HWND window, LPARAM into) {
     return TRUE;
 }
 
-// A point on the note grid, a little right of its start (the keyboard is left of it): where the drag
-// of a file ends. Without the parts FL's piano roll has, a point well inside the window.
+// A point on the note grid, on its first column of pixels (the keyboard is left of it; a drop's time
+// is where it lands), halfway down its rows: where the drag of a file ends. Without the parts FL's
+// piano roll has, a point well inside the window.
 POINT dropPoint(HWND roll) {
     RECT whole{};
     GetWindowRect(roll, &whole);
@@ -236,7 +237,7 @@ POINT dropPoint(HWND roll) {
     Parts parts;
     EnumChildWindows(roll, findParts, reinterpret_cast<LPARAM>(&parts));
     if (parts.hasScroller && parts.hasRows && parts.rows.left > parts.scroller.left + 8 && parts.rows.bottom > parts.rows.top + 8) {
-        at.x = parts.scroller.left + std::min<LONG>(6, (parts.rows.left - parts.scroller.left) / 4);
+        at.x = parts.scroller.left + 1;
         at.y = (parts.rows.top + parts.rows.bottom) / 2;
     }
     return at;

@@ -2245,12 +2245,21 @@ bool PlayPage::hostClipboardKey(char key, void* focus) {
     // Not inside the keyboard hook: from the message loop, as a click's work.
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<PlayPage>(this), roll] {
         if (safe != nullptr)
-            safe->pasteInto(roll);
+            safe->pasteInto(roll, 0);
     });
     return true;
 }
 
-void PlayPage::pasteInto(void* pianoRoll) {
+void PlayPage::pasteInto(void* pianoRoll, int waitedMs) {
+    // A drop comes with no keys held, as a mouse's does: the Ctrl of the Ctrl+V is let go first (a
+    // moment; past that the drop comes anyway).
+    if (waitedMs < 1500 && juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()) {
+        juce::Timer::callAfterDelay(25, [safe = juce::Component::SafePointer<PlayPage>(this), pianoRoll, waitedMs] {
+            if (safe != nullptr)
+                safe->pasteInto(pianoRoll, waitedMs + 25);
+        });
+        return;
+    }
     // The clip as it was copied (it may have changed since, and its file been written again).
     const auto& copy = hostCopy_;
     const bool pasted = !copy.midi.empty() && copy.file.getParentDirectory().createDirectory().wasOk() &&

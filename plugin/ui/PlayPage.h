@@ -68,7 +68,7 @@ private:
     // The chosen clip on the clipboard at once as Zederia's text, a Standard MIDI File and its MIDI
     // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
     bool putClipOnClipboard();
-    void pasteInto(void* pianoRoll);
+    void pasteInto(void* pianoRoll, int waitedMs);
 
     // The clip last put on the clipboard, as it was then: what a Ctrl+V in FL Studio's piano roll
     // drops there.
