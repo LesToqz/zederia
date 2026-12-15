@@ -115,12 +115,13 @@ the plug-in database under its own name.
   rendering it) and the Standalone (loading, playing, the factory library, the agent link).
   The CLAP plug-in passed its validator but was not loaded in a host, and no other host was
   tried.
-- The clip player's full screen, Play and Pause with Alt, and Copy to DAW are new in 1.1.0: the
-  automated tests and offscreen pictures of the window check them, but they have not been tried
-  by hand in a host yet. Copy to DAW and Ctrl+V reach FL Studio's piano roll the way a MIDI file
-  dropped on it does; the tests check that with a stand-in of FL's windows. Ctrl+V needs Zederia's
-  window open, and the notes go to the channel the piano roll shows. In other hosts Copy to DAW
-  pastes only where a host or a folder takes pasted files.
+- The clip player's full screen, Play and Pause with Alt, and the copy buttons are new in 1.1.0.
+  Copy to DAW, and Copy clip with Ctrl+V, were tried in FL Studio 2026 (26.1.1) with the installed
+  VST3: each put the whole clip in the piano roll from bar 1 with its velocities, and FL's Ctrl+Z
+  took it out again. The rest is checked by the automated tests and offscreen pictures of the
+  window, not by hand in a host. Ctrl+V needs Zederia's window open, and the notes go to the
+  channel the piano roll shows. In other hosts Copy to DAW pastes only where a host or a folder
+  takes pasted files.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.
