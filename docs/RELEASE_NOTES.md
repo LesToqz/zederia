@@ -24,9 +24,12 @@ local bridge for AI agents. Please report what does not work.
   at its own BPM (it played at 120), and the factory clips carry the tempo they were written at.
   In a host, the new **Sync** switch (on by default) follows the host's tempo; switch it off to
   play the clip at its own.
-- **Copy to DAW** puts the clip on the clipboard as a MIDI file, as Explorer's Copy does: paste
-  it into a host that takes pasted files, or into a folder. **Drag to host** works in every host.
-  **Copy clip** and **Paste clip** carry a clip to another slot, or to another Zederia.
+- **Copy to DAW** puts the clip in the host: in FL Studio straight into the open piano roll (FL
+  adds the notes to the pattern it shows), and on the clipboard everywhere, as a MIDI file to paste
+  into a host that takes pasted files, or into a folder. **Drag to host** works in every host.
+- **Copy clip** puts the clip on the clipboard for **Paste clip** (another slot, another Zederia),
+  and in FL Studio **Ctrl+V** in the piano roll pastes its notes while Zederia's window is open.
+  The clipboard also holds the notes as a Standard MIDI File, FL's MIDI clipboard.
 - While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
   redrawn while it is paused or stopped.
 
@@ -114,7 +117,10 @@ the plug-in database under its own name.
   tried.
 - The clip player's full screen, Play and Pause with Alt, and Copy to DAW are new in 1.1.0: the
   automated tests and offscreen pictures of the window check them, but they have not been tried
-  by hand in a host yet. Copy to DAW pastes only where a host or a folder takes pasted files.
+  by hand in a host yet. Copy to DAW and Ctrl+V reach FL Studio's piano roll the way a MIDI file
+  dropped on it does; the tests check that with a stand-in of FL's windows. Ctrl+V needs Zederia's
+  window open, and the notes go to the channel the piano roll shows. In other hosts Copy to DAW
+  pastes only where a host or a folder takes pasted files.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.

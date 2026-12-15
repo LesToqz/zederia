@@ -2016,9 +2016,10 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     triggerCaption_ = &parts_.add<Caption>(*clips_, "Trigger", kTextSmall, true);
     for (Button* b : {copyHostButton_, copyClipButton_, pasteClipButton_})
         b->textSize = kTextSmall + 0.5f;
-    copyHostButton_->setHelp("Copy to DAW", "Puts the clip on the clipboard as a MIDI file: paste it into a host that takes pasted files, or into a folder. "
-                                            "Drag to host works in every host.");
-    copyClipButton_->setHelp("Copy clip", "Copies this slot's clip, to paste into another slot or another Zederia.");
+    copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in the open piano roll. Elsewhere, copies it as a MIDI file to paste into a "
+                                            "host or a folder.");
+    copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
+                                          "Studio's piano roll.");
     pasteClipButton_->setHelp("Paste clip", "Replaces this slot's clip with the one copied.");
     copyHostButton_->onClick = [this] {
         juce::String message;

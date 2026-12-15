@@ -245,10 +245,18 @@ page stays in full screen for when you return.
   The BPM goes out with the MIDI file. The factory clips come with the tempo they were written at.
 - **Bars**: notes after the end stay in the clip but do not play; a note drawn after the end makes
   the clip longer.
-- **Copy to DAW** puts the clip on the Windows clipboard as a MIDI file, as Explorer's Copy does:
-  paste it into a host that takes pasted files, or into a folder. Hosts that do not take pasted
-  files take the clip with **Drag to host**. **Copy clip** and **Paste clip** carry a clip to
-  another slot, or to another Zederia.
+- **Copy to DAW** puts the clip in the host. In FL Studio, with the piano roll open, the notes go
+  straight into it: FL adds them to the pattern the piano roll shows, so open it on Zederia's
+  channel (F7). With the piano roll closed the clip waits on the clipboard: open the piano roll and
+  press **Ctrl+V** there. In other hosts the clip is on the Windows clipboard as a MIDI file, as
+  Explorer's Copy puts files: paste it into a host that takes pasted files, or into a folder.
+  **Drag to host** works in every host.
+- **Copy clip** puts the clip on the clipboard. **Paste clip** puts it in another slot, or in
+  another Zederia. In FL Studio, **Ctrl+V** in the piano roll pastes its notes while Zederia's
+  window is open: FL itself pastes only notes it copied, so Zederia hands them over the way a
+  dropped MIDI file comes in. A copy you make in FL's piano roll, or anything copied later, gives
+  Ctrl+V back to FL. The clipboard also holds the notes as a Standard MIDI File, which FL's
+  **Tools > Save MIDI clipboard to browser** takes.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
   rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
@@ -346,6 +354,7 @@ same on another computer.
 | Ctrl+M | Mod map |
 | F1 | Keep the help strip on the control under the pointer |
 | Alt (on its own) | Play or pause the clip player's clip, on the PLAY page |
+| Ctrl+V in FL Studio's piano roll | Paste the clip that Copy clip copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
 | Down, Up | Computer keys softer, harder |
@@ -901,8 +910,8 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Global MIDI Out | Sends notes made by the arpeggiator, chord tools and clip player to the host. |
 | Global MIDI Thru | Passes incoming MIDI on to the host unchanged. |
 | BPM | The clip's own tempo: Play and the keys use it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, wheel or double-click to type. |
-| Copy to DAW | Puts the clip on the clipboard as a MIDI file: paste it into a host that takes pasted files, or into a folder. Drag to host works in every host. |
-| Copy clip | Copies this slot's clip, to paste into another slot or another Zederia. |
+| Copy to DAW | In FL Studio, puts the clip in the open piano roll. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
+| Copy clip | Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
 | Paste clip | Replaces this slot's clip with the one copied. |
 | Bars | The clip's length. Notes after the end stay but do not play. Drag, turn the wheel or double-click to type. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
