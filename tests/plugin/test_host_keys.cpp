@@ -264,6 +264,56 @@ TEST_CASE("host keys: after a click in Zederia the piano roll's editing keys are
     DestroyWindow(hostWindow);
 }
 
+TEST_CASE("host keys: Space is taken from the host only while the clip player wants it", "[editor][focus][host][clip]") {
+    const HWND hostWindow = CreateWindowExW(0, L"STATIC", L"host", WS_OVERLAPPEDWINDOW, -4000, -4000, 400, 300, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(hostWindow != nullptr);
+    ShowWindow(hostWindow, SW_SHOWNA);
+    juce::Component plugin;
+    juce::TextEditor field("name");
+    plugin.setBounds(0, 0, 300, 200);
+    field.setBounds(10, 10, 120, 24);
+    plugin.addAndMakeVisible(field);
+    plugin.addToDesktop(0, hostWindow);
+    plugin.setVisible(true);
+    REQUIRE(plugin.getPeer() != nullptr);
+    int asked = 0;
+    bool clipPlays = true;
+    {
+        zui::PresetKeys keys(plugin, [](int) {});
+        keys.setSpaceKey([&] {
+            ++asked;
+            return clipPlays;
+        });
+        SetFocus(hostWindow);
+        // Zederia's clip plays: Space is taken, its repeats and its release too, and asked about once.
+        CHECK(zui::PresetKeys::hookKey(VK_SPACE, kPress));
+        CHECK(zui::PresetKeys::hookKey(VK_SPACE, kPress | 0x40000000));
+        CHECK(zui::PresetKeys::hookKey(VK_SPACE, kRelease));
+        CHECK(asked == 1);
+        // Nothing plays in Zederia: Space is the host's.
+        clipPlays = false;
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kRelease));
+        CHECK(asked == 2);
+        clipPlays = true;
+        {
+            // With Ctrl it is another shortcut, the host's.
+            const KeysHeld ctrl{VK_CONTROL, VK_LCONTROL};
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kRelease));
+        }
+        // Typed in Zederia's own field: a space, not taken from it.
+        field.grabKeyboardFocus();
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kRelease));
+        CHECK(asked == 2);
+        SetFocus(hostWindow);
+    }
+    plugin.removeFromDesktop();
+    DestroyWindow(hostWindow);
+}
+
 TEST_CASE("host keys: Ctrl+V, Ctrl+C and Ctrl+X in the host reach the clip player, which may take a Ctrl+V", "[editor][focus][host][clip]") {
     const HWND hostWindow = CreateWindowExW(0, L"STATIC", L"host", WS_OVERLAPPEDWINDOW, -4000, -4000, 400, 300, nullptr, nullptr,
                                             GetModuleHandleW(nullptr), nullptr);

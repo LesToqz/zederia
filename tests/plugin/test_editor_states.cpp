@@ -1362,6 +1362,67 @@ TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes 
 #endif
 }
 
+namespace {
+// A host's transport, as its play head tells a plug-in.
+struct HostTransport final : juce::AudioPlayHead {
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override {
+        PositionInfo info;
+        info.setIsPlaying(playing);
+        info.setBpm(120.0);
+        info.setPpqPosition(0.0);
+        return info;
+    }
+};
+} // namespace
+
+TEST_CASE("editor: the clip player and the host's transport play one at a time", "[editor][play][fullscreen][host]") {
+    Rig rig(nullptr, false, true); // inside a host
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(4, 64);
+        return true;
+    });
+    HostTransport host;
+    rig.processor.setPlayHead(&host);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto& engine = rig.processor.engine();
+    // The host plays: Play (and Alt, which presses it) does not start the clip.
+    host.playing = true;
+    rig.frames(2);
+    REQUIRE(rig.processor.hostPlaying());
+    play.togglePlay();
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+    // The host stops: Play plays; the host starting again stops the clip.
+    host.playing = false;
+    rig.frames(2);
+    play.togglePlay();
+    rig.frames(2);
+    CHECK(engine.clipPlaying());
+    host.playing = true;
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+#ifdef _WIN32
+    // While the clip plays, Space stops it and the host never gets it (its transport stays put);
+    // with nothing playing, Space is the host's.
+    host.playing = false;
+    rig.frames(2);
+    play.togglePlay();
+    rig.frames(2);
+    REQUIRE(engine.clipPlaying());
+    REQUIRE(zui::PresetKeys::hooked());
+    CHECK(zui::PresetKeys::hookKey(VK_SPACE, 0x00000001));
+    CHECK(zui::PresetKeys::hookKey(VK_SPACE, static_cast<std::int64_t>(0xC0000001)));
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+    CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, 0x00000001));
+    CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, static_cast<std::int64_t>(0xC0000001)));
+#endif
+    rig.processor.setPlayHead(nullptr);
+}
+
 #ifdef _WIN32
 TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
     Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place

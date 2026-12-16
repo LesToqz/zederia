@@ -609,11 +609,14 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     seq_ = 0;
     // Play, Pause and Stop. Play starts the clip from the beat it was given (the playhead marker),
     // or else from Pause's place or its beginning; a Play while it plays moves it there. Pause ends
-    // the notes and keeps the place; Stop forgets it.
+    // the notes and keeps the place; Stop forgets it. While the host's transport plays, Play waits:
+    // one of the two plays at a time.
     if (s_.clipPreviewCount != previewSeen_) {
         previewSeen_ = s_.clipPreviewCount;
         const auto& clip = data_->clips[std::clamp(s_.clipSlot, 0, kNumClips - 1)];
-        if (s_.clipPreview == 1) {
+        if (s_.clipPreview == 1 && transport.playing) {
+            // The host's transport plays: one of the two at a time, and the host's goes on.
+        } else if (s_.clipPreview == 1) {
             stopSounding(kClip, now_); // a key's run, or the run so far, gives way
             double from = s_.clipPreviewFrom >= 0.0 ? s_.clipPreviewFrom : paused_ ? pausedBeat_ : 0.0;
             if (from >= clip.lengthBeats) // past the end: a loop comes round, a single run starts over
@@ -683,6 +686,10 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     if (clipKeysDown_ > 0 && !(s_.clipOn && s_.clipFromKey)) { // the clip no longer takes keys: its keys are let go
         std::fill(std::begin(clipKeys_), std::end(clipKeys_), std::uint8_t{0});
         clipKeysDown_ = 0;
+    }
+    if (previewing_ && transport.playing && !transportWasPlaying_) { // the host starts: Play's run stops
+        stopSounding(kClip, now_);
+        previewing_ = clipRunning_ = paused_ = false;
     }
     transportWasPlaying_ = transport.playing;
     if (s_.arpOn && transport.playing) { // the host jumped back (a loop): the grid starts over there

@@ -56,6 +56,13 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
         presetKeys_->setAltTap([this] { altTapped(); });
         presetKeys_->setHostClipboardKeys([this](char key, void* focus) { return hostClipboardKey(key, focus); });
         presetKeys_->setEditingKeys([this](int key, bool ctrl, bool shift, bool repeat) { return rollKey(key, ctrl, shift, repeat); });
+        // One transport at a time: while Zederia's clip plays, Space stops it and the host's does not start.
+        presetKeys_->setSpaceKey([this] {
+            if (!processor_.engine().clipPlaying())
+                return false;
+            processor_.engine().stopClip();
+            return true;
+        });
     }
     root_ = std::make_unique<Root>(*this);
     addAndMakeVisible(*root_);

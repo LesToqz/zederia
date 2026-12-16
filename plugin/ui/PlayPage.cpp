@@ -2188,8 +2188,8 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     fullButton_->onClick = [this] { setFullScreen(!full_); };
     playButton_->setTitle("Play");
     playButton_->setTooltip("Play or pause the clip (Alt)");
-    playButton_->setHelp("Play and Pause", "Plays the clip from the playhead (the yellow line); pressed again it stops, and the playhead goes "
-                                           "back to where it started (or press Alt).");
+    playButton_->setHelp("Play and Pause", "Plays the clip from the playhead (the yellow line), not while the host plays; again, or Alt or "
+                                           "Space, stops it there.");
     playButton_->lampGlyph = true;
     playButton_->onClick = [this] { togglePlay(); };
     stopButton_->setTitle("Stop");
@@ -2315,10 +2315,15 @@ const zed::Clip& PlayPage::clip() const {
 // it, the marker staying where playing began.
 void PlayPage::togglePlay() {
     auto& engine = ctx_.processor.engine();
-    if (engine.clipPlaying())
+    if (engine.clipPlaying()) {
         engine.stopClip();
-    else
+    } else if (ctx_.processor.hostPlaying()) { // one transport at a time: the host's plays on
+        if (ctx_.notify)
+            ctx_.notify(juce::String(juce::PluginHostType().isFruityLoops() ? "FL Studio" : "The host") +
+                        " is playing: stop it first, then play the clip.");
+    } else {
         engine.playClip(roll_->startBeat());
+    }
 }
 
 // Stop goes back to the marker; pressed again, with nothing playing, it puts the marker at the start.

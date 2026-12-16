@@ -142,7 +142,9 @@ public:
     // where Pause left it, as a key at its root would, whatever the trigger and also while the player
     // is switched off; it repeats as Loop says and otherwise ends with the clip. Play while the clip
     // plays moves it to `fromBeat`. Pause ends its notes and keeps its place; Stop forgets the
-    // place. A key that starts the clip takes over. Any thread; the next block acts on it.
+    // place. A key that starts the clip takes over. One transport at a time: Play does nothing while
+    // the host's transport plays, and the host's starting stops Play's run. Any thread; the next
+    // block acts on it.
     void playClip(double fromBeat = -1.0);
     void pauseClip();
     void stopClip();

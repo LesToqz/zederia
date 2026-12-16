@@ -915,7 +915,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Control | Help strip |
 |---|---|
 | Clip On | Power switch. |
-| Play and Pause | Plays the clip from the playhead (the yellow line); pressed again it stops, and the playhead goes back to where it started (or press Alt). |
+| Play and Pause | Plays the clip from the playhead (the yellow line), not while the host plays; again, or Alt or Space, stops it there. |
 | Stop | Stops the clip, and the playhead goes back to where it started; pressed again, to the clip's start. |
 | Full screen | Shows the clip player over the whole window, with a large piano roll; this button or Esc comes back. |
 | Clip Slot | Which of the eight clips plays. |

@@ -234,6 +234,41 @@ TEST_CASE("play: Play starts from the beat it is given, and moves a run that pla
     CHECK(played.back().on == wrapped);
 }
 
+TEST_CASE("play: one transport at a time: Play waits while the host plays, and the host's start stops Play's run", "[play][clip]") {
+    Patch p;
+    Clip& clip = p.clips[0];
+    clip.bars = 1;
+    clip.tempo = 60.0;
+    clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.8}, {2.0, 0.5, 64, 0.8}, {3.0, 0.5, 65, 0.8}};
+    PlayRig rig(p); // the player switched off: only Play plays the clip
+    rig.transport.bpm = 120.0;
+    // The host plays: Play does nothing, and nothing of the clip sounds.
+    rig.transport.playing = true;
+    rig.run(256);
+    rig.engine.playClip(0.0);
+    rig.runFor(24000);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    CHECK(rig.notes().empty());
+    // The host stops: Play plays.
+    rig.transport.playing = false;
+    rig.run(256);
+    rig.engine.playClip(0.0);
+    rig.runFor(4800);
+    CHECK(rig.engine.clipPlaying());
+    auto played = rig.notes();
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].off < 0); // still sounding
+    // The host starts: Play's run stops, its note ends, and nothing more of the clip comes.
+    rig.transport.playing = true;
+    rig.run(256);
+    CHECK_FALSE(rig.engine.clipPlaying());
+    rig.runFor(48000 * 2);
+    played = rig.notes();
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].off >= 0);
+    CHECK(rig.engine.clipPosition() < 0.0);
+}
+
 TEST_CASE("play: a clip a key starts follows the host's tempo, or its own with Sync off or without a host tempo", "[play][clip]") {
     Patch p;
     p.clips[0].bars = 1;

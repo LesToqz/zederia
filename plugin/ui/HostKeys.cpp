@@ -130,6 +130,29 @@ void PresetKeys::setHostClipboardKeys(std::function<bool(char, void*)> handler) 
 
 void PresetKeys::setEditingKeys(std::function<bool(int, bool, bool, bool)> handler) { editingKeys_ = std::move(handler); }
 
+void PresetKeys::setSpaceKey(std::function<bool()> handler) { spaceKey_ = std::move(handler); }
+
+bool PresetKeys::spaceKey([[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
+#ifdef _WIN32
+    if (!down || repeat) { // the rest of a press: taken with it
+        const bool taken = spaceTaken_;
+        if (!down)
+            spaceTaken_ = false;
+        return taken;
+    }
+    spaceTaken_ = false;
+    if (spaceKey_ == nullptr || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_SHIFT) < 0 ||
+        GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0)
+        return false;
+    if (ownWindow(GetFocus()))
+        return false; // a Zederia window has the keyboard: a space typed there
+    spaceTaken_ = spaceKey_();
+    return spaceTaken_;
+#else
+    return false;
+#endif
+}
+
 bool PresetKeys::editingKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
 #ifdef _WIN32
     int code = 0;
@@ -233,6 +256,8 @@ bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down
     }
     if (down)
         altAlone_ = false; // another key with Alt: a shortcut, not a tap
+    if (virtualKey == VK_SPACE)
+        return spaceKey(down, repeat);
     if (editingKey(virtualKey, down, repeat))
         return true; // the piano roll's, after a click in it
     if (virtualKey == 'V' || virtualKey == 'C' || virtualKey == 'X')

@@ -28,11 +28,13 @@ void giveKeysToHost(juce::Component& root);
 
 // Inside a host, Up and Down switch presets while the user works in Zederia (from a click in one of
 // its windows until a click anywhere else in the host), although the host keeps the keyboard: the
-// two keys are taken before the host sees them, and every other key (Space) stays the host's.
+// two keys are taken before the host sees them, and other keys stay the host's, Space among them
+// but while Zederia's clip plays (Space then stops it, and the host's transport does not start).
 // Hosts ignore the keys a plug-in passes on to them, so Zederia cannot hold the keyboard and pass
 // Space along. Nothing is taken while a Zederia window has the keyboard (a text field being typed
 // in, a menu) or with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
-// a copied clip into FL Studio's piano roll. Windows only; elsewhere it does nothing.
+// a copied clip into FL Studio's piano roll and the piano roll's own editing keys after a click in
+// it. Windows only; elsewhere it does nothing.
 class PresetKeys {
 public:
     PresetKeys(juce::Component& window, std::function<void(int direction)> step);
@@ -56,6 +58,10 @@ public:
     // key from the host (its repeats are passed on too, and its release is taken); the handler acts
     // asynchronously. Called inside the keyboard hook, before Up and Down switch presets.
     void setEditingKeys(std::function<bool(int keyCode, bool ctrl, bool shift, bool repeat)> handler);
+    // Space pressed on its own while the host has the keyboard: true takes it from the host, its
+    // repeats and its release with it (while Zederia's clip plays, so the host's transport does not
+    // start beside it). Called inside the keyboard hook.
+    void setSpaceKey(std::function<bool()> handler);
     // What the thread's input hooks call (public for the tests). A mouse button went down over
     // `nativeWindow`. A key went down (again, when `repeat`: held) or up: true when it is taken from
     // the host (its step runs asynchronously, on the message thread). The wheel turned (with Alt held
@@ -72,6 +78,7 @@ public:
 private:
     bool clipboardKey(int virtualKey, bool down, bool repeat);
     bool editingKey(int virtualKey, bool down, bool repeat);
+    bool spaceKey(bool down, bool repeat);
 
     juce::Component::SafePointer<juce::Component> window_;
     std::shared_ptr<std::function<void(int)>> step_;
@@ -84,6 +91,8 @@ private:
     bool pasteTaken_ = false; // the V of a Ctrl+V taken: its repeats and release are taken too
     std::function<bool(int, bool, bool, bool)> editingKeys_;
     std::vector<int> editTaken_; // editing keys taken while down: their releases are taken too
+    std::function<bool()> spaceKey_;
+    bool spaceTaken_ = false;
 };
 
 } // namespace zui
