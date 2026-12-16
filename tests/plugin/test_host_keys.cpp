@@ -196,12 +196,31 @@ TEST_CASE("host keys: Up and Down switch presets after a click in the plug-in, e
         CHECK_FALSE(zui::PresetKeys::hookKey(VK_DOWN, kRelease));
         SetFocus(hostWindow);
 
+        // One of the plug-in's menus is open while the host has the keyboard: Up and Down are not
+        // taken, so the preset does not change behind a dropdown. A Down pressed before the menu
+        // opened still has its release taken.
+        CHECK(zui::PresetKeys::hookKey(VK_DOWN, kPress));
+        {
+            juce::PopupMenu menu;
+            menu.addItem(1, "Hall");
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&field));
+            REQUIRE(juce::Component::getCurrentlyModalComponent() != nullptr);
+            CHECK(zui::PresetKeys::hookKey(VK_DOWN, kRelease));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_DOWN, kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_DOWN, kRelease));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_UP, kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_UP, kRelease));
+            juce::PopupMenu::dismissAllActiveMenus();
+        }
+        pump();
+        CHECK(steps == std::vector<int>{1, -1, -1, 1});
+
         // A click anywhere else in the host: the arrows are the host's again.
         keys.clicked(hostWindow);
         CHECK_FALSE(keys.armed());
         CHECK_FALSE(zui::PresetKeys::hookKey(VK_DOWN, kPress));
         pump();
-        CHECK(steps.size() == 3);
+        CHECK(steps.size() == 4);
     }
     // Gone with the editor: the hooks are removed and nothing is taken.
     CHECK_FALSE(zui::PresetKeys::hooked());

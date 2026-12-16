@@ -33,7 +33,8 @@ void giveKeysToHost(juce::Component& root);
 // but while Zederia's clip plays (Space then stops it, and the host's transport does not start).
 // Hosts ignore the keys a plug-in passes on to them, so Zederia cannot hold the keyboard and pass
 // Space along. Nothing is taken while a Zederia window has the keyboard (a text field being typed
-// in, a menu) or with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
+// in, a menu), while one of its menus or dialogs is open (the host may have the keyboard then) or
+// with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
 // a copied clip into FL Studio's piano roll and the piano roll's own editing keys after a click in
 // it. Windows only; elsewhere it does nothing.
 class PresetKeys {

@@ -233,6 +233,13 @@ void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
 
 bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
 #ifdef _WIN32
+    // A menu or dialog of Zederia's is open: a new press is not taken (Up and Down would switch the
+    // preset behind a dropdown). The repeats and release of a key taken before it opened still are.
+    if (down && !repeat && juce::Component::getCurrentlyModalComponent() != nullptr && virtualKey != VK_MENU &&
+        virtualKey != VK_LMENU && virtualKey != VK_RMENU) {
+        altAlone_ = false;
+        return false;
+    }
     if (virtualKey == VK_MENU || virtualKey == VK_LMENU || virtualKey == VK_RMENU) {
         const double now = juce::Time::getMillisecondCounterHiRes();
         if (down) {
