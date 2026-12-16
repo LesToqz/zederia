@@ -320,6 +320,23 @@ TEST_CASE("host keys: after a click in Zederia the piano roll's editing keys are
         CHECK_FALSE(zui::PresetKeys::hookKey('C', kPress));
         CHECK_FALSE(zui::PresetKeys::hookKey('C', kRelease));
         CHECK(calls.size() == 6);
+        // Undo and redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) are the roll's, not the host's own undo.
+        {
+            const KeysHeld ctrl{VK_CONTROL, VK_LCONTROL};
+            CHECK(zui::PresetKeys::hookKey('Z', kPress));
+            CHECK(zui::PresetKeys::hookKey('Z', kRelease));
+            CHECK(zui::PresetKeys::hookKey('Y', kPress));
+            CHECK(zui::PresetKeys::hookKey('Y', kRelease));
+        }
+        {
+            const KeysHeld ctrlShift{VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT};
+            CHECK(zui::PresetKeys::hookKey('Z', kPress));
+            CHECK(zui::PresetKeys::hookKey('Z', kRelease));
+        }
+        REQUIRE(calls.size() == 9);
+        CHECK((calls[6].code == 'Z' && calls[6].ctrl && !calls[6].shift));
+        CHECK((calls[7].code == 'Y' && calls[7].ctrl));
+        CHECK((calls[8].code == 'Z' && calls[8].ctrl && calls[8].shift));
         // The roll leaves Up (nothing selected): Up switches presets, as before.
         take = false;
         CHECK(zui::PresetKeys::hookKey(VK_UP, kPress));

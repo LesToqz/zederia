@@ -165,7 +165,7 @@ bool PresetKeys::editingKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bo
     case VK_RIGHT: code = juce::KeyPress::rightKey; break;
     case VK_UP: code = juce::KeyPress::upKey; break;
     case VK_DOWN: code = juce::KeyPress::downKey; break;
-    case 'A': case 'B': case 'C': case 'V': case 'X':
+    case 'A': case 'B': case 'C': case 'V': case 'X': case 'Y': case 'Z':
         code = virtualKey;
         letter = true;
         break;

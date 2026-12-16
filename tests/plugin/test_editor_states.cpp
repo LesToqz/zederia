@@ -1359,6 +1359,28 @@ TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes 
     ztest::pumpMessages();
     CHECK(rig.processor.clip(1).notes.size() == 8);
     CHECK(rig.processor.clip(1).notes.back().start >= 8.0);
+    // Ctrl+Z undoes the paste and Ctrl+Shift+Z or Ctrl+Y redoes it: inside a host these come from the
+    // keyboard hook too, so the host's own undo (FL Studio's) does not take them. A held Ctrl+Z steps
+    // on with each repeat, as in the Standalone.
+    const auto notesAfter = [&](int code, bool shift, bool repeat = false) {
+        CHECK(play.rollKey(code, true, shift, repeat));
+        ztest::pumpMessages();
+        return rig.processor.clip(1).notes.size();
+    };
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Z', true) == 8);
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Y', false) == 8);
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Z', false, true) == 0); // held: the paste into this slot before it goes too
+    CHECK(notesAfter('Y', false) == 4);
+    // From the roll's own keyboard focus (the Standalone) the same.
+    CHECK(key('y', ctrl));
+    CHECK(rig.processor.clip(1).notes.size() == 8);
+    CHECK(key('z', ctrl));
+    CHECK(rig.processor.clip(1).notes.size() == 4);
+    CHECK(key('z', ctrl | juce::ModifierKeys::shiftModifier));
+    CHECK(rig.processor.clip(1).notes.size() == 8);
 #endif
 }
 

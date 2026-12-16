@@ -56,7 +56,8 @@ public:
     // decide there, and do the work asynchronously.
     void setHostClipboardKeys(std::function<bool(char key, void* focus)> handler);
     // The piano roll's editing keys while the host has the keyboard after a click in Zederia: Ctrl with
-    // A, B, C, V or X, Delete, Backspace, Escape and the arrows, as juce::KeyPress codes. True takes the
+    // A, B, C, V, X, Y or Z (Zederia's undo and redo, not the host's), Delete, Backspace, Escape and
+    // the arrows, as juce::KeyPress codes. True takes the
     // key from the host (its repeats are passed on too, and its release is taken); the handler acts
     // asynchronously. Called inside the keyboard hook, before Up and Down switch presets.
     void setEditingKeys(std::function<bool(int keyCode, bool ctrl, bool shift, bool repeat)> handler);
