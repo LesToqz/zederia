@@ -34,6 +34,9 @@ local bridge for AI agents. Please report what does not work.
   Ctrl+B duplicates the selection a bar on; full screen has **Copy notes** and **Paste notes**.
   Notes travel between slots and between the Zederias in one host. In a host the piano roll's
   keys work from a click in it; Space stays the host's, but for stopping a playing clip.
+- **Ctrl+Z in the piano roll inside FL Studio.** After a click in the clip player's piano roll,
+  Ctrl+Z undoes the note edit and Ctrl+Shift+Z or Ctrl+Y redoes it, as in the Standalone. FL
+  Studio took these keys for its own undo before, so the notes stayed as they were.
 - **The clip's length follows its notes.** Notes past the end make it longer, and when the last
   notes go it gets shorter again, but not below the length set in **Bars** (or brought by its MIDI
   file), so rests at the end of a loop stay.

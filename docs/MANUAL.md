@@ -278,9 +278,11 @@ page stays in full screen for when you return.
 - **Copy notes** (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
   cuts them. **Paste notes** (Ctrl+V) pastes them at the playhead, the first note on the yellow
   line, and selects them, as FL Studio does; Ctrl+B duplicates the selection a whole bar on. The
-  copied notes go between slots, and between the Zederias in one host. Inside a host the piano
-  roll's keys (these, Delete, Escape and the arrows) work from a click in it until a click
-  anywhere else; Space stays the host's, except that it stops the clip while the clip plays.
+  copied notes go between slots, and between the Zederias in one host. Ctrl+Z undoes a note edit
+  and Ctrl+Shift+Z (or Ctrl+Y) redoes it, as everywhere in Zederia. Inside a host the piano
+  roll's keys (these, undo and redo, Delete, Escape and the arrows) work from a click in it until
+  a click anywhere else, so Ctrl+Z there is Zederia's undo and not the host's; Space stays the
+  host's, except that it stops the clip while the clip plays.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
   rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
@@ -382,6 +384,7 @@ same on another computer.
 | Alt (on its own) | Play the clip player's clip from the playhead, or stop it, on the PLAY page |
 | Space while the clip plays | Stop the clip; the host does not get it, so its transport does not start |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y in the clip player's piano roll | Undo, redo; inside a host too, from a click in the piano roll (Zederia's undo, not the host's) |
 | Ctrl+V in FL Studio's piano roll | Paste the clip that Copy clip copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
