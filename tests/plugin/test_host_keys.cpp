@@ -181,6 +181,89 @@ private:
 
 } // namespace
 
+TEST_CASE("host keys: after a click in Zederia the piano roll's editing keys are taken for it, Space stays the host's", "[editor][focus][host][clip]") {
+    const HWND hostWindow = CreateWindowExW(0, L"STATIC", L"host", WS_OVERLAPPEDWINDOW, -4000, -4000, 400, 300, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(hostWindow != nullptr);
+    ShowWindow(hostWindow, SW_SHOWNA);
+    juce::Component plugin;
+    plugin.setBounds(0, 0, 300, 200);
+    plugin.addToDesktop(0, hostWindow);
+    plugin.setVisible(true);
+    REQUIRE(plugin.getPeer() != nullptr);
+    const auto pluginWindow = static_cast<HWND>(plugin.getPeer()->getNativeHandle());
+
+    struct Call {
+        int code;
+        bool ctrl, shift, repeat;
+    };
+    std::vector<Call> calls;
+    std::vector<int> steps;
+    bool take = true;
+    {
+        zui::PresetKeys keys(plugin, [&](int direction) { steps.push_back(direction); });
+        keys.setEditingKeys([&](int code, bool ctrl, bool shift, bool repeat) {
+            calls.push_back({code, ctrl, shift, repeat});
+            return take;
+        });
+        SetFocus(hostWindow);
+        // Before a click in Zederia the keys are the host's.
+        {
+            const KeysHeld ctrl{VK_CONTROL, VK_LCONTROL};
+            CHECK_FALSE(zui::PresetKeys::hookKey('C', kPress));
+            CHECK_FALSE(zui::PresetKeys::hookKey('C', kRelease));
+        }
+        CHECK(calls.empty());
+        keys.clicked(pluginWindow);
+        {
+            // Ctrl+C, and a held Ctrl+V: taken, press and release, the repeat passed on as one.
+            const KeysHeld ctrl{VK_CONTROL, VK_LCONTROL};
+            CHECK(zui::PresetKeys::hookKey('C', kPress));
+            CHECK(zui::PresetKeys::hookKey('C', kRelease));
+            CHECK(zui::PresetKeys::hookKey('V', kPress));
+            CHECK(zui::PresetKeys::hookKey('V', kPress | 0x40000000));
+            CHECK(zui::PresetKeys::hookKey('V', kRelease));
+            CHECK(zui::PresetKeys::hookKey('B', kPress));
+            CHECK(zui::PresetKeys::hookKey('B', kRelease));
+            CHECK_FALSE(zui::PresetKeys::hookKey(VK_DELETE, kPress)); // Delete with Ctrl is no editing key
+        }
+        REQUIRE(calls.size() == 4);
+        CHECK((calls[0].code == 'C' && calls[0].ctrl && !calls[0].repeat));
+        CHECK((calls[1].code == 'V' && !calls[1].repeat));
+        CHECK((calls[2].code == 'V' && calls[2].repeat));
+        CHECK(calls[3].code == 'B');
+        // Delete and an arrow, as juce::KeyPress codes: the arrow is the roll's, not a preset step.
+        CHECK(zui::PresetKeys::hookKey(VK_DELETE, kPress));
+        CHECK(zui::PresetKeys::hookKey(VK_DELETE, kRelease));
+        CHECK(zui::PresetKeys::hookKey(VK_UP, kPress));
+        CHECK(zui::PresetKeys::hookKey(VK_UP, kRelease));
+        REQUIRE(calls.size() == 6);
+        CHECK(calls[4].code == juce::KeyPress::deleteKey);
+        CHECK(calls[5].code == juce::KeyPress::upKey);
+        pump();
+        CHECK(steps.empty());
+        // Space, and a letter without Ctrl (the host's typing keyboard), stay the host's.
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, kRelease));
+        CHECK_FALSE(zui::PresetKeys::hookKey('C', kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey('C', kRelease));
+        CHECK(calls.size() == 6);
+        // The roll leaves Up (nothing selected): Up switches presets, as before.
+        take = false;
+        CHECK(zui::PresetKeys::hookKey(VK_UP, kPress));
+        CHECK(zui::PresetKeys::hookKey(VK_UP, kRelease));
+        pump();
+        CHECK(steps == std::vector<int>{-1});
+        // A click anywhere else in the host: the keys are the host's again.
+        take = true;
+        keys.clicked(hostWindow);
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_DELETE, kPress));
+        CHECK_FALSE(zui::PresetKeys::hookKey(VK_DELETE, kRelease));
+    }
+    plugin.removeFromDesktop();
+    DestroyWindow(hostWindow);
+}
+
 TEST_CASE("host keys: Ctrl+V, Ctrl+C and Ctrl+X in the host reach the clip player, which may take a Ctrl+V", "[editor][focus][host][clip]") {
     const HWND hostWindow = CreateWindowExW(0, L"STATIC", L"host", WS_OVERLAPPEDWINDOW, -4000, -4000, 400, 300, nullptr, nullptr,
                                             GetModuleHandleW(nullptr), nullptr);

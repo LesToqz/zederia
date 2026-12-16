@@ -55,6 +55,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
         presetKeys_ = std::make_unique<zui::PresetKeys>(*this, [this](int direction) { browsePreset(direction); });
         presetKeys_->setAltTap([this] { altTapped(); });
         presetKeys_->setHostClipboardKeys([this](char key, void* focus) { return hostClipboardKey(key, focus); });
+        presetKeys_->setEditingKeys([this](int key, bool ctrl, bool shift, bool repeat) { return rollKey(key, ctrl, shift, repeat); });
     }
     root_ = std::make_unique<Root>(*this);
     addAndMakeVisible(*root_);
@@ -994,10 +995,23 @@ bool ZederiaEditor::hostClipboardKey(char key, void* focus) {
     return play != nullptr && play->hostClipboardKey(key, focus);
 }
 
+bool ZederiaEditor::rollKey(int keyCode, bool ctrl, bool shift, bool repeat) {
+    if (!rollHasKeys_ || current_ != Play || !pageMade(Play))
+        return false;
+    auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get());
+    return play != nullptr && play->pianoRoll().isShowing() && play->rollKey(keyCode, ctrl, shift, repeat);
+}
+
 void ZederiaEditor::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isAltDown())
         altAlone_ = false; // Alt with a click (a modulation depth): not Play
     if (processor_.insideHost()) {
+        // The piano roll's editing keys come through the keyboard hook after a click in it, until a
+        // click anywhere else (ui/HostKeys.h).
+        if (pageMade(Play)) {
+            auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get());
+            rollHasKeys_ = play != nullptr && (e.eventComponent == &play->pianoRoll() || play->pianoRoll().isParentOf(e.eventComponent));
+        }
         // Inside a host: a click in the text field being typed in keeps typing; any other click
         // ends the typing and gives the keyboard back to the host.
         auto* focused = juce::Component::getCurrentlyFocusedComponent();

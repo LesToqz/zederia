@@ -1207,6 +1207,84 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     rig.frames(2);
 }
 
+TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 4); // four notes in the first beat, one bar
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const int ctrl = juce::ModifierKeys::commandModifier;
+    const auto key = [&](int code, int mods = 0) { return roll.keyPressed(juce::KeyPress(code, juce::ModifierKeys(mods), 0)); };
+    const auto clip = [&] { return rig.processor.clip(0); };
+    const auto original = clip();
+    // Ctrl+A, Ctrl+C, the playhead on bar 2 (past the end), Ctrl+V: the notes there, the clip a bar
+    // longer, the pasted notes selected; one undo step takes it back.
+    CHECK(key('a', ctrl));
+    CHECK(key('c', ctrl));
+    play.setPlayhead(4.0);
+    CHECK(play.playhead() == 4.0);
+    CHECK(key('v', ctrl));
+    auto c = clip();
+    REQUIRE(c.notes.size() == 8);
+    CHECK(c.bars == 2.0);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(c.notes[i + 4].start == Catch::Approx(original.notes[i].start + 4.0));
+        CHECK(c.notes[i + 4].key == original.notes[i].key);
+        CHECK(c.notes[i + 4].velocity == original.notes[i].velocity);
+    }
+    rig.processor.session().undo();
+    CHECK(clip() == original);
+    // Ctrl+B: the selection again a whole bar on.
+    CHECK(key('a', ctrl));
+    CHECK(key('b', ctrl));
+    c = clip();
+    REQUIRE(c.notes.size() == 8);
+    CHECK(c.notes[4].start == Catch::Approx(original.notes[0].start + 4.0));
+    CHECK(c.bars == 2.0);
+    rig.processor.session().undo();
+    CHECK(clip() == original);
+    // Ctrl+X cuts the notes; Ctrl+V at the start brings them back.
+    CHECK(key('a', ctrl));
+    CHECK(key('x', ctrl));
+    CHECK(clip().notes.empty());
+    play.setPlayhead(0.0);
+    CHECK(key('v', ctrl));
+    CHECK(clip().notes == original.notes);
+    // Delete removes the selected (pasted) notes, and the selection with them: then it does nothing.
+    CHECK(key(juce::KeyPress::deleteKey));
+    CHECK(clip().notes.empty());
+    rig.processor.session().undo();
+    CHECK_FALSE(key(juce::KeyPress::deleteKey));
+    // Copy notes and Paste notes carry notes to another slot (the clipboard is the process's).
+    juce::String message;
+    CHECK(play.copyNotes(message));
+    CHECK(message.contains("Copied 4 notes"));
+    rig.processor.session().setValue(idx("clip.slot"), 2);
+    rig.frames(2);
+    CHECK(play.playhead() == 0.0); // another clip plays from its start
+    CHECK(play.pasteNotes(message));
+    CHECK(message.contains("Pasted 4 notes"));
+    CHECK(rig.processor.clip(1).notes == original.notes);
+    // Inside a host the keys come from the keyboard hook: the roll takes them, and acts from the
+    // message loop; Space is not one of them.
+    CHECK(play.rollKey('A', true, false, false));
+    CHECK(play.rollKey('C', true, false, false));
+    play.setPlayhead(8.0);
+    CHECK(play.rollKey('V', true, false, false));
+    CHECK_FALSE(play.rollKey(juce::KeyPress::spaceKey, false, false, false));
+    CHECK(rig.processor.clip(1).notes.size() == 4);
+#ifdef _WIN32
+    ztest::pumpMessages();
+    CHECK(rig.processor.clip(1).notes.size() == 8);
+    CHECK(rig.processor.clip(1).notes.back().start >= 8.0);
+#endif
+}
+
 #ifdef _WIN32
 TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
     Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place

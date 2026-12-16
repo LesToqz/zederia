@@ -8,6 +8,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
 
 namespace zui {
 
@@ -48,6 +51,11 @@ public:
     // piano roll); Ctrl+C and Ctrl+X always go on to the host. Called inside the keyboard hook:
     // decide there, and do the work asynchronously.
     void setHostClipboardKeys(std::function<bool(char key, void* focus)> handler);
+    // The piano roll's editing keys while the host has the keyboard after a click in Zederia: Ctrl with
+    // A, B, C, V or X, Delete, Backspace, Escape and the arrows, as juce::KeyPress codes. True takes the
+    // key from the host (its repeats are passed on too, and its release is taken); the handler acts
+    // asynchronously. Called inside the keyboard hook, before Up and Down switch presets.
+    void setEditingKeys(std::function<bool(int keyCode, bool ctrl, bool shift, bool repeat)> handler);
     // What the thread's input hooks call (public for the tests). A mouse button went down over
     // `nativeWindow`. A key went down (again, when `repeat`: held) or up: true when it is taken from
     // the host (its step runs asynchronously, on the message thread). The wheel turned (with Alt held
@@ -63,6 +71,7 @@ public:
 
 private:
     bool clipboardKey(int virtualKey, bool down, bool repeat);
+    bool editingKey(int virtualKey, bool down, bool repeat);
 
     juce::Component::SafePointer<juce::Component> window_;
     std::shared_ptr<std::function<void(int)>> step_;
@@ -73,6 +82,8 @@ private:
     double altSince_ = 0.0;
     std::function<bool(char, void*)> clipboardKeys_;
     bool pasteTaken_ = false; // the V of a Ctrl+V taken: its repeats and release are taken too
+    std::function<bool(int, bool, bool, bool)> editingKeys_;
+    std::vector<int> editTaken_; // editing keys taken while down: their releases are taken too
 };
 
 } // namespace zui

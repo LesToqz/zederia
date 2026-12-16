@@ -8,9 +8,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cmath>
+#include <limits>
 
 namespace zui {
 
@@ -566,6 +568,14 @@ private:
 // (and the keys that start or stop sounding), and each part checks the area being painted first.
 
 namespace {
+// The notes that Copy notes, Ctrl+C and Ctrl+X took, from the first one's start (beat 0): one
+// clipboard for every piano roll in the process, so notes go between slots and between the
+// Zederias in one host.
+std::vector<zed::ClipNote>& noteClipboard() {
+    static std::vector<zed::ClipNote> notes;
+    return notes;
+}
+
 constexpr float kRollInset = 4.0f;
 constexpr float kKeysWidth = 64.0f, kScrollWidth = 14.0f, kOverviewHeight = 20.0f, kRulerHeight = 18.0f, kSplitHeight = 8.0f;
 constexpr float kArrow = 14.0f; // the step arrows at the ends of the scroll bars
@@ -597,9 +607,11 @@ public:
     std::set<int> selected;
     // The playhead marker, as in FL Studio: where Play starts, in beats. The yellow line shows it while
     // nothing plays; a click or a drag in the ruler moves it (and a run of Play with it).
+    // It may stand after the clip's end, as FL Studio's does (Play comes round from there in a loop,
+    // and pasted notes make the clip longer), up to the longest a clip gets.
     double startBeat() const { return startBeat_; }
     void setStartBeat(double beat) {
-        const double last = std::max(0.0, page_.clip().lengthBeats() - (grid > 0.0 ? grid : 1.0 / 16.0));
+        const double last = 256.0 * std::max(1, page_.clip().beatsPerBar) - (grid > 0.0 ? grid : 1.0 / 16.0);
         startBeat_ = juce::jlimit(0.0, last, beat);
     }
     // Full screen's view: the pixels a row takes, the velocity lane's height (both kept with the
@@ -627,8 +639,8 @@ public:
         juce::String text = notesHelp();
         const auto a = areas();
         if (a.ruler.contains(p)) {
-            text = full_ ? "Click or drag to place the playhead: Play starts there. Ctrl+wheel zooms in time; the wheel here moves along."
-                         : "Click or drag to place the playhead: Play starts there.";
+            text = full_ ? "Click or drag to place the playhead: Play starts and Ctrl+V pastes there. Ctrl+wheel zooms in time; the wheel here moves along."
+                         : "Click or drag to place the playhead: Play starts and Ctrl+V pastes there.";
         } else if (full_) {
             if (a.overview.contains(p))
                 text = "The whole clip: drag the window to move along it, its edges to zoom; the arrows step a bar.";
@@ -848,10 +860,8 @@ public:
             }
         }
         // The playhead: where the clip is while something plays it, and otherwise the marker Play
-        // starts from (within the clip, which may have got shorter). The strip it leaves and the one it
-        // comes to.
+        // starts from. The strip it leaves and the one it comes to.
         const bool running = position >= 0.0 && !engine.clipPaused();
-        setStartBeat(startBeat_);
         const int x = playheadX(running ? position : startBeat_);
         if (x != playX_ || running != playRunning_) {
             if (playX_ >= 0)
@@ -1629,42 +1639,167 @@ public:
     }
     bool keyPressed(const juce::KeyPress& key) override {
         const auto mods = key.getModifiers();
-        const int code = key.getKeyCode();
-        if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && !selected.empty()) {
-            auto c = page_.clip();
-            std::vector<zed::ClipNote> kept;
-            for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
-                if (!selected.count(i))
-                    kept.push_back(c.notes[static_cast<std::size_t>(i)]);
-            c.notes = kept;
-            selected.clear();
-            commitClip(c, "Delete notes");
-            return true;
-        }
-        if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0)) {
-            selected.clear();
-            for (int i = 0; i < static_cast<int>(page_.clip().notes.size()); ++i)
-                selected.insert(i);
-            repaint();
-            return true;
-        }
-        if (selected.empty() || mods.isCommandDown() || mods.isAltDown())
+        return !mods.isAltDown() && editKey(key.getKeyCode(), mods.isCommandDown(), mods.isShiftDown(), true);
+    }
+    // The roll's editing keys, from its own keyboard focus or, inside a host, from the keyboard hook
+    // (ui/HostKeys.h). With Ctrl: A selects every note, C copies, X cuts, V pastes at the playhead, B
+    // duplicates. Delete removes the selected notes, Escape lets go of them, and the arrows move them:
+    // Up and Down a semitone (an octave with Shift), Left and Right a snap step (a bar with Shift).
+    // True when the key does something; with `act` false it only says so.
+    bool editKey(int code, bool ctrl, bool shift, bool act) {
+        const auto letter = [code](char c) { return code == c || code == c - 'a' + 'A'; };
+        const auto& c = page_.clip();
+        if (ctrl) {
+            if (letter('a')) {
+                if (act) {
+                    selected.clear();
+                    for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
+                        selected.insert(i);
+                    repaint();
+                }
+                return !c.notes.empty();
+            }
+            if (letter('c') || letter('x'))
+                return act ? say(copyNotes(letter('x')), letter('x') ? "Cut" : "Copied") : !c.notes.empty();
+            if (letter('v'))
+                return act ? say(pasteNotes(), "Pasted") : !noteClipboard().empty();
+            if (letter('b'))
+                return act ? say(duplicateNotes(), "Duplicated") : !c.notes.empty();
             return false;
-        // The selected notes: Up and Down a semitone (an octave with Shift), Left and Right a snap step
-        // (a bar with Shift). Escape lets go of them.
-        const double bar = static_cast<double>(std::max(1, page_.clip().beatsPerBar));
-        const double along = mods.isShiftDown() ? bar : grid > 0.0 ? grid : 0.25;
-        const int octave = mods.isShiftDown() ? 12 : 1;
-        if (code == juce::KeyPress::upKey) nudge(0.0, octave);
-        else if (code == juce::KeyPress::downKey) nudge(0.0, -octave);
-        else if (code == juce::KeyPress::rightKey) nudge(along, 0);
-        else if (code == juce::KeyPress::leftKey) nudge(-along, 0);
+        }
+        if (selected.empty())
+            return false;
+        if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
+            if (act) {
+                auto edited = c;
+                std::vector<zed::ClipNote> kept;
+                for (int i = 0; i < static_cast<int>(edited.notes.size()); ++i)
+                    if (!selected.count(i))
+                        kept.push_back(edited.notes[static_cast<std::size_t>(i)]);
+                edited.notes = kept;
+                selected.clear();
+                commitClip(edited, "Delete notes");
+            }
+            return true;
+        }
+        const double bar = static_cast<double>(std::max(1, c.beatsPerBar));
+        const double along = shift ? bar : grid > 0.0 ? grid : 0.25;
+        const int octave = shift ? 12 : 1;
+        if (code == juce::KeyPress::upKey) { if (act) nudge(0.0, octave); }
+        else if (code == juce::KeyPress::downKey) { if (act) nudge(0.0, -octave); }
+        else if (code == juce::KeyPress::rightKey) { if (act) nudge(along, 0); }
+        else if (code == juce::KeyPress::leftKey) { if (act) nudge(-along, 0); }
         else if (code == juce::KeyPress::escapeKey) {
-            selected.clear();
-            repaint();
+            if (act) {
+                selected.clear();
+                repaint();
+            }
         } else
             return false;
         return true;
+    }
+
+    // --- Copy, cut, paste, duplicate ---------------------------------------------------------------------
+    // The notes an edit works on: the selected ones, or every note when none is selected (as FL Studio).
+    std::vector<int> chosen(const zed::Clip& c) const {
+        std::vector<int> out;
+        for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
+            if (selected.empty() || selected.count(i) > 0)
+                out.push_back(i);
+        return out;
+    }
+    // The chosen notes to the note clipboard, from the first one's start; Cut takes them out of the
+    // clip as well. How many; 0 with no notes.
+    int copyNotes(bool cut) {
+        auto c = page_.clip();
+        const auto which = chosen(c);
+        if (which.empty())
+            return 0;
+        double first = std::numeric_limits<double>::max();
+        for (const int i : which)
+            first = std::min(first, c.notes[static_cast<std::size_t>(i)].start);
+        auto& board = noteClipboard();
+        board.clear();
+        for (const int i : which) {
+            auto n = c.notes[static_cast<std::size_t>(i)];
+            n.start -= first;
+            board.push_back(n);
+        }
+        if (cut) {
+            std::vector<zed::ClipNote> kept;
+            for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
+                if (std::find(which.begin(), which.end(), i) == which.end())
+                    kept.push_back(c.notes[static_cast<std::size_t>(i)]);
+            c.notes = std::move(kept);
+            selected.clear();
+            commitClip(c, "Cut notes");
+        }
+        return static_cast<int>(board.size());
+    }
+    // The note clipboard at the playhead (the first note on the yellow line, as FL Studio pastes), the
+    // pasted notes selected. How many; 0 when nothing was copied or the clip has no room.
+    int pasteNotes() {
+        const auto& board = noteClipboard();
+        auto c = page_.clip();
+        if (board.empty() || c.notes.size() + board.size() > static_cast<std::size_t>(zed::kMaxClipNotes))
+            return 0;
+        const int first = static_cast<int>(c.notes.size());
+        for (auto n : board) {
+            n.start += startBeat_;
+            c.notes.push_back(n);
+        }
+        growToHold(c);
+        selected.clear();
+        for (int i = first; i < static_cast<int>(c.notes.size()); ++i)
+            selected.insert(i);
+        commitClip(c, "Paste notes");
+        return static_cast<int>(board.size());
+    }
+    // The chosen notes again, right after themselves: a whole number of bars on (FL Studio's Ctrl+B).
+    int duplicateNotes() {
+        auto c = page_.clip();
+        const auto which = chosen(c);
+        if (which.empty() || c.notes.size() + which.size() > static_cast<std::size_t>(zed::kMaxClipNotes))
+            return 0;
+        double first = std::numeric_limits<double>::max(), last = 0.0;
+        for (const int i : which) {
+            const auto& n = c.notes[static_cast<std::size_t>(i)];
+            first = std::min(first, n.start);
+            last = std::max(last, n.start + n.length);
+        }
+        const double bar = static_cast<double>(std::max(1, c.beatsPerBar));
+        const double shift = std::max(1.0, std::ceil((last - first) / bar - 1.0e-9)) * bar;
+        const int at = static_cast<int>(c.notes.size());
+        for (const int i : which) {
+            auto n = c.notes[static_cast<std::size_t>(i)];
+            n.start += shift;
+            c.notes.push_back(n);
+        }
+        growToHold(c);
+        selected.clear();
+        for (int i = at; i < static_cast<int>(c.notes.size()); ++i)
+            selected.insert(i);
+        commitClip(c, "Duplicate notes");
+        return static_cast<int>(which.size());
+    }
+    // Notes that reach past the end make the clip longer, by whole bars (at most 256).
+    static void growToHold(zed::Clip& c) {
+        double end = 0.0;
+        for (const auto& n : c.notes)
+            end = std::max(end, n.start + n.length);
+        const double bar = static_cast<double>(std::max(1, c.beatsPerBar));
+        c.bars = std::max(c.bars, std::min(256.0, std::ceil(end / bar - 1.0e-9)));
+    }
+    // What a copy, cut, paste or duplicate did, for the help strip: "Pasted 6 notes at the playhead."
+    juce::String said(int count, const juce::String& what) const {
+        if (count <= 0)
+            return what == "Pasted" ? "Copy notes first (Ctrl+C or Copy notes), then paste them." : "The clip has no notes.";
+        return what + " " + juce::String(count) + (count == 1 ? " note" : " notes") + (what == "Pasted" ? " at the playhead." : ".");
+    }
+    bool say(int count, const juce::String& what) {
+        if (ctx_.notify)
+            ctx_.notify(said(count, what));
+        return count > 0;
     }
     void quantize(double step) {
         auto c = page_.clip();
@@ -2048,9 +2183,25 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     copyHostButton_ = &parts_.add<Button>(*clips_, "Copy to DAW", Glyph::Export);
     copyClipButton_ = &parts_.add<Button>(*clips_, "Copy clip", Glyph::Copy);
     pasteClipButton_ = &parts_.add<Button>(*clips_, "Paste clip", Glyph::Paste);
+    copyNotesButton_ = &parts_.add<Button>(*clips_, "Copy notes", Glyph::Copy);
+    pasteNotesButton_ = &parts_.add<Button>(*clips_, "Paste notes", Glyph::Paste);
     triggerCaption_ = &parts_.add<Caption>(*clips_, "Trigger", kTextSmall, true);
-    for (Button* b : {copyHostButton_, copyClipButton_, pasteClipButton_})
+    for (Button* b : {copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_})
         b->textSize = kTextSmall + 0.5f;
+    copyNotesButton_->setHelp("Copy notes", "Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them).");
+    pasteNotesButton_->setHelp("Paste notes", "Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection.");
+    copyNotesButton_->onClick = [this] {
+        juce::String message;
+        copyNotes(message);
+        if (ctx_.notify)
+            ctx_.notify(message);
+    };
+    pasteNotesButton_->onClick = [this] {
+        juce::String message;
+        pasteNotes(message);
+        if (ctx_.notify)
+            ctx_.notify(message);
+    };
     copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in the open piano roll. Elsewhere, copies it as a MIDI file to paste into a "
                                             "host or a folder.");
     copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
@@ -2077,7 +2228,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(error.isNotEmpty() ? error : juce::String("Copy a clip first."));
         }
     };
-    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, triggerCaption_};
+    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_, triggerCaption_};
     for (auto* c : fullOnly_)
         c->setVisible(false);
     for (Button* b : {playButton_, stopButton_}) {
@@ -2156,6 +2307,35 @@ void PlayPage::stopPlay() {
         roll_->setStartBeat(0.0);
 }
 
+double PlayPage::playhead() const { return roll_->startBeat(); }
+void PlayPage::setPlayhead(double beat) { roll_->setStartBeat(beat); }
+
+bool PlayPage::copyNotes(juce::String& message, bool cut) {
+    const int count = roll_->copyNotes(cut);
+    message = count > 0 ? roll_->said(count, cut ? "Cut" : "Copied") + " Paste notes puts them at the playhead." : roll_->said(0, "Copied");
+    return count > 0;
+}
+
+bool PlayPage::pasteNotes(juce::String& message) {
+    const int count = roll_->pasteNotes();
+    message = roll_->said(count, "Pasted");
+    return count > 0;
+}
+
+bool PlayPage::rollKey(int keyCode, bool ctrl, bool shift, bool repeat) {
+    if (!roll_->editKey(keyCode, ctrl, shift, false))
+        return false;
+    // A held key repeats: the arrows move the notes on, the others act once.
+    const bool arrow = keyCode == juce::KeyPress::leftKey || keyCode == juce::KeyPress::rightKey || keyCode == juce::KeyPress::upKey ||
+                       keyCode == juce::KeyPress::downKey;
+    if (!repeat || arrow)
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<PlayPage>(this), keyCode, ctrl, shift] {
+            if (safe != nullptr)
+                safe->roll_->editKey(keyCode, ctrl, shift, true);
+        });
+    return true;
+}
+
 void PlayPage::setFullScreen(bool on) {
     if (on == full_)
         return;
@@ -2232,6 +2412,9 @@ void PlayPage::layoutClips(juce::Rectangle<int> body) {
     at(clipInfo_, 768, 96, 340, 24);
     at(quantizeButton_, 944, 0, 160, 24);
     at(midiThru_, 944, 65, 160, 22);
+    // Notes between places: the clipboard the piano rolls share.
+    at(copyNotesButton_, 1120, 0, 160, 24);
+    at(pasteNotesButton_, 1120, 32, 160, 24);
 }
 
 juce::File PlayPage::clipFile() const {

@@ -128,6 +128,55 @@ void PresetKeys::setAltTap(std::function<void()> tap) { altTap_ = std::make_shar
 
 void PresetKeys::setHostClipboardKeys(std::function<bool(char, void*)> handler) { clipboardKeys_ = std::move(handler); }
 
+void PresetKeys::setEditingKeys(std::function<bool(int, bool, bool, bool)> handler) { editingKeys_ = std::move(handler); }
+
+bool PresetKeys::editingKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
+#ifdef _WIN32
+    int code = 0;
+    bool letter = false;
+    switch (virtualKey) {
+    case VK_DELETE: code = juce::KeyPress::deleteKey; break;
+    case VK_BACK: code = juce::KeyPress::backspaceKey; break;
+    case VK_ESCAPE: code = juce::KeyPress::escapeKey; break;
+    case VK_LEFT: code = juce::KeyPress::leftKey; break;
+    case VK_RIGHT: code = juce::KeyPress::rightKey; break;
+    case VK_UP: code = juce::KeyPress::upKey; break;
+    case VK_DOWN: code = juce::KeyPress::downKey; break;
+    case 'A': case 'B': case 'C': case 'V': case 'X':
+        code = virtualKey;
+        letter = true;
+        break;
+    default: return false;
+    }
+    const auto taken = std::find(editTaken_.begin(), editTaken_.end(), virtualKey);
+    if (!down) { // the release of a key taken goes with it
+        if (taken == editTaken_.end())
+            return false;
+        editTaken_.erase(taken);
+        return true;
+    }
+    if (repeat && taken != editTaken_.end()) { // held: the roll decides whether it acts again
+        if (editingKeys_ != nullptr)
+            editingKeys_(code, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, true);
+        return true;
+    }
+    if (editingKeys_ == nullptr || !armed_ || window_ == nullptr || GetKeyState(VK_MENU) < 0)
+        return false;
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    if (ctrl != letter || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0)
+        return false; // the letters with Ctrl, the other keys without
+    if (ownWindow(GetFocus()))
+        return false; // a Zederia window has the keyboard and reads its own keys
+    if (!editingKeys_(code, ctrl, shift, false))
+        return false;
+    if (taken == editTaken_.end())
+        editTaken_.push_back(virtualKey);
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool PresetKeys::clipboardKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
 #ifdef _WIN32
     const bool paste = virtualKey == 'V';
@@ -184,6 +233,8 @@ bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down
     }
     if (down)
         altAlone_ = false; // another key with Alt: a shortcut, not a tap
+    if (editingKey(virtualKey, down, repeat))
+        return true; // the piano roll's, after a click in it
     if (virtualKey == 'V' || virtualKey == 'C' || virtualKey == 'X')
         return clipboardKey(virtualKey, down, repeat);
     const int which = virtualKey == VK_UP ? 0 : virtualKey == VK_DOWN ? 1 : -1;

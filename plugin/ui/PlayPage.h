@@ -39,6 +39,19 @@ public:
     // stops too, and with nothing playing puts the marker back at the clip's start.
     void togglePlay();
     void stopPlay();
+    // The playhead marker, in beats of the clip: where Play starts and pasted notes go.
+    double playhead() const;
+    void setPlayhead(double beat);
+
+    // Copy notes and Paste notes (and Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the piano roll): the selected
+    // notes, or all of them, to a clipboard every piano roll in the process shares; pasted at the
+    // playhead. `message` says what happened.
+    bool copyNotes(juce::String& message, bool cut = false);
+    bool pasteNotes(juce::String& message);
+    // An editing key for the piano roll, from the keyboard hook inside a host (ui/HostKeys.h), as a
+    // juce::KeyPress code: true when the roll takes it, and then it acts on it asynchronously (a held
+    // arrow again with each repeat).
+    bool rollKey(int keyCode, bool ctrl, bool shift, bool repeat);
 
     int clipSlot() const;  // 0..7
     int patternSlot() const; // 0..11
@@ -95,6 +108,7 @@ private:
     Button *fullButton_ = nullptr, *playButton_ = nullptr, *stopButton_ = nullptr;
     Button *importButton_ = nullptr, *exportButton_ = nullptr, *quantizeButton_ = nullptr, *clearButton_ = nullptr;
     Button *copyHostButton_ = nullptr, *copyClipButton_ = nullptr, *pasteClipButton_ = nullptr;
+    Button *copyNotesButton_ = nullptr, *pasteNotesButton_ = nullptr;
     Toggle *latch_ = nullptr, *loop_ = nullptr, *midiOut_ = nullptr, *midiThru_ = nullptr, *sync_ = nullptr;
     ClipNumber *tempo_ = nullptr, *bars_ = nullptr;
     std::vector<juce::Component*> fullOnly_; // parts that show in full screen only
