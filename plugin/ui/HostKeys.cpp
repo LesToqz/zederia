@@ -299,6 +299,12 @@ bool typingIn(const juce::Component& root) {
 }
 
 void giveKeysToHost(juce::Component& root) {
+    // A menu or dialog is open: it stays where the keyboard is until it closes. A window losing the
+    // keyboard under an open menu is, to JUCE, a click outside it, and the menu closes (in FL Studio,
+    // which gives a plug-in's window the keyboard when it is clicked, every dropdown and right-click
+    // menu closed as it opened).
+    if (juce::Component::getCurrentlyModalComponent() != nullptr)
+        return;
     if (auto* focused = juce::Component::getCurrentlyFocusedComponent(); focused != nullptr && (focused == &root || root.isParentOf(focused)))
         focused->giveAwayKeyboardFocus();
 #ifdef _WIN32

@@ -89,6 +89,59 @@ void pump() {
 
 } // namespace
 
+TEST_CASE("host keys: a menu stays open while the keyboard would go back to the host", "[editor][focus][host][menu]") {
+    // Inside FL Studio every dropdown and right-click menu closed as it opened: the click had given
+    // the plug-in's window the keyboard, and giving it back to the host took it from the window the
+    // menu came from, which JUCE reads as a click outside the menu.
+    juce::Component host;
+    host.setBounds(-4000, -4000, 400, 300);
+    host.addToDesktop(0);
+    host.setVisible(true);
+    REQUIRE(host.getPeer() != nullptr);
+
+    juce::Component plugin;
+    juce::Component choice; // a dropdown
+    choice.setWantsKeyboardFocus(true);
+    plugin.setBounds(0, 0, 300, 200);
+    choice.setBounds(10, 10, 120, 24);
+    plugin.addAndMakeVisible(choice);
+    plugin.addToDesktop(0, host.getPeer()->getNativeHandle());
+    plugin.setVisible(true);
+    REQUIRE(plugin.getPeer() != nullptr);
+    const auto pluginWindow = static_cast<HWND>(plugin.getPeer()->getNativeHandle());
+    const auto hostWindow = static_cast<HWND>(host.getPeer()->getNativeHandle());
+
+    choice.grabKeyboardFocus(); // the click gave the plug-in's window the keyboard
+    REQUIRE(GetFocus() == pluginWindow);
+    int result = -1;
+    juce::PopupMenu menu;
+    menu.addItem(1, "Hall");
+    menu.addItem(2, "Plate");
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&choice), [&](int r) { result = r; });
+    auto* open = juce::Component::getCurrentlyModalComponent();
+    REQUIRE(open != nullptr);
+
+    // The editor gives the keyboard back after the click and in every frame: not while a menu is open.
+    // (Checked before the message loop runs: JUCE's menus close themselves when another program is in
+    // front, as the tests run.)
+    zui::giveKeysToHost(plugin);
+    CHECK(result == -1);
+    CHECK(juce::Component::getCurrentlyModalComponent() == open);
+    CHECK(GetFocus() == pluginWindow);
+
+    // Once it has closed, the keyboard goes back to the host.
+    juce::PopupMenu::dismissAllActiveMenus();
+    pump();
+    CHECK(result == 0);
+    CHECK(juce::Component::getCurrentlyModalComponent() == nullptr);
+    zui::giveKeysToHost(plugin);
+    CHECK(juce::Component::getCurrentlyFocusedComponent() == nullptr);
+    CHECK(GetFocus() == hostWindow);
+
+    plugin.removeFromDesktop();
+    host.removeFromDesktop();
+}
+
 TEST_CASE("host keys: Up and Down switch presets after a click in the plug-in, every other key stays the host's", "[editor][focus][host]") {
     // A host's window that is not one of the plug-in's own. (Keys posted in a test never reach the
     // keyboard hook, which Windows calls for real key presses only; real ones would go to the user's

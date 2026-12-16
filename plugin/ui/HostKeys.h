@@ -23,7 +23,8 @@ void setKeysStayWithHost(bool on);
 bool typingIn(const juce::Component& root);
 
 // Takes the keyboard focus from `root`'s parts and, when `root`'s window has the keyboard, gives it
-// to the host's window around it (Windows; elsewhere only the first).
+// to the host's window around it (Windows; elsewhere only the first). Nothing while a menu or a
+// dialog is open (a modal component): taking the keyboard from under a menu closes it.
 void giveKeysToHost(juce::Component& root);
 
 // Inside a host, Up and Down switch presets while the user works in Zederia (from a click in one of

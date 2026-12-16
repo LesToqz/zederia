@@ -1064,7 +1064,8 @@ void ZederiaEditor::timerCallback() {
     if (getTimerInterval() != interval)
         startTimer(interval);
     // Inside a host, the keyboard comes back to it within a frame whenever a part took it in code
-    // (a page's first control, a closed overlay, a text field finished with Enter or Escape).
+    // (a page's first control, a closed overlay, a text field finished with Enter or Escape), and
+    // once a menu or dialog has closed (zui::giveKeysToHost leaves an open one alone).
     if (processor_.insideHost() && !zui::typingIn(*this))
         zui::giveKeysToHost(*this);
     tickFrame();
