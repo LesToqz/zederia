@@ -647,3 +647,16 @@ list_presets {"search": "user tag:bell"}
 `tag_presets` changes user presets only; factory presets are reported as skipped. The search
 language takes free words plus `tag:`, `type:`, `genre:`, `pack:`, `author:`, `rating:`, `fav`,
 `factory` and `user`.
+
+## 14. Changing Zederia's code: commit in steps
+
+For agents that work on Zederia's source rather than its sounds:
+
+- Commit in steps as the work goes: each logical piece gets its own commit once it builds and its
+  tests pass (for example a version bump, then each fix or feature, then the docs), not one large
+  commit at the end.
+- Every commit should build on its own and keep the tests it touches passing.
+- Write messages in the repository's style: a short subject line, then a body that says what
+  changed and why.
+- Never commit straight to `master`: work on a branch.
+- Do not push, tag or publish a release unless asked.
