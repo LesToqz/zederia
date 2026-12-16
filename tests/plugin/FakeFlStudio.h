@@ -25,6 +25,8 @@ namespace ztest {
 class RecordingDropTarget final : public IDropTarget {
 public:
     bool accept = true;
+    // As FL Studio does: while it takes a drop it runs the message loop, for this long (ms).
+    int loopInDrop = 0;
     int entered = 0, over = 0, left = 0, drops = 0;
     DWORD dropKeys = 0;
     POINTL at{};
@@ -74,6 +76,14 @@ public:
                 files.add(juce::String(name.data()));
             }
             ReleaseStgMedium(&medium);
+        }
+        for (const DWORD until = GetTickCount() + static_cast<DWORD>(loopInDrop); loopInDrop > 0 && GetTickCount() < until;) {
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            Sleep(5);
         }
         *effect = accept ? DROPEFFECT_COPY : DROPEFFECT_NONE;
         return S_OK;

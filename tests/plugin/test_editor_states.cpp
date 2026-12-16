@@ -1173,15 +1173,29 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
         // there once FL shows it, not on whatever channel the piano roll showed before.
         rig.editor->addToDesktop(0, fl.pluginForm);
         REQUIRE(rig.editor->getPeer() != nullptr);
+        // FL runs its message loop while it takes the drop: the drop still comes once, and nothing
+        // runs twice (a timer firing inside itself crashed FL Studio here).
+        fl.target.loopInDrop = 400;
         REQUIRE(play.copyClipForHost(message));
         CHECK(message.contains("this channel's piano roll"));
         CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
         CHECK(fl.target.drops == 3); // not yet: FL shows the piano roll first
         for (int round = 0; round < 40 && fl.target.drops == 3; ++round)
             ztest::pumpMessages();
+        for (int round = 0; round < 20; ++round) // long enough for any second drop to come
+            ztest::pumpMessages();
         CHECK(fl.target.drops == 4);
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        // Copy clip and Ctrl+V in FL's piano roll, FL's loop running in the drop: one drop.
+        REQUIRE(play.copyClip(message));
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        for (int round = 0; round < 40 && fl.target.drops == 4; ++round)
+            ztest::pumpMessages();
+        for (int round = 0; round < 20; ++round)
+            ztest::pumpMessages();
+        CHECK(fl.target.drops == 5);
+        fl.target.loopInDrop = 0;
         rig.editor->removeFromDesktop();
     }
 #endif

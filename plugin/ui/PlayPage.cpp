@@ -571,6 +571,16 @@ private:
 // (and the keys that start or stop sounding), and each part checks the area being painted first.
 
 namespace {
+// Work to do after `ms`, from the message loop as a message of its own, never inside a juce::Timer's
+// callback. FL Studio runs its message loop while it takes a dropped file, and a callAfterDelay whose
+// callback runs that loop fires again inside itself and is deleted twice: FL crashed on Copy to DAW.
+void afterDelay(int ms, std::function<void()> work) {
+    juce::Timer::callAfterDelay(ms, [work = std::move(work)]() mutable {
+        if (work != nullptr)
+            juce::MessageManager::callAsync(std::exchange(work, nullptr));
+    });
+}
+
 // The notes that Copy notes, Ctrl+C and Ctrl+X took, from the first one's start (beat 0): one
 // clipboard for every piano roll in the process, so notes go between slots and between the
 // Zederias in one host.
@@ -2492,21 +2502,30 @@ bool PlayPage::hostClipboardKey(char key, void* focus) {
 
 void PlayPage::pasteInto(void* pianoRoll, int waitedMs) {
     // A drop comes with no keys held, as a mouse's does: the Ctrl of the Ctrl+V is let go first (a
-    // moment; past that the drop comes anyway).
-    if (waitedMs < 1500 && juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()) {
-        juce::Timer::callAfterDelay(25, [safe = juce::Component::SafePointer<PlayPage>(this), pianoRoll, waitedMs] {
+    // moment; past that the drop comes anyway). One drop at a time.
+    if (waitedMs < 1500 && (dropping_ || juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown())) {
+        afterDelay(25, [safe = juce::Component::SafePointer<PlayPage>(this), pianoRoll, waitedMs] {
             if (safe != nullptr)
                 safe->pasteInto(pianoRoll, waitedMs + 25);
         });
         return;
     }
-    // The clip as it was copied (it may have changed since, and its file been written again).
-    const auto& copy = hostCopy_;
-    const bool pasted = !copy.midi.empty() && copy.file.getParentDirectory().createDirectory().wasOk() &&
-                        copy.file.replaceWithData(copy.midi.data(), copy.midi.size()) && pianoroll::drop(pianoRoll, copy.file);
+    const bool pasted = dropCopy(pianoRoll);
     if (ctx_.notify)
-        ctx_.notify(pasted ? "Pasted clip " + juce::String(copy.slot + 1) + " in FL Studio's piano roll (" + juce::String(copy.notes) + " notes)."
+        ctx_.notify(pasted ? "Pasted clip " + juce::String(hostCopy_.slot + 1) + " in FL Studio's piano roll (" + juce::String(hostCopy_.notes) + " notes)."
                            : juce::String("FL Studio's piano roll did not take the clip: drag it there with Drag to host."));
+}
+
+// The clip as it was copied (it may have changed since, and its file been written again), dropped on
+// FL Studio's piano roll. Never while another drop is under way: FL runs its message loop as it takes
+// one, and work waiting there must not drop again inside it.
+bool PlayPage::dropCopy(void* pianoRoll) {
+    const auto& copy = hostCopy_;
+    if (dropping_ || copy.midi.empty() || !copy.file.getParentDirectory().createDirectory().wasOk() ||
+        !copy.file.replaceWithData(copy.midi.data(), copy.midi.size()))
+        return false;
+    const juce::ScopedValueSetter<bool> busy(dropping_, true);
+    return pianoroll::drop(pianoRoll, copy.file);
 }
 
 bool PlayPage::copyClipForHost(juce::String& message) {
@@ -2531,7 +2550,7 @@ bool PlayPage::copyClipForHost(juce::String& message) {
         return true;
     }
     // A piano roll open in this process without FL's frame around Zederia: the clip goes there.
-    if (void* roll = pianoroll::open(); roll != nullptr && pianoroll::drop(roll, clipFile())) {
+    if (void* roll = pianoroll::open(); roll != nullptr && dropCopy(roll)) {
         message = "Put clip " + slot + " in FL Studio's piano roll (" + juce::String(static_cast<int>(clip().notes.size())) + " notes).";
         return true;
     }
@@ -2543,19 +2562,20 @@ bool PlayPage::copyClipForHost(juce::String& message) {
 }
 
 // Copy to DAW in FL Studio, after F7: the clip copied (as it was then) dropped on the piano roll as soon
-// as FL shows it, looking again for about a second; then the clipboard is the way left.
+// as FL shows it, looking again for about a second; then the clipboard is the way left. Each look is a
+// message of its own (afterDelay), and a drop under way makes the next look wait.
 void PlayPage::dropWhenShown(int attempt) {
-    juce::Timer::callAfterDelay(attempt == 0 ? 60 : 80, [safe = juce::Component::SafePointer<PlayPage>(this), attempt] {
+    afterDelay(attempt == 0 ? 60 : 80, [safe = juce::Component::SafePointer<PlayPage>(this), attempt] {
         if (safe == nullptr)
             return;
         auto& page = *safe;
-        const auto& copy = page.hostCopy_;
-        const juce::String slot(copy.slot + 1);
-        void* roll = pianoroll::open();
-        if (roll != nullptr && copy.file.replaceWithData(copy.midi.data(), copy.midi.size()) && pianoroll::drop(roll, copy.file)) {
-            if (page.ctx_.notify)
-                page.ctx_.notify("Put clip " + slot + " in this channel's piano roll (" + juce::String(copy.notes) + " notes).");
-            return;
+        const juce::String slot(page.hostCopy_.slot + 1);
+        if (!page.dropping_) {
+            if (void* roll = pianoroll::open(); roll != nullptr && page.dropCopy(roll)) {
+                if (page.ctx_.notify)
+                    page.ctx_.notify("Put clip " + slot + " in this channel's piano roll (" + juce::String(page.hostCopy_.notes) + " notes).");
+                return;
+            }
         }
         if (attempt < 12) {
             page.dropWhenShown(attempt + 1);

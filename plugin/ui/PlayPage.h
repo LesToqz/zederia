@@ -86,6 +86,8 @@ private:
     bool putClipOnClipboard();
     void pasteInto(void* pianoRoll, int waitedMs);
     void dropWhenShown(int attempt);
+    bool dropCopy(void* pianoRoll);
+    bool dropping_ = false; // a drop on FL Studio's piano roll is under way (FL runs its message loop in it)
 
     // The clip last put on the clipboard, as it was then: what a Ctrl+V in FL Studio's piano roll
     // drops there.
