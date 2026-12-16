@@ -51,6 +51,11 @@ local bridge for AI agents. Please report what does not work.
 - **Copy clip** puts the clip on the clipboard for **Paste clip** (another slot, another Zederia),
   and in FL Studio **Ctrl+V** in the piano roll pastes its notes while Zederia's window is open.
   The clipboard also holds the notes as a Standard MIDI File, FL's MIDI clipboard.
+- **Menus stay open in FL Studio.** Inside FL Studio the dropdowns (Quality, the filter types, an
+  effect's mode or filter) and the right-click menus (an effect in the chain, a control) closed
+  as soon as they opened: Zederia handed the keyboard back to FL from under the open menu, which
+  closes it. It now waits until the menu or dialog has closed, and while one is open Up and Down
+  no longer switch the preset behind it.
 - While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
   redrawn while it is stopped.
 - A clip in a preset may carry `"min_bars"`, the length set for it. The parameters `clip.on`,
