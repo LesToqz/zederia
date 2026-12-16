@@ -756,6 +756,7 @@ bool buildClipRecipe(const J& recipe, Clip& out, std::string& error) {
         error = "\"bars\" must be from 1 to " + std::to_string(static_cast<int>(music::kMaxClipBars));
         return false;
     }
+    out.minBars = out.bars;
     out.key = stringOr(recipe, "key", "");
     music::Key key;
     if (!out.key.empty() && !music::parseKey(out.key, key)) {

@@ -472,6 +472,7 @@ TEST_CASE("patch: patterns, chord notes, clips and drawn effect curves round-tri
     p.chordNotes = {0, 5, 7, 12};
     p.clips[7].name = "Bass line";
     p.clips[7].bars = 2;
+    p.clips[7].minBars = 2; // the length set: rests at the end stay
     p.clips[7].tempo = 92.5;
     p.clips[7].key = "E minor";
     p.clips[7].root = 52;

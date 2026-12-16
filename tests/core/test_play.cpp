@@ -624,6 +624,7 @@ TEST_CASE("play: a clip from a MIDI file plays back what the file holds", "[play
     REQUIRE(midi::clipFromFile(file, read, error));
     CHECK(read.name == "Riff");
     CHECK(read.bars == 2.0);
+    CHECK(read.minBars == 2.0); // the file's length is the length set for the clip
     CHECK(read.tempo == Approx(96.0).margin(0.01));
     CHECK(read.key == "A minor");
     CHECK(read.root == 57);

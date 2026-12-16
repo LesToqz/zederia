@@ -1207,6 +1207,53 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     rig.frames(2);
 }
 
+TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they go, not below the length set", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("Clips", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 4); // notes in the first beat, two bars set for it
+        p.clips[0].minBars = 2.0;
+        p.clips[1] = steps(19, 4); // an older clip, grown to 19 bars by notes since removed: no length set
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const int ctrl = juce::ModifierKeys::commandModifier;
+    const auto key = [&](int code, int mods = 0) { return roll.keyPressed(juce::KeyPress(code, juce::ModifierKeys(mods), 0)); };
+    // Notes pasted on bar 6 make the clip 6 bars; cut again, it is back to its two.
+    CHECK(key('a', ctrl));
+    CHECK(key('c', ctrl));
+    play.setPlayhead(20.0);
+    CHECK(key('v', ctrl));
+    CHECK(rig.processor.clip(0).bars == 6.0);
+    CHECK(key('x', ctrl));
+    CHECK(rig.processor.clip(0).notes.size() == 4);
+    CHECK(rig.processor.clip(0).bars == 2.0);
+    CHECK(rig.processor.clip(0).minBars == 2.0);
+    // The older clip fits its notes at its next edit: one bar.
+    rig.processor.session().setValue(idx("clip.slot"), 2);
+    rig.frames(2);
+    CHECK(rig.processor.clip(1).bars == 19.0);
+    CHECK(key('a', ctrl));
+    CHECK(key(juce::KeyPress::rightKey));
+    CHECK(rig.processor.clip(1).bars == 1.0);
+    // Bars sets the length kept: an edit after it leaves the clip that long.
+    auto* bars = widgetTitled(play, "Bars");
+    REQUIRE(bars != nullptr);
+    juce::MouseWheelDetails up{};
+    up.deltaY = 0.25f;
+    bars->mouseWheelMove(mouse(*bars, {60.0f, 10.0f}), up);
+    CHECK(rig.processor.clip(1).bars == 2.0);
+    CHECK(rig.processor.clip(1).minBars == 2.0);
+    CHECK(key(juce::KeyPress::leftKey));
+    CHECK(rig.processor.clip(1).bars == 2.0);
+    // Undo brings back the length with the notes.
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(1).notes[0].start == Catch::Approx(0.25));
+}
+
 TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {

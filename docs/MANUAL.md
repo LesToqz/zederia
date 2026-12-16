@@ -915,7 +915,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
 | Copy clip | Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
 | Paste clip | Replaces this slot's clip with the one copied. |
-| Bars | The clip's length. Notes after the end stay but do not play. Drag, turn the wheel or double-click to type. |
+| Bars | The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel or double-click to type. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
 | Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 

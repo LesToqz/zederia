@@ -367,7 +367,8 @@ public:
                            "Drag, wheel or double-click to type.");
         } else {
             setTitle("Bars");
-            setHelp("Bars", "The clip's length. Notes after the end stay but do not play. Drag, turn the wheel or double-click to type.");
+            setHelp("Bars", "The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel "
+                            "or double-click to type.");
         }
     }
     bool large = false; // the tempo's window, with a large figure
@@ -507,6 +508,8 @@ private:
         if (field == v)
             return;
         field = v;
+        if (field_ == Field::Bars)
+            c.minBars = v; // the length set: the piano roll does not shorten the clip past it
         if (how == Commit::Step) {
             ctx_.session.edit(label(), [&](zed::Patch& p) {
                 p.clips[static_cast<std::size_t>(slot)] = c;
@@ -1436,12 +1439,8 @@ public:
             n.key = juce::jlimit(0, 127, m.key(p.y));
             n.length = newLength_;
             n.velocity = 0.8;
-            // A note drawn after the end makes the clip longer, by whole bars.
-            if (n.start >= live_.lengthBeats() - 1.0e-9) {
-                const double bar = static_cast<double>(std::max(1, live_.beatsPerBar));
-                live_.bars = std::min(256.0, std::ceil((n.start + n.length) / bar - 1.0e-9));
-            }
             live_.notes.push_back(n);
+            fitLength(live_, notesEnd(before_)); // a note drawn after the end makes the clip longer
             origin_ = live_;
             justAdded_ = static_cast<int>(live_.notes.size()) - 1;
             addedAt_ = juce::Time::getMillisecondCounterHiRes();
@@ -1498,6 +1497,7 @@ public:
                     removed = true;
                 }
             if (removed) {
+                fitLength(live_, notesEnd(before_)); // the last notes gone: the clip gets shorter again
                 ctx_.processor.setClipLive(page_.clipSlot(), live_);
                 repaint();
             }
@@ -1511,7 +1511,7 @@ public:
         if (!editing_)
             return;
         const auto m = mapFor(origin_);
-        const double beats = std::max(1.0, origin_.lengthBeats());
+        const double beats = 256.0 * std::max(1, origin_.beatsPerBar); // past the end the clip grows to hold the notes
         const double raw = static_cast<double>(e.getDistanceFromDragStartX()) / m.pxPerBeat;
         const double dBeats = grid > 0.0 ? std::round(raw / grid) * grid : raw;
         const int dKeys = -static_cast<int>(std::round(static_cast<double>(e.getDistanceFromDragStartY()) / static_cast<double>(m.rowH)));
@@ -1541,6 +1541,7 @@ public:
                     newLength_ = n.length; // the next note drawn is this long
                 }
             }
+            fitLength(live_, notesEnd(before_));
         }
         ctx_.processor.setClipLive(page_.clipSlot(), live_);
         repaint();
@@ -1596,12 +1597,7 @@ public:
         n.key = juce::jlimit(0, 127, m.key(e.position.y));
         n.length = newLength_;
         n.velocity = 0.8;
-        // A note drawn after the end makes the clip longer, by whole bars.
-        if (n.start >= c.lengthBeats() - 1.0e-9) {
-            const double bar = static_cast<double>(std::max(1, c.beatsPerBar));
-            c.bars = std::min(256.0, std::ceil((n.start + n.length) / bar - 1.0e-9));
-        }
-        c.notes.push_back(n);
+        c.notes.push_back(n); // after the end it makes the clip longer (commitClip)
         selected = {static_cast<int>(c.notes.size()) - 1};
         commitClip(c, "Add note " + keyName(n.key));
     }
@@ -1748,11 +1744,10 @@ public:
             n.start += startBeat_;
             c.notes.push_back(n);
         }
-        growToHold(c);
         selected.clear();
         for (int i = first; i < static_cast<int>(c.notes.size()); ++i)
             selected.insert(i);
-        commitClip(c, "Paste notes");
+        commitClip(c, "Paste notes"); // past the end they make the clip longer
         return static_cast<int>(board.size());
     }
     // The chosen notes again, right after themselves: a whole number of bars on (FL Studio's Ctrl+B).
@@ -1775,20 +1770,34 @@ public:
             n.start += shift;
             c.notes.push_back(n);
         }
-        growToHold(c);
         selected.clear();
         for (int i = at; i < static_cast<int>(c.notes.size()); ++i)
             selected.insert(i);
         commitClip(c, "Duplicate notes");
         return static_cast<int>(which.size());
     }
-    // Notes that reach past the end make the clip longer, by whole bars (at most 256).
-    static void growToHold(zed::Clip& c) {
+    // Where the clip's notes end, in beats.
+    static double notesEnd(const zed::Clip& c) {
         double end = 0.0;
         for (const auto& n : c.notes)
             end = std::max(end, n.start + n.length);
+        return end;
+    }
+    // The clip's length follows its notes, as an FL Studio pattern's: an edit that takes notes past the
+    // end (they ended at `endBefore`) makes it longer, by whole bars; otherwise it gets shorter again,
+    // to the bar where its notes end, but not below the length set for it (minBars), and it never
+    // grows here: a clip cut short on purpose, to loop its start, stays so.
+    static void fitLength(zed::Clip& c, double endBefore) {
         const double bar = static_cast<double>(std::max(1, c.beatsPerBar));
-        c.bars = std::max(c.bars, std::min(256.0, std::ceil(end / bar - 1.0e-9)));
+        const double end = notesEnd(c);
+        const double fit = std::clamp(std::ceil(end / bar - 1.0e-9), 1.0, 256.0);
+        if (end > endBefore + 1.0e-9 && end > c.lengthBeats() + 1.0e-9) {
+            c.bars = std::max(c.bars, fit);
+            return;
+        }
+        const double shortest = std::max(c.minBars, fit);
+        if (c.bars > shortest + 1.0e-9)
+            c.bars = shortest;
     }
     // What a copy, cut, paste or duplicate did, for the help strip: "Pasted 6 notes at the playhead."
     juce::String said(int count, const juce::String& what) const {
@@ -1808,8 +1817,10 @@ public:
                 c.notes[static_cast<std::size_t>(i)].start = std::round(c.notes[static_cast<std::size_t>(i)].start / step) * step;
         commitClip(c, "Quantize");
     }
-    void commitClip(const zed::Clip& c, const juce::String& label) {
+    // An edit of the notes as one undo step; the clip's length follows them (fitLength).
+    void commitClip(zed::Clip c, const juce::String& label) {
         const int slot = page_.clipSlot();
+        fitLength(c, notesEnd(page_.clip()));
         ctx_.session.edit(label, [&](zed::Patch& p) {
             p.clips[static_cast<std::size_t>(slot)] = c;
             return true;
@@ -1841,7 +1852,8 @@ private:
     }
     void nudge(double dBeats, int dKeys) {
         auto c = page_.clip();
-        const double beats = std::max(1.0, c.lengthBeats());
+        const double endBefore = notesEnd(c);
+        const double beats = 256.0 * std::max(1, c.beatsPerBar); // past the end the clip grows to hold them
         for (const int i : selected) {
             if (i >= static_cast<int>(c.notes.size()))
                 continue;
@@ -1849,6 +1861,7 @@ private:
             n.start = juce::jlimit(0.0, std::max(0.0, beats - n.length), n.start + dBeats);
             n.key = juce::jlimit(0, 127, n.key + dKeys);
         }
+        fitLength(c, endBefore);
         ctx_.processor.setClipLive(page_.clipSlot(), c);
         ctx_.session.commit("Move notes", "nudge notes " + juce::String(page_.clipSlot()));
         repaint();

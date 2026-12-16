@@ -560,8 +560,11 @@ J clipJson(const zed::Clip& c) {
     J notes = J::array();
     for (const auto& n : c.notes)
         notes.push_back({{"start", n.start}, {"length", n.length}, {"key", n.key}, {"velocity", n.velocity}});
-    return {{"format", "zederia.clip"}, {"name", c.name}, {"bars", c.bars}, {"beats_per_bar", c.beatsPerBar}, {"tempo", c.tempo},
-            {"key", c.key}, {"root", c.root}, {"notes", notes}};
+    J out = {{"format", "zederia.clip"}, {"name", c.name}, {"bars", c.bars}, {"beats_per_bar", c.beatsPerBar}, {"tempo", c.tempo},
+             {"key", c.key}, {"root", c.root}, {"notes", notes}};
+    if (c.minBars > 0.0)
+        out["min_bars"] = c.minBars;
+    return out;
 }
 } // namespace
 
@@ -596,6 +599,7 @@ bool Bridge::loadClip(const std::string& id, zed::Clip& out) const {
     out = zed::Clip{};
     out.name = j.value("name", "");
     out.bars = j.value("bars", 1.0);
+    out.minBars = j.value("min_bars", out.bars); // a clip saved before it had one: its length was set
     out.beatsPerBar = j.value("beats_per_bar", 4);
     out.tempo = j.value("tempo", 120.0);
     out.key = j.value("key", "");
