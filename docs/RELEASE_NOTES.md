@@ -8,7 +8,8 @@ local bridge for AI agents. Please report what does not work.
 - **The clip player opens to full screen.** **Full screen** in the clip player's header shows it
   over the whole window below the header (the page, the modulation dock and the keyboard) with a
   large piano roll: an overview of the clip to move along and zoom with, bar numbers, a keyboard
-  beside the rows that plays the key you click, a scroll bar for the keys, a velocity lane under
+  beside the rows that plays the key you click (Zederia's own keys, as under the dock, also in
+  small beside the piano roll on the page), a scroll bar for the keys, a velocity lane under
   a splitter, a **Snap** menu and note names in the notes. **Exit full screen** or Esc comes
   back. The wheel scrolls the rows; with Shift, Ctrl and Alt it moves in time, zooms and sizes
   the rows.

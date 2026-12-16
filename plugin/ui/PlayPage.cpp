@@ -591,6 +591,8 @@ std::vector<zed::ClipNote>& noteClipboard() {
 
 constexpr float kRollInset = 4.0f;
 constexpr float kKeysWidth = 64.0f, kScrollWidth = 14.0f, kOverviewHeight = 20.0f, kRulerHeight = 18.0f, kSplitHeight = 8.0f;
+// The page's small roll: keys long enough for a C's name on its front, clear of the black keys.
+constexpr float kCompactKeys = 52.0f;
 constexpr float kArrow = 14.0f; // the step arrows at the ends of the scroll bars
 constexpr double kMostPixelsPerBeat = 480.0;
 constexpr float kFewestRowPixels = 6.0f, kMostRowPixels = 40.0f, kLeastLane = 44.0f;
@@ -683,11 +685,11 @@ public:
         Areas a;
         auto r = getLocalBounds().toFloat().reduced(kRollInset);
         if (!full_) {
-            a.grid = r.withTrimmedLeft(38.0f).withTrimmedTop(17.0f).withTrimmedBottom(46.0f);
-            auto lower = r.withTrimmedLeft(38.0f);
+            a.grid = r.withTrimmedLeft(kCompactKeys + 2.0f).withTrimmedTop(17.0f).withTrimmedBottom(46.0f);
+            auto lower = r.withTrimmedLeft(kCompactKeys + 2.0f);
             a.lane = lower.removeFromBottom(40.0f).withTrimmedBottom(14.0f);
             a.ruler = a.grid.withY(a.grid.getY() - 17.0f).withHeight(16.0f);
-            a.keys = {r.getX(), a.grid.getY(), 36.0f, a.grid.getHeight()};
+            a.keys = {r.getX(), a.grid.getY(), kCompactKeys, a.grid.getHeight()};
             return a;
         }
         auto top = r.removeFromTop(kOverviewHeight + kRulerHeight);
@@ -922,9 +924,13 @@ public:
         return juce::Rectangle<int>(x - 6, top, 13, bottom - top).getIntersection(getLocalBounds());
     }
     juce::Rectangle<int> keyArea(int key) const {
+        // A white key reaches half a row into the black keys' rows beside it, and a black key casts
+        // its shadows onto the white keys: the rows either side go too.
         const auto a = areas();
         const auto m = mapFor(shownClip());
-        return juce::Rectangle<float>(a.keys.getX(), m.y(key) - 1.0f, a.keys.getWidth(), m.rowH + 2.0f).getIntersection(a.keys).getSmallestIntegerContainer();
+        return juce::Rectangle<float>(a.keys.getX(), m.y(key) - m.rowH - 1.0f, a.keys.getWidth(), m.rowH * 3.0f + 2.0f)
+            .getIntersection(a.keys)
+            .getSmallestIntegerContainer();
     }
 
     // --- Painting -------------------------------------------------------------------------------------
@@ -995,24 +1001,17 @@ public:
         const float rowPx = m.rowH;
         const auto vel = a.lane;
         for (int k = low; k <= high; ++k) { // keyboard lanes
-            const int pc = ((k % 12) + 12) % 12;
-            const bool black = isBlackKey(k);
             const float y = m.y(k);
-            if (black) {
+            if (isBlackKey(k)) {
                 g.setColour(t.sunken);
                 g.fillRect(area.getX(), y, area.getWidth(), rowPx);
             }
-            const float keyWidth = black ? 4.0f : 8.0f;
-            g.setColour(black ? t.raised : t.textFaint);
-            g.fillRect(area.getX() - keyWidth - 2.0f, y, keyWidth, juce::jmax(1.0f, rowPx - 0.5f));
-            if (pc == 0) {
+            if (((k % 12) + 12) % 12 == 0) {
                 g.setColour(t.lineStrong);
                 g.drawHorizontalLine(juce::roundToInt(y + rowPx), area.getX(), area.getRight());
-                if (rowPx * 12.0f >= 14.0f)
-                    drawText(g, keyName(k), juce::Rectangle<float>(4.0f, juce::jlimit(area.getY(), area.getBottom() - 13.0f, y + rowPx * 0.5f - 6.5f), 26.0f, 13.0f),
-                             kTextSmall, t.textDim);
             }
         }
+        drawKeys(g, a, m); // beside the lanes, the keyboard of the full screen in small
         const auto ruler = a.ruler;
         g.setColour(t.sunken);
         g.fillRect(ruler);
@@ -1189,43 +1188,55 @@ public:
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(a.keys.getSmallestIntegerContainer());
         const auto dirty = g.getClipBounds().toFloat();
-        // The keyboard's ivory and ebony, as on the keyboard under the dock.
-        const juce::Colour ivory = t.dark ? juce::Colour(0xffe9e6df) : juce::Colour(0xfffbfaf7);
-        const juce::Colour legend(0xff474c54), ebony(0xff1d1f23);
-        g.setColour(ivory);
+        // Zederia's keyboard, the one under the dock, on its side: the keys' rear under the left
+        // edge, their lit front lips towards the rows. A key that sounds, or the one clicked, goes
+        // down as a held key does there, rather than lighting up.
+        g.setColour(t.display); // the keybed in the seams between the keys, the well the dock's keys sit in
         g.fillRect(a.keys);
-        // One key more each way: a label reaches past its row.
-        const int top = juce::jlimit(0, 127, m.key(dirty.getY()) + 1), bottom = juce::jlimit(0, 127, m.key(dirty.getBottom()) - 1);
-        const float blackWidth = std::round(a.keys.getWidth() * 0.6f);
+        // Two keys more each way: a white key reaches half a row into the black keys' rows beside
+        // it, and a C's name past its row.
+        const int top = juce::jlimit(0, 127, m.key(dirty.getY()) + 2), bottom = juce::jlimit(0, 127, m.key(dirty.getBottom()) - 2);
+        const float length = a.keys.getWidth(), blackLength = std::round(length * 0.6f);
+        const auto down = [this](int k) { return k == auditionKey_ || sounding_.test(static_cast<std::size_t>(k)); };
+        // A key is drawn in its own frame (across it from its low edge up, along it from the rear),
+        // then turned a quarter so that its low edge lies at `low`.
+        const auto onItsSide = [&a](float low) { return juce::AffineTransform(0.0f, 1.0f, a.keys.getX(), -1.0f, 0.0f, low); };
         for (int k = bottom; k <= top; ++k) {
-            const float y = m.y(k);
-            const bool lit = k == auditionKey_ || sounding_.test(static_cast<std::size_t>(k));
-            const int pc = ((k % 12) + 12) % 12;
-            if (isBlackKey(k)) {
-                // Right of a black key its two white neighbours meet halfway along its row.
-                g.setColour(legend.withAlpha(0.35f));
-                g.fillRect(a.keys.getX() + blackWidth, y + m.rowH * 0.5f - 0.5f, a.keys.getWidth() - blackWidth, 1.0f);
-                const auto cap = juce::Rectangle<float>(a.keys.getX(), y + 0.5f, blackWidth, std::max(1.0f, m.rowH - 1.0f));
-                g.setColour(lit ? t.lamp.darker(0.15f) : ebony);
-                g.fillRect(cap);
-                g.setColour(juce::Colours::white.withAlpha(lit ? 0.0f : 0.09f));
-                g.fillRect(cap.withHeight(1.0f));
+            if (isBlackKey(k))
                 continue;
-            }
-            if (lit) {
-                g.setColour(t.lamp.withAlpha(0.8f));
-                g.fillRect(a.keys.getX(), y, a.keys.getWidth(), m.rowH);
-            }
-            if (pc == 0 || pc == 5) { // B and C, E and F meet along a whole edge
-                g.setColour(legend.withAlpha(0.45f));
-                g.fillRect(a.keys.getX(), y + m.rowH - 1.0f, a.keys.getWidth(), 1.0f);
-            }
-            if (pc == 0 && m.rowH * 12.0f >= 16.0f) {
+            // From the middle of the black key's row below it (or its own row's edge) to the
+            // middle of the one above.
+            const float low = m.y(k) + m.rowH * (isBlackKey(k - 1) ? 1.5f : 1.0f);
+            const float high = m.y(k) - m.rowH * (isBlackKey(k + 1) ? 0.5f : 0.0f);
+            juce::Graphics::ScopedSaveState turned(g);
+            g.addTransform(onItsSide(low));
+            drawWhiteKey(g, juce::Rectangle<float>(0.0f, 0.0f, low - high, length).reduced(0.5f, 0.0f), down(k));
+        }
+        for (int k = bottom; k <= top; ++k) {
+            if (!isBlackKey(k))
+                continue;
+            juce::Graphics::ScopedSaveState turned(g);
+            g.addTransform(onItsSide(m.y(k) + m.rowH));
+            drawBlackKey(g, juce::Rectangle<float>(0.5f, 0.0f, std::max(1.0f, m.rowH - 1.0f), blackLength), down(k));
+        }
+        // Each C's name near its front, on the face, so it travels with the key: level with its row,
+        // or on rows too short for that (the page's small roll) in the middle of its face, which
+        // reaches half a row up into C sharp's.
+        if (m.rowH * 12.0f >= 16.0f) {
+            for (int k = bottom; k <= top; ++k) {
+                if (k % 12 != 0)
+                    continue;
                 const float h = std::max(m.rowH, 14.0f);
-                drawText(g, keyName(k), {a.keys.getX() + blackWidth * 0.5f, y + m.rowH * 0.5f - h * 0.5f, a.keys.getWidth() - blackWidth * 0.5f - 4.0f, h},
-                         kTextSmall, legend, juce::Justification::centredRight);
+                const float middle = m.y(k) + m.rowH * (m.rowH >= 12.0f ? 0.5f : 0.25f);
+                const float front = a.keys.getRight() - (down(k) ? kWhiteLipDown : kWhiteLip) - 3.0f;
+                drawText(g, keyName(k), {a.keys.getX() + blackLength * 0.5f, middle - h * 0.5f, front - a.keys.getX() - blackLength * 0.5f, h},
+                         kTextSmall, kKeyLegend, juce::Justification::centredRight);
             }
         }
+        // The fallboard's shadow over the keys' rear.
+        g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.45f), a.keys.getX(), 0.0f, juce::Colours::transparentBlack,
+                                               a.keys.getX() + 6.0f, 0.0f, false));
+        g.fillRect(a.keys.withWidth(6.0f));
         g.setColour(t.bg);
         g.fillRect(a.keys.getRight() - 1.0f, a.keys.getY(), 1.0f, a.keys.getHeight());
     }

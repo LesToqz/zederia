@@ -284,8 +284,10 @@ page stays in full screen for when you return.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
   rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
-  splitter you can drag. **Snap** in the corner sets the note value notes snap to (1/1 to 1/32,
-  triplets, or none).
+  splitter you can drag. The keyboard is Zederia's own, the one under the dock, on its side (the
+  piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on the C
+  keys, and the key you click or a note the clip plays goes down, as a key you play does there.
+  **Snap** in the corner sets the note value notes snap to (1/1 to 1/32, triplets, or none).
 - Editing (here and in the piano roll on the page): a click on empty space adds a note, as long
   as the last one you stretched, and dragging on places it; drag a note to move it, its right edge
   to stretch it. The right button removes the notes you click or drag over; a double-click on a
