@@ -607,21 +607,22 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     data_ = &data;
     outCount_ = 0;
     seq_ = 0;
-    // Play, Pause and Stop. Play starts the clip from its beginning or from Pause's place; Pause
-    // ends the notes and keeps the place; Stop forgets it.
+    // Play, Pause and Stop. Play starts the clip from the beat it was given (the playhead marker),
+    // or else from Pause's place or its beginning; a Play while it plays moves it there. Pause ends
+    // the notes and keeps the place; Stop forgets it.
     if (s_.clipPreviewCount != previewSeen_) {
         previewSeen_ = s_.clipPreviewCount;
         const auto& clip = data_->clips[std::clamp(s_.clipSlot, 0, kNumClips - 1)];
         if (s_.clipPreview == 1) {
-            if (!previewing_) {
-                stopSounding(kClip, now_); // a key's run gives way
-                const double from = paused_ ? pausedBeat_ : 0.0;
-                runTempo_ = clipTempo(transport, clip);
-                clipStart_ = now_ - static_cast<std::int64_t>(std::llround(from * 60.0 / runTempo_ * sampleRate_));
-                clipTranspose_ = 0;
-                previewing_ = clipRunning_ = true;
-                paused_ = false;
-            }
+            stopSounding(kClip, now_); // a key's run, or the run so far, gives way
+            double from = s_.clipPreviewFrom >= 0.0 ? s_.clipPreviewFrom : paused_ ? pausedBeat_ : 0.0;
+            if (from >= clip.lengthBeats) // past the end: a loop comes round, a single run starts over
+                from = s_.clipLoop && clip.lengthBeats > 0.0 ? std::fmod(from, clip.lengthBeats) : 0.0;
+            runTempo_ = clipTempo(transport, clip);
+            clipStart_ = now_ - static_cast<std::int64_t>(std::llround(from * 60.0 / runTempo_ * sampleRate_));
+            clipTranspose_ = 0;
+            previewing_ = clipRunning_ = true;
+            paused_ = false;
         } else if (s_.clipPreview == 2) {
             if (previewing_) {
                 const double reached = runTempo_ > 0.0 ? static_cast<double>(now_ - clipStart_) * runTempo_ / (60.0 * sampleRate_) : 0.0;

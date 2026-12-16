@@ -137,12 +137,13 @@ public:
     // --- Play (any non-audio thread) -----------------------------------------------------------
     // The arpeggiator's patterns, the chord memory and the clips of a patch (loadPatch() does this).
     void setPlayData(const Patch& patch);
-    // The clip player's transport (Play, Pause and Stop on the PLAY page). Play starts the selected
-    // clip from its beginning, or from where Pause left it, as a key at its root would, whatever
-    // the trigger and also while the player is switched off; it repeats as Loop says and otherwise
-    // ends with the clip. Pause ends its notes and keeps its place; Stop forgets the place. A key
-    // that starts the clip takes over. Any thread; the next block acts on it.
-    void playClip();
+    // The clip player's transport (Play and Stop on the PLAY page). Play starts the selected clip
+    // from `fromBeat` (the piano roll's playhead marker), or without one from its beginning or from
+    // where Pause left it, as a key at its root would, whatever the trigger and also while the player
+    // is switched off; it repeats as Loop says and otherwise ends with the clip. Play while the clip
+    // plays moves it to `fromBeat`. Pause ends its notes and keeps its place; Stop forgets the
+    // place. A key that starts the clip takes over. Any thread; the next block acts on it.
+    void playClip(double fromBeat = -1.0);
     void pauseClip();
     void stopClip();
     bool clipPlaying() const noexcept; // a run that Play started goes on

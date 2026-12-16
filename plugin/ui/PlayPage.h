@@ -34,7 +34,9 @@ public:
     bool fullScreen() const override { return full_; }
     void setFullScreen(bool on);
     bool exitFullScreen() override;
-    // The clip player's transport: Play goes on from Pause's place; Stop goes back to the start.
+    // The clip player's transport, as FL Studio's: Play starts from the piano roll's playhead marker
+    // and, pressed while the clip plays, stops it, the marker staying where playing began; Stop
+    // stops too, and with nothing playing puts the marker back at the clip's start.
     void togglePlay();
     void stopPlay();
 

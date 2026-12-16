@@ -183,6 +183,57 @@ TEST_CASE("play: Play, Pause and Stop run the clip at its own tempo without a ho
     CHECK(rig.engine.clipPosition() < 0.0);
 }
 
+TEST_CASE("play: Play starts from the beat it is given, and moves a run that plays there", "[play][clip]") {
+    Patch p;
+    Clip& clip = p.clips[0];
+    clip.bars = 1;
+    clip.tempo = 60.0; // a beat is a second
+    clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.8}, {2.0, 0.5, 64, 0.8}, {3.0, 0.5, 65, 0.8}};
+    PlayRig rig(p);
+    rig.transport.tempoKnown = false;
+    rig.run(256);
+    // From beat 2 (the playhead marker): the note on it plays at once, the ones before it not.
+    const std::int64_t started = rig.now;
+    rig.engine.playClip(2.0);
+    rig.runFor(24000);
+    auto played = rig.notes();
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].key == 64);
+    CHECK(played[0].on == started);
+    CHECK(rig.engine.clipPosition() == Approx(2.5).margin(0.01)); // half a beat on
+    // Play while it plays moves the run: from beat 1 now, the note sounding ends.
+    const std::int64_t moved = rig.now;
+    rig.engine.playClip(1.0);
+    rig.runFor(256);
+    played = rig.notes();
+    REQUIRE(played.size() == 2);
+    CHECK(played[0].off >= 0); // beat 2's note ended where the run moved
+    CHECK(played[0].off <= moved + 256);
+    CHECK(played[1].key == 62);
+    CHECK(played[1].on == moved);
+    // Stop, then Play from the same beat starts there again (not where it stopped).
+    rig.runFor(48000);
+    rig.engine.stopClip();
+    rig.run(256);
+    CHECK(rig.engine.clipPosition() < 0.0);
+    const std::int64_t again = rig.now;
+    rig.engine.playClip(1.0);
+    rig.run(256);
+    played = rig.notes();
+    REQUIRE_FALSE(played.empty());
+    CHECK(played.back().key == 62);
+    CHECK(played.back().on == again);
+    // A beat past the end comes round in a loop.
+    rig.engine.stopClip();
+    rig.run(256);
+    const std::int64_t wrapped = rig.now;
+    rig.engine.playClip(4.0 + 3.0);
+    rig.run(256);
+    played = rig.notes();
+    CHECK(played.back().key == 65);
+    CHECK(played.back().on == wrapped);
+}
+
 TEST_CASE("play: a clip a key starts follows the host's tempo, or its own with Sync off or without a host tempo", "[play][clip]") {
     Patch p;
     p.clips[0].bars = 1;

@@ -221,10 +221,12 @@ struct Engine::Impl {
     // 1 playing, 2 paused; the place in the clip).
     std::atomic<int> clipPreviewCommand{0};
     std::atomic<std::uint32_t> clipPreviewCount{0};
+    std::atomic<double> clipPreviewFrom{-1.0}; // Play's start, stored with its command
     std::atomic<int> clipPreviewShown{0};
     std::atomic<double> clipBeatShown{-1.0};
-    void clipCommand(int command) {
+    void clipCommand(int command, double from = -1.0) {
         clipPreviewCommand.store(command, std::memory_order_relaxed);
+        clipPreviewFrom.store(from, std::memory_order_relaxed);
         clipPreviewCount.fetch_add(1, std::memory_order_release);
     }
     std::atomic<int> recoveries{0};    // runs muted because the output was not finite (guardOutput)
@@ -723,6 +725,7 @@ struct Engine::Impl {
         // The count first: a command counted here was stored before it.
         st.clipPreviewCount = clipPreviewCount.load(std::memory_order_acquire);
         st.clipPreview = clipPreviewCommand.load(std::memory_order_relaxed);
+        st.clipPreviewFrom = clipPreviewFrom.load(std::memory_order_relaxed);
         return st;
     }
 
@@ -1196,7 +1199,7 @@ int Engine::fxSlotsRunning() const noexcept { return impl_->fxRunning.load(std::
 
 int Engine::arpStep() const noexcept { return impl_->arpStepShown.load(std::memory_order_relaxed); }
 
-void Engine::playClip() { impl_->clipCommand(1); }
+void Engine::playClip(double fromBeat) { impl_->clipCommand(1, fromBeat); }
 void Engine::pauseClip() { impl_->clipCommand(2); }
 void Engine::stopClip() { impl_->clipCommand(0); }
 bool Engine::clipPlaying() const noexcept { return impl_->clipPreviewShown.load(std::memory_order_relaxed) == 1; }

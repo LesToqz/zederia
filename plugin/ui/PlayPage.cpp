@@ -595,6 +595,13 @@ public:
 
     double grid = 0.25; // the snap, in quarter notes (a sixteenth); 0: none
     std::set<int> selected;
+    // The playhead marker, as in FL Studio: where Play starts, in beats. The yellow line shows it while
+    // nothing plays; a click or a drag in the ruler moves it (and a run of Play with it).
+    double startBeat() const { return startBeat_; }
+    void setStartBeat(double beat) {
+        const double last = std::max(0.0, page_.clip().lengthBeats() - (grid > 0.0 ? grid : 1.0 / 16.0));
+        startBeat_ = juce::jlimit(0.0, last, beat);
+    }
     // Full screen's view: the pixels a row takes, the velocity lane's height (both kept with the
     // page), the beat at the left edge, the pixels a beat takes and the key boundary at the top edge.
     float rowH = 16.0f, laneH = 96.0f;
@@ -618,12 +625,13 @@ public:
     // What the help strip says: about the part of the roll under the pointer.
     void showHelpFor(juce::Point<float> p) {
         juce::String text = notesHelp();
-        if (full_) {
-            const auto a = areas();
+        const auto a = areas();
+        if (a.ruler.contains(p)) {
+            text = full_ ? "Click or drag to place the playhead: Play starts there. Ctrl+wheel zooms in time; the wheel here moves along."
+                         : "Click or drag to place the playhead: Play starts there.";
+        } else if (full_) {
             if (a.overview.contains(p))
                 text = "The whole clip: drag the window to move along it, its edges to zoom; the arrows step a bar.";
-            else if (a.ruler.contains(p))
-                text = "The bars. Ctrl+wheel zooms in time; the wheel here, or Shift+wheel anywhere, moves along.";
             else if (a.keys.contains(p))
                 text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel makes them taller or shorter.";
             else if (a.lane.contains(p) || a.laneLabel.contains(p))
@@ -754,7 +762,7 @@ public:
         pxPerBeat = clampZoom(pxPerBeat);
         const double visible = static_cast<double>(a.grid.getWidth()) / pxPerBeat;
         viewBeat = juce::jlimit(0.0, std::max(0.0, extent(page_.clip()) - visible), viewBeat);
-        playX_ = playheadX(lastPosition_);
+        playX_ = playheadX(playRunning_ ? lastPosition_ : startBeat_);
     }
     // The whole clip across the view (`zoom`), its notes in the middle of the rows.
     void fitView(bool zoom) {
@@ -816,6 +824,7 @@ public:
         if (newSlot) {
             shownSlot_ = slot;
             selected.clear();
+            startBeat_ = 0.0; // another clip plays from its start
             all = true;
         }
         // Full screen opens, and each clip shows, fitted to the view.
@@ -838,14 +847,19 @@ public:
                 all = true;
             }
         }
-        // The playhead: the strip it leaves and the one it comes to.
-        const int x = playheadX(position);
-        if (x != playX_) {
+        // The playhead: where the clip is while something plays it, and otherwise the marker Play
+        // starts from (within the clip, which may have got shorter). The strip it leaves and the one it
+        // comes to.
+        const bool running = position >= 0.0 && !engine.clipPaused();
+        setStartBeat(startBeat_);
+        const int x = playheadX(running ? position : startBeat_);
+        if (x != playX_ || running != playRunning_) {
             if (playX_ >= 0)
                 dirty_.add(playStrip(playX_));
             if (x >= 0)
                 dirty_.add(playStrip(x));
             playX_ = x;
+            playRunning_ = running;
         }
         // The keys of the notes under the playhead light up beside the rows.
         if (full_) {
@@ -915,11 +929,10 @@ public:
             g.setColour(t.focus.withAlpha(0.8f));
             g.drawRect(marquee_, 1.0f);
         }
-        if (playX_ >= 0) {
+        if (playX_ >= 0) { // the playhead, softer as the marker of where Play starts
             const Theme& t = theme();
             const float x = static_cast<float>(playX_), top = a.ruler.getY();
-            const bool paused = ctx_.processor.engine().clipPaused();
-            g.setColour(paused ? t.lamp.withAlpha(0.55f) : t.lamp);
+            g.setColour(playRunning_ ? t.lamp : t.lamp.withAlpha(0.7f));
             g.fillRect(x - 1.0f, top, 2.0f, a.lane.getBottom() - top);
             juce::Path head;
             head.addTriangle(x - 5.0f, top, x + 5.0f, top, x, top + 7.0f);
@@ -1317,6 +1330,8 @@ public:
         showHelpFor(e.position);
         auto wanted = juce::MouseCursor::NormalCursor;
         const auto a = areas();
+        if (a.ruler.contains(e.position))
+            wanted = juce::MouseCursor::PointingHandCursor; // the playhead comes to a click here
         if (full_) {
             if (a.split.contains(e.position))
                 wanted = juce::MouseCursor::UpDownResizeCursor;
@@ -1366,6 +1381,11 @@ public:
                 pressKey(mapFor(page_.clip()).key(p.y), p.x);
                 return;
             }
+        }
+        if (a.ruler.contains(p) && !e.mods.isPopupMenu()) { // the playhead marker comes to the click
+            mode_ = Mode::Marker;
+            placeMarker(p.x, e.mods, true);
+            return;
         }
         if (e.mods.isPopupMenu()) { // the right button removes the notes it is pressed or dragged over
             if (a.grid.contains(p)) {
@@ -1446,6 +1466,7 @@ public:
             return;
         }
         case Mode::Keys: pressKey(mapFor(page_.clip()).key(e.position.y), e.position.x); return;
+        case Mode::Marker: placeMarker(e.position.x, e.mods, false); return;
         case Mode::Select: {
             marquee_ = juce::Rectangle<float>(selectFrom_, e.position).getIntersection(a.grid);
             selected = selectedBefore_;
@@ -1662,7 +1683,20 @@ public:
     }
 
 private:
-    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys };
+    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Marker };
+
+    // The marker at the beat under `x`, on the snap's grid unless Alt is held. A run of Play goes there
+    // with it: at the press, and as a drag moves it on.
+    void placeMarker(float x, const juce::ModifierKeys& mods, bool pressed) {
+        double beat = std::max(0.0, mapFor(shownClip()).beat(x));
+        if (grid > 0.0 && !mods.isAltDown())
+            beat = std::round(beat / grid) * grid;
+        const double before = startBeat_;
+        setStartBeat(beat);
+        auto& engine = ctx_.processor.engine();
+        if (engine.clipPlaying() && (pressed || startBeat_ != before))
+            engine.playClip(startBeat_);
+    }
 
     void beginEdit() {
         live_ = page_.clip();
@@ -1792,7 +1826,8 @@ private:
     double addedAt_ = 0.0;
     Mode mode_ = Mode::None;
     int shownSlot_ = -1, playX_ = -1, auditionKey_ = -1;
-    double lastPosition_ = -1.0, newLength_ = 0.5;
+    bool playRunning_ = false; // the playhead shows a run, not the marker
+    double lastPosition_ = -1.0, newLength_ = 0.5, startBeat_ = 0.0;
     std::bitset<128> sounding_;
     juce::RectangleList<int> dirty_;
     juce::Point<float> selectFrom_;
@@ -1995,13 +2030,13 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     fullButton_->onClick = [this] { setFullScreen(!full_); };
     playButton_->setTitle("Play");
     playButton_->setTooltip("Play or pause the clip (Alt)");
-    playButton_->setHelp("Play and Pause", "Plays the clip from the start or from where it paused, and pauses it (or press Alt). It plays whatever "
-                                           "the trigger, even with the player off.");
+    playButton_->setHelp("Play and Pause", "Plays the clip from the playhead (the yellow line); pressed again it stops, and the playhead goes "
+                                           "back to where it started (or press Alt).");
     playButton_->lampGlyph = true;
     playButton_->onClick = [this] { togglePlay(); };
     stopButton_->setTitle("Stop");
     stopButton_->setTooltip("Stop the clip");
-    stopButton_->setHelp("Stop", "Stops the clip and goes back to its start.");
+    stopButton_->setHelp("Stop", "Stops the clip, and the playhead goes back to where it started; pressed again, to the clip's start.");
     stopButton_->onClick = [this] { stopPlay(); };
     clips_->headerRight = {fullButton_, stopButton_, playButton_};
 
@@ -2065,7 +2100,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
         }
         // Play shows Pause while the clip plays.
         auto& engine = ctx_.processor.engine();
-        const int state = engine.clipPlaying() ? 1 : engine.clipPaused() ? 2 : 0;
+        const int state = engine.clipPlaying() ? 1 : 0;
         if (state != seenPlay_) {
             seenPlay_ = state;
             playButton_->glyph = state == 1 ? Glyph::Pause : Glyph::Play;
@@ -2102,15 +2137,24 @@ const zed::Clip& PlayPage::clip() const {
     return clipCache_;
 }
 
+// As FL Studio's Space: Play starts from the playhead marker, and pressed while the clip plays it stops
+// it, the marker staying where playing began.
 void PlayPage::togglePlay() {
     auto& engine = ctx_.processor.engine();
     if (engine.clipPlaying())
-        engine.pauseClip();
+        engine.stopClip();
     else
-        engine.playClip();
+        engine.playClip(roll_->startBeat());
 }
 
-void PlayPage::stopPlay() { ctx_.processor.engine().stopClip(); }
+// Stop goes back to the marker; pressed again, with nothing playing, it puts the marker at the start.
+void PlayPage::stopPlay() {
+    auto& engine = ctx_.processor.engine();
+    if (engine.clipPlaying() || engine.clipPaused())
+        engine.stopClip();
+    else
+        roll_->setStartBeat(0.0);
+}
 
 void PlayPage::setFullScreen(bool on) {
     if (on == full_)

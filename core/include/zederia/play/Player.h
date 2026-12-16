@@ -54,9 +54,11 @@ struct Settings {
     // (and always without a host tempo) it plays at its own.
     bool clipSync = true;
     // Play, Pause and Stop (Engine::playClip): the latest command and a count of commands, so each
-    // is acted on once (Play after the clip ended by itself starts it again).
+    // is acted on once (Play after the clip ended by itself starts it again), and the beat Play
+    // starts from (below 0: Pause's place, or the start).
     int clipPreview = 0; // 0 stop, 1 play, 2 pause
     std::uint32_t clipPreviewCount = 0;
+    double clipPreviewFrom = -1.0;
 };
 
 // The structure the player needs from a patch, laid out for the audio thread.

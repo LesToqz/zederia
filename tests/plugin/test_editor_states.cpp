@@ -974,22 +974,82 @@ TEST_CASE("editor: a playing clip repaints a strip about its playhead, and nothi
     const long long rollPixels = static_cast<long long>(roll.getWidth()) * roll.getHeight();
     INFO("repainted " << area / frames << " px a frame of the roll's " << rollPixels);
     CHECK(area / frames < rollPixels / 20);
-    // Paused: the playhead stays where it is and nothing repaints; Play goes on from there.
+    // Pressed again it stops, as FL Studio's Space does: the playhead goes back to its marker, and then
+    // nothing repaints. Play starts from the marker again, not from where it stopped.
+    const double reached = rig.processor.engine().clipPosition();
+    CHECK(reached > 0.5);
     play.togglePlay();
     rig.frames(2);
-    CHECK(rig.processor.engine().clipPaused());
-    const double place = rig.processor.engine().clipPosition();
-    CHECK(place >= 0.0);
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
+    CHECK_FALSE(rig.processor.engine().clipPaused());
+    CHECK(rig.processor.engine().clipPosition() < 0.0);
     quiet();
-    CHECK(rig.processor.engine().clipPosition() == place);
     play.togglePlay();
-    rig.frames(2);
+    rig.frames(1);
     CHECK(rig.processor.engine().clipPlaying());
-    CHECK(rig.processor.engine().clipPosition() > place);
+    CHECK(rig.processor.engine().clipPosition() < 0.1);
     play.stopPlay();
     rig.frames(2);
     CHECK(rig.processor.engine().clipPosition() < 0.0);
     quiet();
+}
+
+TEST_CASE("editor: the playhead marker moves with a click or a drag in the ruler, and Play starts from it", "[editor][play][fullscreen]") {
+    for (const bool full : {true, false}) {
+        Rig rig;
+        rig.processor.session().edit("A clip", [](zed::Patch& p) {
+            p.clips[0] = steps(4, 64);
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+        play.setFullScreen(full);
+        rig.frames(3);
+        auto& roll = play.pianoRoll();
+        // The ruler is the strip over the rows: in full screen under the overview, on the page the bar
+        // numbers. Its x for a beat comes from the roll's own mapping, read back through a click.
+        const float rulerY = full ? 4.0f + 20.0f + 9.0f : 4.0f + 8.0f;
+        const auto pressAt = [&](float x, juce::ModifierKeys mods = {}) {
+            roll.mouseDown(mouse(roll, {x, rulerY}, mods.withFlags(juce::ModifierKeys::leftButtonModifier)));
+            roll.mouseUp(mouse(roll, {x, rulerY}, mods));
+        };
+        INFO((full ? "full screen" : "on the page"));
+        // A click well into the clip: the marker comes there, on the snap's grid (a sixteenth).
+        pressAt(roll.getWidth() * 0.5f);
+        rig.frames(1);
+        double marker = 0.0;
+        {
+            play.togglePlay();
+            rig.frames(1);
+            REQUIRE(rig.processor.engine().clipPlaying());
+            marker = rig.processor.engine().clipPosition();
+            play.togglePlay();
+            rig.frames(1);
+        }
+        CHECK(marker > 2.0);
+        CHECK(marker < 14.0);
+        // Play again starts from the same marker, not from where it stopped.
+        play.togglePlay();
+        rig.frames(1);
+        CHECK(std::abs(rig.processor.engine().clipPosition() - marker) < 0.05);
+        // A drag in the ruler while it plays takes the run along.
+        roll.mouseDown(mouse(roll, {roll.getWidth() * 0.5f, rulerY}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        roll.mouseDrag(mouse(roll, {roll.getWidth() * 0.25f, rulerY}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        roll.mouseUp(mouse(roll, {roll.getWidth() * 0.25f, rulerY}));
+        rig.frames(1);
+        CHECK(rig.processor.engine().clipPlaying());
+        CHECK(rig.processor.engine().clipPosition() < marker - 1.0);
+        play.togglePlay();
+        rig.frames(1);
+        CHECK_FALSE(rig.processor.engine().clipPlaying());
+        // Stop with nothing playing puts the marker back at the start.
+        play.stopPlay();
+        play.togglePlay();
+        rig.frames(1);
+        CHECK(rig.processor.engine().clipPosition() < 0.05);
+        play.stopPlay();
+        rig.frames(1);
+    }
 }
 
 TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen]") {
@@ -1036,7 +1096,7 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     REQUIRE(bars != nullptr);
     bars->mouseWheelMove(mouse(*bars, {60.0f, 10.0f}), up);
     CHECK(rig.processor.clip(0).bars == 2.0);
-    // Alt pressed and let go plays and pauses the clip; Alt with a click does not.
+    // Alt pressed and let go plays and stops the clip; Alt with a click does not.
     rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
     rig.editor->modifierKeysChanged(juce::ModifierKeys());
     rig.frames(2);
@@ -1044,12 +1104,12 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
     rig.editor->modifierKeysChanged(juce::ModifierKeys());
     rig.frames(2);
-    CHECK(rig.processor.engine().clipPaused());
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
     rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
     rig.editor->mouseDown(mouse(*bpm, {5.0f, 5.0f}, juce::ModifierKeys(juce::ModifierKeys::altModifier | juce::ModifierKeys::leftButtonModifier)));
     rig.editor->modifierKeysChanged(juce::ModifierKeys());
     rig.frames(2);
-    CHECK(rig.processor.engine().clipPaused());
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
     // Copy clip and Paste clip carry a clip to another slot. The clipboard holds the clip for hosts as
     // well, as a Standard MIDI File and as its MIDI file; Copy to DAW puts it there the same way.
     auto* copy = dynamic_cast<zui::Button*>(widgetTitled(play, "Copy clip"));
