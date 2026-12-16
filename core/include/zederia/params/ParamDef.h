@@ -47,6 +47,9 @@ struct ParamDef {
     Scope scope = Scope::Global;
     bool automatable = true;  // exposed to the host
     bool modulatable = false; // valid destination for a modulation route
+    // Does nothing any more: kept so older presets load. Not exposed to the host, and the interface
+    // has no control for it.
+    bool retired = false;
     std::vector<std::string> choices; // tokens for Choice parameters, in index order
     std::uint32_t hostId = 0; // stable hash of id, the host's parameter id
     int index = -1;           // position in the registry
@@ -64,6 +67,7 @@ struct ParamDef {
 
     // Fluent setters used while the registry is being declared.
     ParamDef& noAuto() { automatable = false; return *this; }
+    ParamDef& retire() { retired = true; automatable = modulatable = false; return *this; }
     ParamDef& mod() { modulatable = true; return *this; }
     ParamDef& noMod() { modulatable = false; return *this; }
     ParamDef& smooth(Smoothing s) { smoothing = s; return *this; }

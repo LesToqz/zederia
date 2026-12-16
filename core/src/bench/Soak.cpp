@@ -264,14 +264,12 @@ SoakReport runSoak(const SoakOptions& o) {
         }
 
         // Let go of everything, switch off what keeps notes going by design (a latched
-        // arpeggiator, a clip on the transport, the pedal), and wait for the voices to end.
+        // arpeggiator, the pedal), and wait for the voices to end.
         for (const int key : held)
             midi.push_back(MidiEvent::noteOff(0, key));
         held.clear();
         midi.push_back(MidiEvent::controller(0, 64, 0.0f));
         engine.params().set(reg.indexOf("arp.latch"), 0.0);
-        engine.params().set(reg.indexOf("clip.on"), 0.0);
-        engine.params().set(reg.indexOf("clip.latch"), 0.0);
         ++report.releaseChecks;
         // A release may last as long as the amplitude envelope's release time, which the moves can
         // have set to its 30 s top (and modulation further), stretched up to twice by the per-note

@@ -51,8 +51,19 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     // Inside a host a click leaves the keyboard with the host, so Space still runs its song or pattern
     // while presets and settings change here (ui/HostKeys.h).
     setMouseClickGrabsKeyboardFocus(!processor.insideHost());
-    if (processor.insideHost()) // Up and Down still switch presets there
+    if (processor.insideHost()) { // Up and Down still switch presets there, and an Alt tap plays the clip
         presetKeys_ = std::make_unique<zui::PresetKeys>(*this, [this](int direction) { browsePreset(direction); });
+        presetKeys_->setAltTap([this] { altTapped(); });
+        presetKeys_->setHostClipboardKeys([this](char key, void* focus) { return hostClipboardKey(key, focus); });
+        presetKeys_->setEditingKeys([this](int key, bool ctrl, bool shift, bool repeat) { return rollKey(key, ctrl, shift, repeat); });
+        // One transport at a time: while Zederia's clip plays, Space stops it and the host's does not start.
+        presetKeys_->setSpaceKey([this] {
+            if (!processor_.engine().clipPlaying())
+                return false;
+            processor_.engine().stopClip();
+            return true;
+        });
+    }
     root_ = std::make_unique<Root>(*this);
     addAndMakeVisible(*root_);
 
@@ -222,6 +233,12 @@ void ZederiaEditor::applyLayout() {
     else
         help_->setBounds(area.withTop(area.getBottom() - kHelpStripHeight));
     area.reduce(kChassisInset, 0);
+    // A page in full screen (the clip player's) takes the dock's and the keyboard's room as well;
+    // hidden, they cost nothing (the frame clock skips them) and the computer keys still play.
+    const auto whole = area;
+    const bool covered = pages_[static_cast<std::size_t>(current_)] != nullptr && pages_[static_cast<std::size_t>(current_)]->fullScreen();
+    keys_->setVisible(!covered);
+    dock_->setVisible(!covered);
     keys_->setBounds(area.removeFromBottom(kKeyboardHeight));
     dock_->setBounds(area.removeFromBottom(kDockHeight));
     tabRow.reduce(8, 0);
@@ -238,12 +255,12 @@ void ZederiaEditor::applyLayout() {
     for (auto& p : pages_) {
         if (p == nullptr)
             continue;
-        p->setBounds(area);
+        p->setBounds(p->fullScreen() ? whole : area);
         p->applySimpleView();
     }
     dock_->applySimpleView();
     keys_->refresh();
-    modMap_.setBounds(area);
+    modMap_.setBounds(covered ? whole : area);
     modMap_.scope = root_.get();
     palette_->setBounds(juce::Rectangle<int>(560, 420).withCentre(root_->getLocalBounds().getCentre()).withY(80));
     prefs_->setBounds(juce::Rectangle<int>(520, 640).withCentre(root_->getLocalBounds().getCentre()));
@@ -382,6 +399,9 @@ void ZederiaEditor::showPage(int id) {
         tabs_->setSelected(id, false);
     hoverList_->setVisible(false);
     monitor_->setVisible(false);
+    // The dock and the keyboard show unless this page covers them (and come back for one that does not).
+    if (shown.fullScreen() == dock_->isVisible())
+        applyLayout();
     modMap_.repaint();
     saveUiState();
 }
@@ -503,6 +523,11 @@ std::vector<CommandPalette::Entry> ZederiaEditor::paletteEntries() {
     action("Randomize", "half way, sources, filters, modulators, effects", [this] { ctx_.session.randomize({}, 0.5); });
     action("Mutate", "small changes", [this] { ctx_.session.mutate(0.5); });
     action("Mod map", "Ctrl+M", [this] { setModMap(!modMapShown()); });
+    action("Clip editor full screen", "the clip player over the whole window", [this] {
+        showPage(Play);
+        if (auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()))
+            play->setFullScreen(!play->fullScreen());
+    });
     action("Simple view", "hide advanced controls", [this] { ctx_.prefs.simpleView = !ctx_.prefs.simpleView; Prefs::get().save(); applyLayout(); });
     action("Preferences", "size, text size, behaviour", [this] { showPrefs(); });
     action("All notes off", "stops every note and sound", [this] { keys_->allNotesOff(); });
@@ -511,8 +536,8 @@ std::vector<CommandPalette::Entry> ZederiaEditor::paletteEntries() {
         action("Size " + juce::String(s) + " %", "window size", [this, s] { setScalePercent(s); });
     const zed::Patch patch = processor_.snapshot();
     for (const auto& def : reg.params()) {
-        if (!patch.inUse(def.index))
-            continue; // an empty effect slot, a route that does not exist
+        if (!patch.inUse(def.index) || def.retired)
+            continue; // an empty effect slot, a route that does not exist, a setting with no control
         const int index = def.index;
         juce::String detail = str(def.module);
         out.push_back({"Control", str(def.name), detail, [this, index] { revealParam(index); }});
@@ -899,6 +924,8 @@ void ZederiaEditor::stepPreset(int direction) {
 bool ZederiaEditor::keyPressed(const juce::KeyPress& key) {
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
+    if (mods.isAltDown())
+        altAlone_ = false; // Alt with a key: a shortcut, not Play
     if (mods.isCommandDown() && (code == 'Z' || code == 'z')) {
         if (mods.isShiftDown()) ctx_.session.redo(); else ctx_.session.undo();
         return true;
@@ -915,8 +942,13 @@ bool ZederiaEditor::keyPressed(const juce::KeyPress& key) {
         return true;
     }
     if (code == juce::KeyPress::escapeKey) {
+        // Escape closes what is open over the page first; with nothing open, it leaves full screen.
+        const bool overlays = palette_->isVisible() || prefs_->isVisible() || history_->isVisible() || hoverList_->isVisible() ||
+                              monitor_->isVisible() || modMapShown();
         closeOverlays();
         setModMap(false);
+        if (!overlays && pages_[static_cast<std::size_t>(current_)] != nullptr)
+            pages_[static_cast<std::size_t>(current_)]->exitFullScreen();
         return true;
     }
     // Letters nobody else took play the keyboard (a text field keeps its letters).
@@ -932,8 +964,61 @@ bool ZederiaEditor::keyStateChanged(bool isKeyDown) {
 // Every click inside the editor, after the clicked part's own mouseDown. A part that keeps the focus
 // to edit with keys keeps it for a click on itself (without an outline); a click anywhere else
 // gives the keyboard back to the editor.
+void ZederiaEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (e.mods.isAltDown())
+        altAlone_ = false; // Alt with the wheel (the piano roll's row height): not Play
+    juce::AudioProcessorEditor::mouseWheelMove(e, wheel);
+}
+
+// Alt on its own, pressed and let go within a moment, with no key, click or wheel meanwhile. The
+// window has the keyboard (the Standalone, or typing aside inside a host); otherwise the host has
+// it and PresetKeys watches the same tap there.
+void ZederiaEditor::modifierKeysChanged(const juce::ModifierKeys& modifiers) {
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const bool alt = modifiers.isAltDown();
+    if (alt && !altHeld_) {
+        altHeld_ = true;
+        altAlone_ = !modifiers.isCtrlDown() && !modifiers.isShiftDown() && !modifiers.isAnyMouseButtonDown();
+        altSince_ = now;
+    } else if (!alt && altHeld_) {
+        altHeld_ = false;
+        if (altAlone_ && now - altSince_ < 600.0 && !zui::typingIn(*this))
+            altTapped();
+    } else if (alt && (modifiers.isCtrlDown() || modifiers.isShiftDown() || modifiers.isAnyMouseButtonDown())) {
+        altAlone_ = false;
+    }
+    juce::AudioProcessorEditor::modifierKeysChanged(modifiers);
+}
+
+void ZederiaEditor::altTapped() {
+    if (current_ != Play)
+        return;
+    if (auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()))
+        play->togglePlay();
+}
+
+bool ZederiaEditor::hostClipboardKey(char key, void* focus) {
+    auto* play = pageMade(Play) ? dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()) : nullptr;
+    return play != nullptr && play->hostClipboardKey(key, focus);
+}
+
+bool ZederiaEditor::rollKey(int keyCode, bool ctrl, bool shift, bool repeat) {
+    if (!rollHasKeys_ || current_ != Play || !pageMade(Play))
+        return false;
+    auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get());
+    return play != nullptr && play->pianoRoll().isShowing() && play->rollKey(keyCode, ctrl, shift, repeat);
+}
+
 void ZederiaEditor::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isAltDown())
+        altAlone_ = false; // Alt with a click (a modulation depth): not Play
     if (processor_.insideHost()) {
+        // The piano roll's editing keys come through the keyboard hook after a click in it, until a
+        // click anywhere else (ui/HostKeys.h).
+        if (pageMade(Play)) {
+            auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get());
+            rollHasKeys_ = play != nullptr && (e.eventComponent == &play->pianoRoll() || play->pianoRoll().isParentOf(e.eventComponent));
+        }
         // Inside a host: a click in the text field being typed in keeps typing; any other click
         // ends the typing and gives the keyboard back to the host.
         auto* focused = juce::Component::getCurrentlyFocusedComponent();
@@ -1061,11 +1146,13 @@ std::vector<juce::Rectangle<int>> ZederiaEditor::tickFrame() {
     tickTree(*monitor_, dirty);
     if (topBar_->tick())
         dirty.push_back(getLocalArea(&topBar_->cpuText, topBar_->cpuText.getLocalBounds()));
-    // The fixed layers under the page.
+    // The fixed layers under the page (hidden while a page is in full screen).
     tickTree(*dock_, dirty);
-    if (dock_->tickDock())
+    if (dock_->isVisible() && dock_->tickDock())
         dirty.push_back(getLocalArea(dock_.get(), dock_->getLocalBounds()));
     tickTree(*keys_, dirty);
+    if (!keys_->isVisible())
+        keys_->piano().checkHeld(); // a computer key let go still ends its note
     if (hoverList_->isVisible())
         tickTree(*hoverList_, dirty);
     if (help_->tick())

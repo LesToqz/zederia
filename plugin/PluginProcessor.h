@@ -231,6 +231,8 @@ public:
     float cpuPeak() { return cpuPeak_.exchange(0.0f, std::memory_order_relaxed); }
     double hostBpm() const { return hostBpm_.load(std::memory_order_relaxed); }
     bool hostPlaying() const { return hostPlaying_.load(std::memory_order_relaxed); }
+    // The host gave a tempo in the last block (a host does; the Standalone does not).
+    bool hostTempoKnown() const { return hostTempoKnown_.load(std::memory_order_relaxed); }
     double currentSampleRate() const { return sampleRate_; }
     // Plays a short phrase through the instrument (library audition). Note times in seconds.
     void audition(const std::vector<zed::NoteSpec>& notes);
@@ -341,6 +343,7 @@ private:
     std::atomic<float> cpuAverage_{0.0f}, cpuPeak_{0.0f};
     std::atomic<double> hostBpm_{120.0};
     std::atomic<bool> hostPlaying_{false};
+    std::atomic<bool> hostTempoKnown_{false};
     struct AuditionPlan {
         std::vector<zed::MidiEvent> events; // offsets in samples from the start of the plan
         float capGain = 1.0f;               // agent auditions: the output's peak is held at or below this

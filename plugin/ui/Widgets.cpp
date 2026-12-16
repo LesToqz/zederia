@@ -1227,6 +1227,10 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         break;
     case Glyph::Play: p.addTriangle(P(0.25f, 0.15f), P(0.25f, 0.85f), P(0.85f, 0.5f)); break;
     case Glyph::Stop: p.addRectangle(x + w * 0.2f, y + h * 0.2f, w * 0.6f, h * 0.6f); break;
+    case Glyph::Pause:
+        p.addRectangle(x + w * 0.22f, y + h * 0.15f, w * 0.2f, h * 0.7f);
+        p.addRectangle(x + w * 0.58f, y + h * 0.15f, w * 0.2f, h * 0.7f);
+        break;
     case Glyph::History: {
         juce::Path c;
         c.addEllipse(x + w * 0.1f, y + h * 0.1f, w * 0.8f, h * 0.8f);
@@ -1269,6 +1273,29 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         break;
     }
     case Glyph::Check: line(0.15f, 0.55f, 0.42f, 0.8f, 0.16f); line(0.42f, 0.8f, 0.88f, 0.22f, 0.16f); break;
+    case Glyph::Expand:   // four corners pointing out
+    case Glyph::Collapse: // and in
+        for (const auto& [cx, cy] : {std::pair{0.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{1.0f, 1.0f}}) {
+            // Each corner in its own quarter, with room between them: pointing out, its point is at
+            // the box's corner and its arms run inwards; pointing in, its point faces the middle and
+            // its arms run out to the edges.
+            const float out = cx > 0.5f ? -1.0f : 1.0f, down = cy > 0.5f ? -1.0f : 1.0f;
+            const bool expand = glyph == Glyph::Expand;
+            const float px = cx > 0.5f ? (expand ? 0.9f : 0.64f) : (expand ? 0.1f : 0.36f);
+            const float py = cy > 0.5f ? (expand ? 0.9f : 0.64f) : (expand ? 0.1f : 0.36f);
+            const float arm = expand ? 0.26f : -0.26f;
+            line(px, py, px + out * arm, py, 0.13f);
+            line(px, py, px, py + down * arm, 0.13f);
+        }
+        break;
+    case Glyph::Export: { // an open box with an arrow leaving it
+        line(0.15f, 0.45f, 0.15f, 0.88f, 0.11f);
+        line(0.15f, 0.88f, 0.85f, 0.88f, 0.11f);
+        line(0.85f, 0.88f, 0.85f, 0.45f, 0.11f);
+        line(0.5f, 0.66f, 0.5f, 0.1f, 0.12f);
+        p.addTriangle(P(0.28f, 0.3f), P(0.72f, 0.3f), P(0.5f, 0.04f));
+        break;
+    }
     // The drawing shapes, as the line each draws across a segment.
     case Glyph::ShapeLine: line(0.1f, 0.8f, 0.9f, 0.2f, 0.13f); break;
     case Glyph::ShapeFlat: line(0.1f, 0.5f, 0.9f, 0.5f, 0.13f); line(0.1f, 0.25f, 0.1f, 0.75f, 0.08f); line(0.9f, 0.25f, 0.9f, 0.75f, 0.08f); break;
@@ -1352,10 +1379,10 @@ void Button::draw(juce::Graphics& g) {
         content.removeFromLeft(5.0f);
     }
     if (glyph != Glyph::None) {
-        const float s = std::min(14.0f, area.getHeight() - 8.0f);
+        const float s = std::min(glyphSize, area.getHeight() - 8.0f);
         const auto box = text_.isEmpty() ? area.withSizeKeepingCentre(s, s)
                                          : juce::Rectangle<float>(s, s).withPosition(content.getX(), area.getCentreY() - s * 0.5f);
-        g.setColour(ink);
+        g.setColour(lampGlyph && toggled_ && isEnabled() ? t.lamp : ink);
         g.fillPath(glyphPath(glyph, box));
         if (text_.isNotEmpty())
             content.removeFromLeft(s + 5.0f);
@@ -2159,6 +2186,63 @@ void drawPlate(juce::Graphics& g, juce::Rectangle<float> area) {
     g.fillRect(area.removeFromTop(1.0f));
     g.setColour(t.bg);
     g.fillRect(area.removeFromBottom(1.0f));
+}
+
+juce::Colour keyIvory() { return theme().dark ? juce::Colour(0xffe9e6df) : juce::Colour(0xfffbfaf7); }
+
+juce::Rectangle<float> drawWhiteKey(juce::Graphics& g, juce::Rectangle<float> k, bool down) {
+    const juce::Colour ivory = keyIvory();
+    const float lip = down ? kWhiteLipDown : kWhiteLip;
+    const auto face = k.withTrimmedBottom(lip);
+    const juce::Colour top = down ? ivory.darker(0.15f) : ivory;
+    // The face pivots at the rear (under the fallboard), so its top edge stays where it was.
+    juce::ColourGradient shade(top.darker(0.18f), k.getX(), k.getY(), top, k.getX(), k.getY() + k.getHeight() * 0.25f, false);
+    if (down)
+        shade.addColour(1.0, top.darker(0.03f)); // tilted away from the light towards the front
+    g.setGradientFill(shade);
+    g.fillRoundedRectangle(face.withTrimmedTop(-3.0f), 2.0f);
+    // The front lip: a lit edge, about 4 px at rest and 1 px held, with the keybed's shadow under it.
+    const auto front = k.withTop(face.getBottom());
+    g.setColour(ivory.brighter(0.1f));
+    g.fillRect(front);
+    g.setColour(juce::Colours::black.withAlpha(down ? 0.18f : 0.10f));
+    g.fillRect(front.withHeight(1.0f)); // the crease between face and lip
+    g.setColour(juce::Colours::black.withAlpha(0.3f));
+    g.fillRect(k.withTop(k.getBottom() - 0.8f));
+    if (down) { // the walls of the higher keys either side
+        for (const bool left : {true, false}) {
+            const float x = left ? k.getX() : k.getRight() - 2.5f;
+            g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.22f), left ? k.getX() : k.getRight(), 0.0f,
+                                                   juce::Colours::transparentBlack, left ? k.getX() + 2.5f : k.getRight() - 2.5f, 0.0f, false));
+            g.fillRect(juce::Rectangle<float>(x, k.getY(), 2.5f, face.getHeight()));
+        }
+    }
+    g.setColour(juce::Colours::black.withAlpha(0.35f));
+    g.fillRect(k.getRight(), k.getY(), 0.8f, k.getHeight());
+    return face;
+}
+
+juce::Rectangle<float> drawBlackKey(juce::Graphics& g, juce::Rectangle<float> k, bool down) {
+    // An ebony cap over a short front bevel, casting a narrow shadow forward. Held, the cap goes
+    // down: its bevel shows less, its shadow shortens; the material stays ebony.
+    const float shadow = down ? kBlackShadowDown : kBlackShadow;
+    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.42f), k.getX(), k.getBottom(), juce::Colours::transparentBlack, k.getX(),
+                                           k.getBottom() + shadow, false));
+    g.fillRect(juce::Rectangle<float>(k.getX() + 1.0f, k.getBottom(), k.getWidth() - 1.0f, shadow));
+    g.setColour(juce::Colours::black.withAlpha(0.35f)); // the cap's shadow on the keys beside it
+    g.fillRect(juce::Rectangle<float>(k.getRight(), k.getY(), 1.2f, k.getHeight()));
+    const juce::Colour ebony = kKeyEbony.darker(down ? 0.12f : 0.0f);
+    const float nose = down ? kBlackNoseDown : kBlackNose;
+    const auto cap = k.withTrimmedBottom(nose);
+    g.setGradientFill(juce::ColourGradient(ebony.brighter(0.25f), k.getX(), k.getY(), ebony.darker(0.4f), k.getX(), cap.getBottom(), false));
+    g.fillRoundedRectangle(k, 2.0f);
+    // The bevel at the front catches the light from above.
+    const auto bevel = k.withTop(cap.getBottom());
+    g.setGradientFill(juce::ColourGradient(ebony.brighter(down ? 0.9f : 1.3f), k.getX(), bevel.getY(), ebony.brighter(0.2f), k.getX(), bevel.getBottom(), false));
+    g.fillRoundedRectangle(bevel, 1.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.fillRoundedRectangle(cap.reduced(2.5f, 0.0f).withTrimmedBottom(cap.getHeight() * (down ? 0.3f : 0.18f)).withTrimmedTop(1.0f).withWidth(1.5f), 0.75f);
+    return cap;
 }
 
 void drawWell(juce::Graphics& g, juce::Rectangle<float> area) {

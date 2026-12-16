@@ -126,7 +126,7 @@ TEST_CASE("live link: agent edits reach a playing instance, are labelled undo st
     REQUIRE(r["isError"] == false);
     const std::string clipId = r["structuredContent"]["clip_id"];
     CHECK(p.clip(1).notes.size() == 2); // the clip player has the agent's clip
-    CHECK(p.plainValue(zed::Registry::get().indexOf("clip.on")) == 1.0);
+    CHECK(p.plainValue(zed::Registry::get().indexOf("clip.slot")) == 2.0); // activate: the slot Play plays
 
     // Undo through the agent, and by hand.
     r = call("history", {{"target", live}, {"action", "undo"}});

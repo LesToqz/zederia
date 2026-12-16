@@ -380,9 +380,11 @@ void ZederiaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     }
     for (std::size_t w = 0; w < 2; ++w)
         downShown_[w].store(down_[w], std::memory_order_relaxed);
+    args.transport.tempoKnown = false; // the Standalone's play head counts time but has no tempo
     if (auto* head = getPlayHead()) {
         if (const auto position = head->getPosition()) {
             args.transport.bpm = position->getBpm().orFallback(120.0);
+            args.transport.tempoKnown = position->getBpm().hasValue();
             args.transport.ppqPosition = position->getPpqPosition().orFallback(0.0);
             args.transport.playing = position->getIsPlaying();
             if (const auto signature = position->getTimeSignature()) {
@@ -452,6 +454,7 @@ void ZederiaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     }
     hostBpm_.store(args.transport.bpm, std::memory_order_relaxed);
     hostPlaying_.store(args.transport.playing, std::memory_order_relaxed);
+    hostTempoKnown_.store(args.transport.tempoKnown, std::memory_order_relaxed);
     const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     const float load = static_cast<float>(100.0 * spent * sampleRate_ / frames);
     cpuAverage_.store(cpuAverage_.load(std::memory_order_relaxed) * 0.95f + load * 0.05f, std::memory_order_relaxed);

@@ -35,6 +35,16 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    // Alt pressed and let go on its own: Play or Pause of the clip player while the PLAY page shows.
+    void modifierKeysChanged(const juce::ModifierKeys& modifiers) override;
+    void altTapped();
+    // Ctrl+V, C or X in one of the host's windows (ui/HostKeys.h): the clip player's, once it is
+    // made (a Ctrl+V in FL Studio's piano roll pastes the clip copied last). True takes the key.
+    bool hostClipboardKey(char key, void* focus);
+    // An editing key for the clip player's piano roll while the host has the keyboard (ui/HostKeys.h):
+    // the roll's when the last click in Zederia was in it. True takes the key.
+    bool rollKey(int keyCode, bool ctrl, bool shift, bool repeat);
     // The keyboard belongs to the editor (the computer keys play) unless a text field or a part
     // with editing keys of its own holds it: a click on empty panel never gives it to a control.
     std::unique_ptr<juce::ComponentTraverser> createFocusTraverser() override;
@@ -139,6 +149,9 @@ private:
     double hoverSince_ = 0.0, hoverLeft_ = 0.0;
     int seenGeneration_ = -1, seenSession_ = -1, seenRestores_ = 0;
     bool layingOut_ = false;
+    bool altHeld_ = false, altAlone_ = false; // Alt is down, and nothing else happened since
+    bool rollHasKeys_ = false; // inside a host: the last click in Zederia was in the clip player's piano roll
+    double altSince_ = 0.0;
     std::unique_ptr<zui::PresetKeys> presetKeys_; // inside a host only; last, so it goes first
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ZederiaEditor)

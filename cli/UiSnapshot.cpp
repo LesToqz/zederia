@@ -8,6 +8,7 @@
 #include "PluginProcessor.h"
 #include "ui/Audit.h"
 #include "ui/FxPage.h"
+#include "ui/PlayPage.h"
 #include "zederia/params/Registry.h"
 
 #include <juce_events/juce_events.h>
@@ -56,11 +57,15 @@ int cmdUiSnapshot(const Args& args) {
     Prefs::useFile(args.has("settings") ? juce::File(juce::String::fromUTF8(args.get("settings").c_str()))
                                         : juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia-snapshot-settings-none.json"));
     step("prefs");
-    std::vector<int> pages;
+    std::vector<std::pair<int, bool>> pages; // a page, and whether the clip player is in full screen (play-full)
     for (const auto& name : split(args.get("page", "all"))) {
         if (name == "all") {
             for (int p = 0; p < 7; ++p)
-                pages.push_back(p);
+                pages.push_back({p, false});
+            continue;
+        }
+        if (name == "play-full") {
+            pages.push_back({ZederiaEditor::Play, true});
             continue;
         }
         const auto it = std::find_if(std::begin(kPages), std::end(kPages), [&](const char* p) { return name == p; });
@@ -68,7 +73,7 @@ int cmdUiSnapshot(const Args& args) {
             std::fprintf(stderr, "error: unknown page \"%s\"\n", name.c_str());
             return kUsage;
         }
-        pages.push_back(static_cast<int>(it - std::begin(kPages)));
+        pages.push_back({static_cast<int>(it - std::begin(kPages)), false});
     }
     std::vector<int> scales;
     for (const auto& s : split(args.get("scale", "100,150,200"))) {
@@ -198,9 +203,12 @@ int cmdUiSnapshot(const Args& args) {
         if (check)
             for (auto& f : zui::checkTheme(zui::Theme::current()))
                 themeFindings.push_back(f);
-        for (const int page : pages) {
+        for (const auto& [page, fullScreen] : pages) {
             for (const int scale : scales) {
                 editor->showPage(page);
+                if (editor->pageMade(ZederiaEditor::Play))
+                    if (auto* play = dynamic_cast<zui::PlayPage*>(&editor->page(ZederiaEditor::Play)))
+                        play->setFullScreen(fullScreen);
                 editor->setScalePercent(scale);
                 for (int frame = 0; frame < 3; ++frame) { // let the displays catch up with the engine
                     run(1);
@@ -218,7 +226,7 @@ int cmdUiSnapshot(const Args& args) {
                     if (audit)
                         for (auto& f : zui::checkLayout(*editor))
                             list.push_back(f);
-                    juce::String name = juce::String(kPages[page]) + "_" + juce::String(scale);
+                    juce::String name = juce::String(fullScreen ? "play-full" : kPages[page]) + "_" + juce::String(scale);
                     if (themeName != "Graphite")
                         name << "_" << themeName.toLowerCase();
                     if (frames > 1)
@@ -579,6 +587,16 @@ int cmdUiHelp(const Args& args) {
             fx->select(0, 0);
         } else {
             gatherWithTabs(*editor, editor->page(p), {}, pass, found);
+            if (auto* play = dynamic_cast<zui::PlayPage*>(&editor->page(p))) {
+                // The clip player in full screen adds its own controls, read as the same card.
+                const auto card = editor->getLocalArea(&play->clipCard(), play->clipCard().getLocalBounds());
+                const std::size_t before = found.size();
+                play->setFullScreen(true);
+                gatherWithTabs(*editor, editor->page(p), {}, pass, found);
+                play->setFullScreen(false);
+                for (std::size_t i = before; i < found.size(); ++i)
+                    found[i].cardWhere = card;
+            }
         }
         out << "### The " << names[p] << " page\n\n";
         writeSections(out, sectionsOf(std::move(found)), "####");

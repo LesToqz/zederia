@@ -185,10 +185,8 @@ PresetCheck checkWithoutCpu(const std::string& file, const std::string& relative
     const std::vector<NoteSpec> phrase = auditionPhrase(check.type, check.phrase);
     const auto& reg = Registry::get();
     const auto on = [&](const char* id) { return patch.get(reg.indexOf(id)) >= 0.5; };
-    // Notes that go on after the keys are let go by design: a latched arpeggiator, a clip that
-    // follows the transport or is latched.
-    const bool latched = (on("arp.on") && on("arp.latch")) ||
-                         (on("clip.on") && (patch.get(reg.indexOf("clip.trigger")) < 0.5 || on("clip.latch")));
+    // Notes that go on after the keys are let go by design: a latched arpeggiator.
+    const bool latched = on("arp.on") && on("arp.latch");
     const double maxRelease = latched ? 2.0 : options.maxReleaseSeconds;
 
     const Played normal = play(patch, assets, phrase, 100.0 / 127.0, false, maxRelease, options);

@@ -1,6 +1,6 @@
 // Declares every parameter. Order is permanent: add new parameters at the end of declareAll()
 // (after the last module) and never remove or reorder existing ones; a retired parameter stays
-// as a hidden placeholder (automatable = false).
+// as a hidden placeholder (retire(): not automatable, no control, older presets still load).
 #include "zederia/params/Registry.h"
 
 #include <cassert>
@@ -458,12 +458,23 @@ void declarePlay(Builder& b) {
     b.end();
 
     b.begin("clip", "Clip", "The clip player.", "/clip", Scope::Global);
-    b.toggle("on", "On", false, "Power switch.");
+    // The clip plays only from Play on the PLAY page: its power switch, triggers and latch went in
+    // 1.1.0.
+    b.toggle("on", "On", false, "Retired in 1.1.0 and does nothing: the clip player plays only from Play.")
+        .retire();
     b.integer("slot", "Slot", 1, 8, 1, Unit::None, "Which of the eight clips plays.");
     b.choice("trigger", "Trigger", {"transport", "key"}, "key",
-             "Transport follows the host; Key starts the clip from a played note and transposes it.").noAuto();
-    b.toggle("latch", "Latch", false, "Keeps the clip playing after the key is released.");
+             "Retired in 1.1.0 and does nothing: neither the host's transport nor its notes start the clip.")
+        .retire();
+    b.toggle("latch", "Latch", false,
+             "Retired in 1.1.0 and does nothing: it held a clip that a key started, and keys no "
+             "longer start it.")
+        .retire();
     b.toggle("loop", "Loop", true, "Repeats the clip.");
+    b.toggle("sync", "Sync", true,
+             "The clip follows the host's tempo; off, it plays at its own BPM. Without a host tempo "
+             "it plays at its own.")
+        .noAuto();
     b.end();
 }
 

@@ -1,23 +1,61 @@
-# Zederia 1.0.2 release notes
+# Zederia 1.1.0 release notes
 
 Zederia, a wavetable synthesizer for Windows (VST3, CLAP and a Standalone application) with a
 local bridge for AI agents. Please report what does not work.
 
-## Changes since 1.0.1
+## Changes since 1.0.2
 
-- **The window opens quickly every time.** Hosts such as FL Studio make Zederia's window anew
-  each time it opens. Once the LIBRARY page had been used, every opening read all the presets
-  again and took several seconds; now a page is built only when it is shown, and what the window
-  draws is kept for the next one. Opening the window again took 5.6 s in the tests and now takes
-  under 0.1 s.
-- **The LIBRARY page opens at once.** The preset folders are read in the background while the
-  window opens, on several cores, and after that only presets that changed are read again. What
-  was read is kept in `%APPDATA%\Zederia\PresetIndex.json`, so the next session starts with it.
-  The installer's copies of the factory presets in Documents are recognised without being read.
-  The command palette (Ctrl+K) and the preset arrows no longer read the folders each time either.
-- **The preset arrows step from a factory preset to the next one** (and Up and Down in a host
-  do); they went back to the first preset. The library's Recent filter shows factory presets
-  too.
+- **The clip player opens to full screen.** **Full screen** in the clip player's header shows it
+  over the whole window below the header (the page, the modulation dock and the keyboard) with a
+  large piano roll: an overview of the clip to move along and zoom with, bar numbers, a keyboard
+  beside the rows that plays the key you click (Zederia's own keys, as under the dock, also in
+  small beside the piano roll on the page), a scroll bar for the keys, a velocity lane under
+  a splitter, a **Snap** menu and note names in the notes. **Exit full screen** or Esc comes
+  back. The wheel scrolls the rows; with Shift, Ctrl and Alt it moves in time, zooms and sizes
+  the rows.
+- **A click adds a note.** In both piano rolls a click on empty space adds a note and a drag
+  places it; the right button removes notes and Ctrl+drag selects. The arrow keys move the
+  selected notes. A double-click still adds one note, and removes one it lands on.
+- **Play and Stop, and a playhead to place, as in FL Studio.** The yellow line in the piano roll
+  marks where Play starts; a click or a drag in the ruler moves it (on the Snap grid, anywhere with
+  Alt), also while the clip plays. **Play** (large in full screen) plays the clip from it, and
+  pressed again stops it with the line back where playing began, as FL Studio's Space does; Stop
+  pressed again puts the line at the clip's start. **Alt**, pressed and let go on its own, plays
+  and stops on the PLAY page (in a host, after a click in Zederia's window; the host still gets
+  Alt).
+- **The clip plays only from Play.** The clip player's power switch, its Transport and Key
+  triggers and Latch are gone: the host's transport and notes never start the clip, and the keys
+  always play the sound. A preset that used them loads, and its clip plays from Play.
+- **One transport at a time.** While the host's transport plays, Play and Alt do not start the
+  clip (Zederia says so), and the host starting stops the clip. While the clip plays, Space stops
+  it and does not reach the host, so a Space pressed by mistake does not start FL Studio as well.
+- **Copy, cut, paste and duplicate notes.** In the piano roll Ctrl+C copies the selected notes
+  (all of them when none is selected), Ctrl+X cuts them, Ctrl+V pastes them at the playhead, and
+  Ctrl+B duplicates the selection a bar on; full screen has **Copy notes** and **Paste notes**.
+  Notes travel between slots and between the Zederias in one host. In a host the piano roll's
+  keys work from a click in it; Space stays the host's, but for stopping a playing clip.
+- **The clip's length follows its notes.** Notes past the end make it longer, and when the last
+  notes go it gets shorter again, but not below the length set in **Bars** (or brought by its MIDI
+  file), so rests at the end of a loop stay.
+- **A clip's own BPM and length.** **BPM** and **Bars** set the clip's tempo and length, and the
+  BPM goes out with the MIDI file. In the Standalone the clip now plays at its own BPM (it played
+  at 120), and the factory clips carry the tempo they were written at.
+  In a host, the new **Sync** switch (on by default) follows the host's tempo; switch it off to
+  play the clip at its own.
+- **Copy to DAW** puts the clip in the host: in FL Studio into the piano roll of Zederia's own
+  channel, which it opens or turns to (FL adds the notes to the pattern it shows), and on the
+  clipboard everywhere, as a MIDI file to paste into a host that takes pasted files, or into a
+  folder. **Drag to host** works in every host. A build before the final 1.1.0 could crash FL
+  Studio here (FL handles its messages while it takes the notes, and Zederia's timer ran the
+  paste again inside itself); the paste now runs once, out of the timer.
+- **Copy clip** puts the clip on the clipboard for **Paste clip** (another slot, another Zederia),
+  and in FL Studio **Ctrl+V** in the piano roll pastes its notes while Zederia's window is open.
+  The clipboard also holds the notes as a Standard MIDI File, FL's MIDI clipboard.
+- While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
+  redrawn while it is stopped.
+- A clip in a preset may carry `"min_bars"`, the length set for it. The parameters `clip.on`,
+  `clip.trigger` and `clip.latch` are retired: they stay so older presets load, do nothing, and
+  no longer show to the host or to agents.
 
 ## What is in it
 
@@ -41,13 +79,13 @@ or the Standalone. About 90 MB of disk space.
 
 ## Installing
 
-1. Download `ZederiaSetup-1.0.2.exe`. A browser may say that it is not commonly downloaded:
+1. Download `ZederiaSetup-1.1.0.exe`. A browser may say that it is not commonly downloaded:
    choose to keep it.
 2. Run it. **The installer is not code-signed** (signing needs a certificate that has not been
    bought for this release), so Windows Defender SmartScreen may stop it first with a blue
    window, **"Windows protected your PC"**: "Microsoft Defender SmartScreen prevented an
    unrecognized app from starting. Running this app might put your PC at risk." To continue,
-   click **More info**: the window then shows the app's name (`ZederiaSetup-1.0.2.exe`) and
+   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.0.exe`) and
    **Publisher: Unknown publisher**. Click **Run anyway**.
 3. Windows then asks for administrator rights ("Do you want to allow this app from an unknown
    publisher to make changes to your device?"). Click **Yes**. This is the only time the
@@ -56,7 +94,7 @@ or the Standalone. About 90 MB of disk space.
    Standalone, agent tools; the factory content is always installed), and Install.
 
 Before running an unsigned installer, check that it is the file that was published: in
-PowerShell, `Get-FileHash .\ZederiaSetup-1.0.2.exe -Algorithm SHA256` must print the
+PowerShell, `Get-FileHash .\ZederiaSetup-1.1.0.exe -Algorithm SHA256` must print the
 SHA-256 value published beside the download. If **Smart App Control** is on (Windows 11), it
 blocks unsigned installers with no Run anyway button; the installer cannot be run while it is
 on.
@@ -101,6 +139,16 @@ the plug-in database under its own name.
   rendering it) and the Standalone (loading, playing, the factory library, the agent link).
   The CLAP plug-in passed its validator but was not loaded in a host, and no other host was
   tried.
+- The clip player's full screen, its transport and playhead, the copy buttons and the note
+  shortcuts are new in 1.1.0, checked by the automated tests and offscreen pictures of the window.
+  In FL Studio 2026 (26.1.1) with the installed VST3, Copy to DAW and Copy clip with Ctrl+V put the
+  whole clip in the piano roll from bar 1 with its velocities, and FL's Ctrl+Z took it out again;
+  how FL selects a plug-in's channel on a click in its window and turns the piano roll to it with
+  F7 was tried there by hand too. Ctrl+V in FL's piano roll needs Zederia's window open, and pastes
+  into the channel the piano roll shows. In other hosts Copy to DAW pastes only where a host or a
+  folder takes pasted files. The fix for the crash on Copy to DAW, one transport at a time and
+  Space stopping the clip were checked by the automated tests (with a stand-in for FL Studio that
+  handles its messages while it takes the notes, as FL does), not yet in FL Studio itself.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.
@@ -124,5 +172,5 @@ JUCE extensions, nlohmann/json, cpp-httplib, and the Inno Setup setup program) a
 their licences in `NOTICE.txt`.
 
 The complete corresponding source code of this release is the Zederia source tree at the tag
-`v1.0.2`. Whoever passes this installer on must also offer that source, as the licence's
+`v1.1.0`. Whoever passes this installer on must also offer that source, as the licence's
 section 6 requires.

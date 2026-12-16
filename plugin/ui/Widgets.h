@@ -340,6 +340,8 @@ enum class Glyph {
     None, Prev, Next, Undo, Redo, Menu, Close, Plus, Minus, Power, Lock, Search, Keyboard, Map, Speaker, Star, StarFilled,
     Folder, Save, Copy, Paste, Dice, Wand, Blend, ChevronDown, ChevronRight, ChevronUp, Grip, Pencil, Erase, Play, Stop,
     History, Gear, Link, Trash, Help, Check,
+    Expand, Collapse, Export, // full screen in and out; a file going out to another program
+    Pause,
     // Drawing shapes (the workshop's tools): the silhouette each draws.
     ShapeLine, ShapeFlat, ShapeRampUp, ShapeRampDown, ShapeSine, ShapeCurve
 };
@@ -376,6 +378,8 @@ public:
     bool tab = false, checkbox = false, switchStyle = false, latch = false;
     float textSize = kTextBody;
     Glyph glyph;
+    float glyphSize = 14.0f;  // at most; a large transport button draws a larger one
+    bool lampGlyph = false;   // while toggled the glyph lights in the lamp colour (Play while it plays)
 
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
@@ -529,6 +533,23 @@ void drawScrew(juce::Graphics& g, juce::Point<float> centre, float radius = 3.4f
 void drawPlate(juce::Graphics& g, juce::Rectangle<float> area);
 // A luminous line: a soft wide stroke under a thin bright one.
 void strokeGlow(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width = 1.5f);
+
+// Zederia's piano keys, ivory and ebony: the keyboard under the dock and the clip player's keys
+// draw them alike. A key is drawn in its own frame, across it left to right and along it from the
+// rear (top) to the front (bottom); a transform lays it on its side. A held key reads by its
+// travel, not by a colour. The mechanics, in base pixels at 100 %: a white key's lit front lip and
+// how far its face comes towards the player when it goes down; a black key's front bevel and the
+// shadow it casts forward onto the white keys.
+inline constexpr float kWhiteLip = 4.0f, kWhiteLipDown = 1.0f;
+inline constexpr float kBlackNose = 5.0f, kBlackNoseDown = 3.0f, kBlackDrop = 2.0f;
+inline constexpr float kBlackShadow = 5.0f, kBlackShadowDown = 2.0f;
+juce::Colour keyIvory();                          // by the theme
+inline const juce::Colour kKeyLegend{0xff474c54}; // 6.9:1 on the ivory, 5.2:1 on a held key's face
+inline const juce::Colour kKeyEbony{0xff1d1f23};
+// A white key (`key` already inset from its neighbours); returns its face, where its legends go.
+juce::Rectangle<float> drawWhiteKey(juce::Graphics& g, juce::Rectangle<float> key, bool down);
+// A black key and the shadows it casts; returns its cap, where its legends go.
+juce::Rectangle<float> drawBlackKey(juce::Graphics& g, juce::Rectangle<float> key, bool down);
 
 // Short display names for choice tokens of some parameters (filter types, warp modes ...).
 juce::String choiceName(const zed::ParamDef& def, int index);

@@ -95,6 +95,7 @@ zed::Clip clipFromArgs(const J& a) {
     zed::Clip c;
     c.name = argString(a, "name", "clip");
     c.bars = argNumber(a, "bars", 1.0);
+    c.minBars = c.bars; // the length the agent chose stays, rests at the end included
     c.beatsPerBar = argInt(a, "beats_per_bar", 4);
     c.tempo = argNumber(a, "tempo", 120.0);
     c.key = argString(a, "key", "");
@@ -521,6 +522,8 @@ void addCoreTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                              }
                          }
                          for (const auto& p : reg.params()) {
+                             if (p.retired)
+                                 continue; // does nothing; kept so older presets load
                              bool ok = wanted.empty();
                              for (const auto& w : wanted)
                                  if (w.rfind("effect:", 0) != 0 && (p.module == w || p.id.rfind(w, 0) == 0))

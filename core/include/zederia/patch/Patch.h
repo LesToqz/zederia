@@ -106,6 +106,10 @@ struct ClipNote {
 struct Clip {
     std::string name;
     double bars = 1.0;
+    // The length set for the clip (with Bars, or by the MIDI file, recipe or agent it came from): the
+    // piano roll lengthens a clip for notes past its end and shortens it again as its last notes go,
+    // but not below this. 0: none set, the clip fits its notes.
+    double minBars = 0.0;
     int beatsPerBar = 4;  // quarter notes per bar
     double tempo = 120.0; // hint: the clip plays at the host's tempo
     std::string key;      // hint, for example "C minor"; may be empty

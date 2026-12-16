@@ -270,6 +270,7 @@ bool clipFromFile(std::span<const std::uint8_t> bytes, Clip& clip, std::string& 
         last = std::max(last, n.start + n.length);
     const double length = std::max(last, info.endBeats);
     out.bars = std::clamp(std::ceil(length / out.beatsPerBar - 1.0e-6), 1.0, 256.0);
+    out.minBars = out.bars; // the file's length is the clip's: rests at its end stay
     if (info.hasKey) {
         out.key = keyName(info.sharps, info.minor);
         int tonic = 0;

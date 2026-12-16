@@ -5,6 +5,7 @@
 // empty and selected states (FX, MOD, TABLE, PLAY, LIBRARY, AGENT). Snapshots of the states go to
 // build/<preset>/snapshots/states.
 #include "../support/TestUtil.h"
+#include "FakeFlStudio.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Prefs.h"
@@ -13,16 +14,23 @@
 #include "ui/AgentPage.h"
 #include "ui/Audit.h"
 #include "ui/Dock.h"
+#include "ui/FileClipboard.h"
 #include "ui/FxPage.h"
+#include "ui/HostKeys.h"
 #include "ui/LibraryPage.h"
 #include "ui/ModPage.h"
 #include "ui/PlayPage.h"
 #include "ui/SynthPage.h"
 #include "ui/TablePage.h"
 #include "zederia/link/Link.h"
+#include "zederia/midi/MidiFile.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -818,3 +826,640 @@ TEST_CASE("editor: the AGENT page's permissions are checkboxes for every agent, 
     dynamic_cast<zui::AgentPage&>(agent).showConnect(false);
     rig.snapshot("agent_link_off");
 }
+
+namespace {
+
+// A clip of `notes` sixteenths across `bars` bars, one note a step, in slot 1.
+zed::Clip steps(int bars, int notes, double tempo = 120.0) {
+    zed::Clip c;
+    c.name = "Steps";
+    c.bars = bars;
+    c.tempo = tempo;
+    for (int i = 0; i < notes; ++i)
+        c.notes.push_back({i * 0.25, 0.2, 48 + (i * 7) % 24, 0.5 + 0.4 * ((i % 4) / 3.0)});
+    return c;
+}
+
+zui::Widget* widgetTitled(juce::Component& root, const juce::String& title) {
+    for (auto* w : all<zui::Widget>(root))
+        if (w->getTitle() == title)
+            return w;
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("editor: the clip player opens to full screen over the dock and the keyboard, and comes back", "[editor][play][fullscreen]") {
+    for (const bool host : {false, true}) {
+        INFO((host ? "inside a host" : "Standalone"));
+        Rig rig("arp_fx.zpreset", false, host);
+        rig.processor.session().edit("A clip", [](zed::Patch& p) {
+            p.clips[0] = steps(2, 32);
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        rig.frames(2);
+        auto* play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+        REQUIRE(play != nullptr);
+        const auto pageArea = rig.editor->pageArea();
+        CHECK(play->getBounds() == pageArea);
+        CHECK(rig.editor->dock().isVisible());
+        CHECK(rig.editor->keyboardLayer().isVisible());
+        play->setFullScreen(true);
+        rig.frames(2);
+        CHECK(play->fullScreen());
+        CHECK_FALSE(rig.editor->dock().isVisible());
+        CHECK_FALSE(rig.editor->keyboardLayer().isVisible());
+        CHECK(play->getY() == pageArea.getY());
+        CHECK(play->getBottom() == pageArea.getBottom() + zui::kDockHeight + zui::kKeyboardHeight);
+        CHECK(play->clipCard().getBounds() == play->getLocalBounds());
+        // Sync only where a host gives a tempo to follow.
+        auto* sync = visibleWithParam<zui::Toggle>(*rig.editor, "clip.sync");
+        CHECK((sync != nullptr) == host);
+        // Clean at every scale and at the larger text sizes.
+        const juce::String where = host ? "_host" : "";
+        for (const int scale : {100, 150, 200}) {
+            rig.editor->setScalePercent(scale);
+            rig.snapshot("play_full_" + juce::String(scale) + where);
+        }
+        rig.editor->setScalePercent(100);
+        for (const int size : {150, 120}) {
+            rig.ctx().prefs.textSize = size;
+            rig.editor->applyTheme();
+            rig.snapshot("play_full_100_text" + juce::String(size) + where);
+        }
+        // Another page brings the dock and the keyboard back; the PLAY page keeps its full screen.
+        rig.editor->showPage(ZederiaEditor::Synth);
+        rig.frames(1);
+        CHECK(rig.editor->dock().isVisible());
+        CHECK(rig.editor->keyboardLayer().isVisible());
+        rig.editor->showPage(ZederiaEditor::Play);
+        rig.frames(1);
+        CHECK_FALSE(rig.editor->dock().isVisible());
+        // The editor opens again as it was left (a host closes one before it opens another).
+        rig.base.reset();
+        rig.base.reset(rig.processor.createEditor());
+        rig.editor = dynamic_cast<ZederiaEditor*>(rig.base.get());
+        REQUIRE(rig.editor != nullptr);
+        rig.frames(2);
+        CHECK(rig.editor->currentPage() == ZederiaEditor::Play);
+        play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+        REQUIRE(play != nullptr);
+        CHECK(play->fullScreen());
+        CHECK_FALSE(rig.editor->dock().isVisible());
+        // Escape comes back (after closing what is open over the page first).
+        rig.editor->showPalette();
+        CHECK(rig.editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+        CHECK(play->fullScreen());
+        CHECK(rig.editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+        rig.frames(1);
+        CHECK_FALSE(play->fullScreen());
+        CHECK(rig.editor->dock().isVisible());
+        CHECK(rig.editor->keyboardLayer().isVisible());
+        CHECK(play->getBounds() == rig.editor->pageArea());
+        rig.snapshot("play_after_full" + where);
+    }
+}
+
+TEST_CASE("editor: a playing clip repaints a strip about its playhead, and nothing while paused or stopped", "[editor][play][fullscreen][frames]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(4, 64);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(30);
+    // The header's meter and scope move with the sound (and its release after Pause and Stop) as on
+    // every page: what counts here is what the page repaints.
+    const auto pageArea = rig.editor->getLocalArea(&play, play.getLocalBounds());
+    const auto onPage = [&](std::vector<juce::Rectangle<int>> dirty) {
+        std::erase_if(dirty, [&](const juce::Rectangle<int>& r) { return !pageArea.intersects(r); });
+        return dirty;
+    };
+    const auto quiet = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rig.buffer.clear();
+            rig.processor.processBlock(rig.buffer, rig.midi);
+            const auto dirty = onPage(rig.editor->tickFrame());
+            for (const auto& r : dirty)
+                UNSCOPED_INFO("repainted " << r.toString());
+            CHECK(dirty.empty());
+        }
+    };
+    quiet(); // stopped
+    play.togglePlay();
+    rig.frames(2);
+    REQUIRE(rig.processor.engine().clipPlaying());
+    // Playing: each frame a narrow strip where the playhead was and is, and the keys that change.
+    const auto& roll = play.pianoRoll();
+    const auto rollArea = rig.editor->getLocalArea(&roll, roll.getLocalBounds());
+    long long area = 0;
+    int frames = 0, moved = 0;
+    for (int f = 0; f < 40; ++f) {
+        for (int b = 0; b < 3; ++b) { // about 32 ms of sound between frames
+            rig.buffer.clear();
+            rig.processor.processBlock(rig.buffer, rig.midi);
+        }
+        const auto dirty = onPage(rig.editor->tickFrame());
+        ++frames;
+        moved += dirty.empty() ? 0 : 1;
+        for (const auto& r : dirty) {
+            area += static_cast<long long>(r.getWidth()) * r.getHeight();
+            CHECK(rollArea.contains(r)); // the roll, nothing else on the page
+        }
+    }
+    CHECK(moved > frames / 2);
+    const long long rollPixels = static_cast<long long>(roll.getWidth()) * roll.getHeight();
+    INFO("repainted " << area / frames << " px a frame of the roll's " << rollPixels);
+    CHECK(area / frames < rollPixels / 20);
+    // Pressed again it stops, as FL Studio's Space does: the playhead goes back to its marker, and then
+    // nothing repaints. Play starts from the marker again, not from where it stopped.
+    const double reached = rig.processor.engine().clipPosition();
+    CHECK(reached > 0.5);
+    play.togglePlay();
+    rig.frames(2);
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
+    CHECK_FALSE(rig.processor.engine().clipPaused());
+    CHECK(rig.processor.engine().clipPosition() < 0.0);
+    quiet();
+    play.togglePlay();
+    rig.frames(1);
+    CHECK(rig.processor.engine().clipPlaying());
+    CHECK(rig.processor.engine().clipPosition() < 0.1);
+    play.stopPlay();
+    rig.frames(2);
+    CHECK(rig.processor.engine().clipPosition() < 0.0);
+    quiet();
+}
+
+TEST_CASE("editor: the playhead marker moves with a click or a drag in the ruler, and Play starts from it", "[editor][play][fullscreen]") {
+    for (const bool full : {true, false}) {
+        Rig rig;
+        rig.processor.session().edit("A clip", [](zed::Patch& p) {
+            p.clips[0] = steps(4, 64);
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+        play.setFullScreen(full);
+        rig.frames(3);
+        auto& roll = play.pianoRoll();
+        // The ruler is the strip over the rows: in full screen under the overview, on the page the bar
+        // numbers. Its x for a beat comes from the roll's own mapping, read back through a click.
+        const float rulerY = full ? 4.0f + 20.0f + 9.0f : 4.0f + 8.0f;
+        const auto pressAt = [&](float x, juce::ModifierKeys mods = {}) {
+            roll.mouseDown(mouse(roll, {x, rulerY}, mods.withFlags(juce::ModifierKeys::leftButtonModifier)));
+            roll.mouseUp(mouse(roll, {x, rulerY}, mods));
+        };
+        INFO((full ? "full screen" : "on the page"));
+        // A click well into the clip: the marker comes there, on the snap's grid (a sixteenth).
+        pressAt(roll.getWidth() * 0.5f);
+        rig.frames(1);
+        double marker = 0.0;
+        {
+            play.togglePlay();
+            rig.frames(1);
+            REQUIRE(rig.processor.engine().clipPlaying());
+            marker = rig.processor.engine().clipPosition();
+            play.togglePlay();
+            rig.frames(1);
+        }
+        CHECK(marker > 2.0);
+        CHECK(marker < 14.0);
+        // Play again starts from the same marker, not from where it stopped.
+        play.togglePlay();
+        rig.frames(1);
+        CHECK(std::abs(rig.processor.engine().clipPosition() - marker) < 0.05);
+        // A drag in the ruler while it plays takes the run along.
+        roll.mouseDown(mouse(roll, {roll.getWidth() * 0.5f, rulerY}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        roll.mouseDrag(mouse(roll, {roll.getWidth() * 0.25f, rulerY}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        roll.mouseUp(mouse(roll, {roll.getWidth() * 0.25f, rulerY}));
+        rig.frames(1);
+        CHECK(rig.processor.engine().clipPlaying());
+        CHECK(rig.processor.engine().clipPosition() < marker - 1.0);
+        play.togglePlay();
+        rig.frames(1);
+        CHECK_FALSE(rig.processor.engine().clipPlaying());
+        // Stop with nothing playing puts the marker back at the start.
+        play.stopPlay();
+        play.togglePlay();
+        rig.frames(1);
+        CHECK(rig.processor.engine().clipPosition() < 0.05);
+        play.stopPlay();
+        rig.frames(1);
+    }
+}
+
+TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 8, 140.0);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(2);
+    // BPM: the wheel steps it, a typed value sets it; each is a step to undo.
+    auto* bpm = widgetTitled(play, "BPM");
+    REQUIRE(bpm != nullptr);
+    CHECK(zui::visibleWithin(*bpm, rig.editor));
+    juce::MouseWheelDetails up{};
+    up.deltaY = 0.25f;
+    bpm->mouseWheelMove(mouse(*bpm, {20.0f, 20.0f}), up);
+    CHECK(rig.processor.clip(0).tempo == 141.0);
+    auto handler = bpm->createAccessibilityHandler();
+    REQUIRE(handler->getValueInterface() != nullptr);
+    CHECK(handler->getValueInterface()->getCurrentValueAsString() == "141");
+    handler->getValueInterface()->setValueAsString("92.5");
+    CHECK(rig.processor.clip(0).tempo == 92.5);
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(0).tempo == 141.0);
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(0).tempo == 140.0);
+    // The tempo goes out with the MIDI file.
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_full_" + juce::Uuid().toString() + ".mid");
+    REQUIRE(play.exportClipFile(file));
+    {
+        juce::MemoryBlock data;
+        REQUIRE(file.loadFileAsData(data));
+        zed::Clip read;
+        std::string error;
+        REQUIRE(zed::midi::clipFromFile(std::span(static_cast<const std::uint8_t*>(data.getData()), data.getSize()), read, error));
+        CHECK(read.tempo == Catch::Approx(140.0).margin(0.01));
+    }
+    file.deleteFile();
+    // Bars: longer, and a note drawn after the end makes the clip longer still.
+    auto* bars = widgetTitled(play, "Bars");
+    REQUIRE(bars != nullptr);
+    bars->mouseWheelMove(mouse(*bars, {60.0f, 10.0f}), up);
+    CHECK(rig.processor.clip(0).bars == 2.0);
+    // Alt pressed and let go plays and stops the clip; Alt with a click does not.
+    rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
+    rig.editor->modifierKeysChanged(juce::ModifierKeys());
+    rig.frames(2);
+    CHECK(rig.processor.engine().clipPlaying());
+    rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
+    rig.editor->modifierKeysChanged(juce::ModifierKeys());
+    rig.frames(2);
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
+    rig.editor->modifierKeysChanged(juce::ModifierKeys(juce::ModifierKeys::altModifier));
+    rig.editor->mouseDown(mouse(*bpm, {5.0f, 5.0f}, juce::ModifierKeys(juce::ModifierKeys::altModifier | juce::ModifierKeys::leftButtonModifier)));
+    rig.editor->modifierKeysChanged(juce::ModifierKeys());
+    rig.frames(2);
+    CHECK_FALSE(rig.processor.engine().clipPlaying());
+    // Copy clip and Paste clip carry a clip to another slot. The clipboard holds the clip for hosts as
+    // well, as a Standard MIDI File and as its MIDI file; Copy to DAW puts it there the same way.
+    auto* copy = dynamic_cast<zui::Button*>(widgetTitled(play, "Copy clip"));
+    auto* paste = dynamic_cast<zui::Button*>(widgetTitled(play, "Paste clip"));
+    REQUIRE(copy != nullptr);
+    REQUIRE(paste != nullptr);
+    copy->onClick();
+    CHECK(zui::midiOnClipboard() == rig.processor.exportClip(0));
+    CHECK(zui::filesOnClipboard().size() == 1);
+    rig.processor.session().setValue(idx("clip.slot"), 3);
+    rig.frames(1);
+    CHECK(rig.processor.clip(2).notes.empty());
+    paste->onClick();
+    CHECK(rig.processor.clip(2).notes == rig.processor.clip(0).notes);
+    CHECK(rig.processor.clip(2).tempo == rig.processor.clip(0).tempo);
+    juce::String message;
+    REQUIRE(play.copyClipForHost(message));
+    const auto files = zui::filesOnClipboard();
+    REQUIRE(files.size() == 1);
+    CHECK(files[0].endsWithIgnoreCase("Steps.mid"));
+    CHECK(juce::File(files[0]).existsAsFile());
+    CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2));
+    CHECK(rig.processor.session().clipboardClass() == "clip"); // Paste clip reads it too
+#ifdef _WIN32
+    // Inside FL Studio with its piano roll open, Copy to DAW drops the clip's MIDI file there.
+    {
+        ztest::FakeFlStudio fl;
+        REQUIRE(fl.ready());
+        REQUIRE(play.copyClipForHost(message));
+        CHECK(fl.target.drops == 1);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(message.contains("FL Studio's piano roll"));
+        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well
+
+        // Copy clip, then Ctrl+V in FL's piano roll: the copy is dropped there, from the message loop.
+        REQUIRE(play.copyClip(message));
+        CHECK(play.hostClipboardKey('V', fl.scroller));
+        CHECK(fl.target.drops == 1);
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 2);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        // Elsewhere in FL Studio its own paste stays; in the piano roll again, pasted again.
+        CHECK_FALSE(play.hostClipboardKey('V', fl.playlist));
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 3);
+        // Notes copied in FL's piano roll: Ctrl+V pastes those, FL's own.
+        CHECK_FALSE(play.hostClipboardKey('C', fl.roll));
+        CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
+        // A later copy by any program: the clipboard no longer holds the clip.
+        REQUIRE(play.copyClip(message));
+        juce::SystemClipboard::copyTextToClipboard("something else");
+        CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
+        ztest::pumpMessages();
+        CHECK(fl.target.drops == 3);
+
+        // Zederia's window in FL's frame, as FL holds a plug-in: Copy to DAW asks FL for the piano roll
+        // of the selected channel (Zederia's own, which the click selected) with F7, and drops the clip
+        // there once FL shows it, not on whatever channel the piano roll showed before.
+        rig.editor->addToDesktop(0, fl.pluginForm);
+        REQUIRE(rig.editor->getPeer() != nullptr);
+        // FL runs its message loop while it takes the drop: the drop still comes once, and nothing
+        // runs twice (a timer firing inside itself crashed FL Studio here).
+        fl.target.loopInDrop = 400;
+        REQUIRE(play.copyClipForHost(message));
+        CHECK(message.contains("this channel's piano roll"));
+        CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
+        CHECK(fl.target.drops == 3); // not yet: FL shows the piano roll first
+        for (int round = 0; round < 40 && fl.target.drops == 3; ++round)
+            ztest::pumpMessages();
+        for (int round = 0; round < 20; ++round) // long enough for any second drop to come
+            ztest::pumpMessages();
+        CHECK(fl.target.drops == 4);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        // Copy clip and Ctrl+V in FL's piano roll, FL's loop running in the drop: one drop.
+        REQUIRE(play.copyClip(message));
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        for (int round = 0; round < 40 && fl.target.drops == 4; ++round)
+            ztest::pumpMessages();
+        for (int round = 0; round < 20; ++round)
+            ztest::pumpMessages();
+        CHECK(fl.target.drops == 5);
+        fl.target.loopInDrop = 0;
+        rig.editor->removeFromDesktop();
+    }
+#endif
+    // An empty slot has nothing to copy.
+    rig.processor.session().setValue(idx("clip.slot"), 8);
+    rig.frames(1);
+    CHECK_FALSE(play.copyClipForHost(message));
+    // The keyboard beside the rows plays the key clicked, and lets go with the button.
+    auto& roll = play.pianoRoll();
+    roll.mouseDown(mouse(roll, {20.0f, roll.getHeight() * 0.5f}));
+    bool held = false;
+    for (int k = 0; k < 128; ++k)
+        held = held || rig.processor.keyboardState().isNoteOnForChannels(0xffff, k);
+    CHECK(held);
+    roll.mouseUp(mouse(roll, {20.0f, roll.getHeight() * 0.5f}));
+    for (int k = 0; k < 128; ++k)
+        CHECK_FALSE(rig.processor.keyboardState().isNoteOnForChannels(0xffff, k));
+    // A single click on empty space adds a note (in the empty slot 8): one undo step. A
+    // double-click there adds just one; the right button removes notes.
+    rig.frames(2);
+    const juce::Point<float> spot(roll.getWidth() * 0.4f, roll.getHeight() * 0.35f);
+    roll.mouseDown(mouse(roll, spot));
+    roll.mouseUp(mouse(roll, spot));
+    REQUIRE(rig.processor.clip(7).notes.size() == 1);
+    CHECK(rig.processor.session().history().undoLabel().rfind("Add note", 0) == 0);
+    const juce::Point<float> other(roll.getWidth() * 0.6f, roll.getHeight() * 0.25f);
+    roll.mouseDown(mouse(roll, other));
+    roll.mouseUp(mouse(roll, other));
+    roll.mouseDown(mouse(roll, other));
+    roll.mouseUp(mouse(roll, other));
+    roll.mouseDoubleClick(mouse(roll, other));
+    CHECK(rig.processor.clip(7).notes.size() == 2);
+    roll.mouseDown(mouse(roll, spot, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier)));
+    roll.mouseUp(mouse(roll, spot, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier)));
+    CHECK(rig.processor.clip(7).notes.size() == 1);
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(7).notes.size() == 2);
+    play.stopPlay();
+    rig.frames(2);
+}
+
+TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they go, not below the length set", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("Clips", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 4); // notes in the first beat, two bars set for it
+        p.clips[0].minBars = 2.0;
+        p.clips[1] = steps(19, 4); // an older clip, grown to 19 bars by notes since removed: no length set
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const int ctrl = juce::ModifierKeys::commandModifier;
+    const auto key = [&](int code, int mods = 0) { return roll.keyPressed(juce::KeyPress(code, juce::ModifierKeys(mods), 0)); };
+    // Notes pasted on bar 6 make the clip 6 bars; cut again, it is back to its two.
+    CHECK(key('a', ctrl));
+    CHECK(key('c', ctrl));
+    play.setPlayhead(20.0);
+    CHECK(key('v', ctrl));
+    CHECK(rig.processor.clip(0).bars == 6.0);
+    CHECK(key('x', ctrl));
+    CHECK(rig.processor.clip(0).notes.size() == 4);
+    CHECK(rig.processor.clip(0).bars == 2.0);
+    CHECK(rig.processor.clip(0).minBars == 2.0);
+    // The older clip fits its notes at its next edit: one bar.
+    rig.processor.session().setValue(idx("clip.slot"), 2);
+    rig.frames(2);
+    CHECK(rig.processor.clip(1).bars == 19.0);
+    CHECK(key('a', ctrl));
+    CHECK(key(juce::KeyPress::rightKey));
+    CHECK(rig.processor.clip(1).bars == 1.0);
+    // Bars sets the length kept: an edit after it leaves the clip that long.
+    auto* bars = widgetTitled(play, "Bars");
+    REQUIRE(bars != nullptr);
+    juce::MouseWheelDetails up{};
+    up.deltaY = 0.25f;
+    bars->mouseWheelMove(mouse(*bars, {60.0f, 10.0f}), up);
+    CHECK(rig.processor.clip(1).bars == 2.0);
+    CHECK(rig.processor.clip(1).minBars == 2.0);
+    CHECK(key(juce::KeyPress::leftKey));
+    CHECK(rig.processor.clip(1).bars == 2.0);
+    // Undo brings back the length with the notes.
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(1).notes[0].start == Catch::Approx(0.25));
+}
+
+TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 4); // four notes in the first beat, one bar
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const int ctrl = juce::ModifierKeys::commandModifier;
+    const auto key = [&](int code, int mods = 0) { return roll.keyPressed(juce::KeyPress(code, juce::ModifierKeys(mods), 0)); };
+    const auto clip = [&] { return rig.processor.clip(0); };
+    const auto original = clip();
+    // Ctrl+A, Ctrl+C, the playhead on bar 2 (past the end), Ctrl+V: the notes there, the clip a bar
+    // longer, the pasted notes selected; one undo step takes it back.
+    CHECK(key('a', ctrl));
+    CHECK(key('c', ctrl));
+    play.setPlayhead(4.0);
+    CHECK(play.playhead() == 4.0);
+    CHECK(key('v', ctrl));
+    auto c = clip();
+    REQUIRE(c.notes.size() == 8);
+    CHECK(c.bars == 2.0);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(c.notes[i + 4].start == Catch::Approx(original.notes[i].start + 4.0));
+        CHECK(c.notes[i + 4].key == original.notes[i].key);
+        CHECK(c.notes[i + 4].velocity == original.notes[i].velocity);
+    }
+    rig.processor.session().undo();
+    CHECK(clip() == original);
+    // Ctrl+B: the selection again a whole bar on.
+    CHECK(key('a', ctrl));
+    CHECK(key('b', ctrl));
+    c = clip();
+    REQUIRE(c.notes.size() == 8);
+    CHECK(c.notes[4].start == Catch::Approx(original.notes[0].start + 4.0));
+    CHECK(c.bars == 2.0);
+    rig.processor.session().undo();
+    CHECK(clip() == original);
+    // Ctrl+X cuts the notes; Ctrl+V at the start brings them back.
+    CHECK(key('a', ctrl));
+    CHECK(key('x', ctrl));
+    CHECK(clip().notes.empty());
+    play.setPlayhead(0.0);
+    CHECK(key('v', ctrl));
+    CHECK(clip().notes == original.notes);
+    // Delete removes the selected (pasted) notes, and the selection with them: then it does nothing.
+    CHECK(key(juce::KeyPress::deleteKey));
+    CHECK(clip().notes.empty());
+    rig.processor.session().undo();
+    CHECK_FALSE(key(juce::KeyPress::deleteKey));
+    // Copy notes and Paste notes carry notes to another slot (the clipboard is the process's).
+    juce::String message;
+    CHECK(play.copyNotes(message));
+    CHECK(message.contains("Copied 4 notes"));
+    rig.processor.session().setValue(idx("clip.slot"), 2);
+    rig.frames(2);
+    CHECK(play.playhead() == 0.0); // another clip plays from its start
+    CHECK(play.pasteNotes(message));
+    CHECK(message.contains("Pasted 4 notes"));
+    CHECK(rig.processor.clip(1).notes == original.notes);
+    // Inside a host the keys come from the keyboard hook: the roll takes them, and acts from the
+    // message loop; Space is not one of them.
+    CHECK(play.rollKey('A', true, false, false));
+    CHECK(play.rollKey('C', true, false, false));
+    play.setPlayhead(8.0);
+    CHECK(play.rollKey('V', true, false, false));
+    CHECK_FALSE(play.rollKey(juce::KeyPress::spaceKey, false, false, false));
+    CHECK(rig.processor.clip(1).notes.size() == 4);
+#ifdef _WIN32
+    ztest::pumpMessages();
+    CHECK(rig.processor.clip(1).notes.size() == 8);
+    CHECK(rig.processor.clip(1).notes.back().start >= 8.0);
+#endif
+}
+
+namespace {
+// A host's transport, as its play head tells a plug-in.
+struct HostTransport final : juce::AudioPlayHead {
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override {
+        PositionInfo info;
+        info.setIsPlaying(playing);
+        info.setBpm(120.0);
+        info.setPpqPosition(0.0);
+        return info;
+    }
+};
+} // namespace
+
+TEST_CASE("editor: the clip player and the host's transport play one at a time", "[editor][play][fullscreen][host]") {
+    Rig rig(nullptr, false, true); // inside a host
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(4, 64);
+        return true;
+    });
+    HostTransport host;
+    rig.processor.setPlayHead(&host);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto& engine = rig.processor.engine();
+    // The host plays: Play (and Alt, which presses it) does not start the clip.
+    host.playing = true;
+    rig.frames(2);
+    REQUIRE(rig.processor.hostPlaying());
+    play.togglePlay();
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+    // The host stops: Play plays; the host starting again stops the clip.
+    host.playing = false;
+    rig.frames(2);
+    play.togglePlay();
+    rig.frames(2);
+    CHECK(engine.clipPlaying());
+    host.playing = true;
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+#ifdef _WIN32
+    // While the clip plays, Space stops it and the host never gets it (its transport stays put);
+    // with nothing playing, Space is the host's.
+    host.playing = false;
+    rig.frames(2);
+    play.togglePlay();
+    rig.frames(2);
+    REQUIRE(engine.clipPlaying());
+    REQUIRE(zui::PresetKeys::hooked());
+    CHECK(zui::PresetKeys::hookKey(VK_SPACE, 0x00000001));
+    CHECK(zui::PresetKeys::hookKey(VK_SPACE, static_cast<std::int64_t>(0xC0000001)));
+    rig.frames(2);
+    CHECK_FALSE(engine.clipPlaying());
+    CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, 0x00000001));
+    CHECK_FALSE(zui::PresetKeys::hookKey(VK_SPACE, static_cast<std::int64_t>(0xC0000001)));
+#endif
+    rig.processor.setPlayHead(nullptr);
+}
+
+#ifdef _WIN32
+TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
+    Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place
+    REQUIRE(zui::PresetKeys::hooked());
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 8, 140.0);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    juce::String message;
+    REQUIRE(play.copyClip(message));
+
+    // The user presses Ctrl+V with FL's piano roll in front: the host never sees the V.
+    SetFocus(fl.roll);
+    REQUIRE(GetFocus() == fl.roll);
+    BYTE saved[256] = {}, held[256] = {};
+    GetKeyboardState(saved);
+    std::copy(std::begin(saved), std::end(saved), std::begin(held));
+    held[VK_CONTROL] = held[VK_LCONTROL] = 0x80;
+    SetKeyboardState(held);
+    const bool pressTaken = zui::PresetKeys::hookKey('V', 0x00000001);
+    const bool releaseTaken = zui::PresetKeys::hookKey('V', static_cast<std::int64_t>(0xC0000001));
+    SetKeyboardState(saved);
+    CHECK(pressTaken);
+    CHECK(releaseTaken);
+    ztest::pumpMessages();
+    CHECK(fl.target.drops == 1);
+    REQUIRE(fl.target.files.size() == 1);
+    CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+    juce::MemoryBlock dropped;
+    REQUIRE(juce::File(fl.target.files[0]).loadFileAsData(dropped));
+    const auto clipFile = rig.processor.exportClip(0);
+    CHECK(dropped.getSize() == clipFile.size());
+    CHECK(std::memcmp(dropped.getData(), clipFile.data(), clipFile.size()) == 0);
+}
+#endif

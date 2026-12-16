@@ -604,13 +604,13 @@ void readChordNotes(const J& v, const std::string& path, std::vector<int>& out, 
     out = std::move(notes);
 }
 
-// The clip slots: [ { "name": "...", "bars": 2, "beats_per_bar": 4, "tempo": 120, "key": "A minor",
-// "root": 57, "notes": [ { "start": 0, "length": 0.5, "key": 57, "velocity": 0.8 }, ... ] }, ... ].
-// Times are in quarter notes.
+// The clip slots: [ { "name": "...", "bars": 2, "min_bars": 2, "beats_per_bar": 4, "tempo": 120,
+// "key": "A minor", "root": 57, "notes": [ { "start": 0, "length": 0.5, "key": 57, "velocity": 0.8 },
+// ... ] }, ... ]. Times are in quarter notes; "min_bars" (optional) is the length set for the clip.
 void readClips(const J& v, const std::string& path, std::array<Clip, kNumClips>& out, Reporter& r) {
     if (!requireArray(v, path, "\"clips\"", kNumClips, r))
         return;
-    static const std::vector<std::string> clipKeys = {"name", "bars", "beats_per_bar", "tempo", "key", "root", "notes"};
+    static const std::vector<std::string> clipKeys = {"name", "bars", "min_bars", "beats_per_bar", "tempo", "key", "root", "notes"};
     static const std::vector<std::string> noteKeys = {"start", "length", "key", "velocity"};
     std::array<Clip, kNumClips> clips;
     for (std::size_t i = 0; i < v.size() && i < static_cast<std::size_t>(kNumClips); ++i) {
@@ -624,6 +624,8 @@ void readClips(const J& v, const std::string& path, std::array<Clip, kNumClips>&
                 readString(child, childPath, "A clip's name", kMaxNameLength, clip.name, r);
             } else if (key == "bars") {
                 readNumber(child, childPath, "A clip's length in bars", 0.25, 256.0, clip.bars, r);
+            } else if (key == "min_bars") {
+                readNumber(child, childPath, "A clip's set length in bars", 0.0, 256.0, clip.minBars, r);
             } else if (key == "beats_per_bar") {
                 readWhole(child, childPath, "A clip's beats per bar", 1, 16, clip.beatsPerBar, r);
             } else if (key == "tempo") {
@@ -1385,6 +1387,7 @@ std::string savePatch(const Patch& patch, const SaveOptions& options) {
             if (!(clip == clipDefaults)) {
                 if (full || !clip.name.empty()) o["name"] = clip.name;
                 o["bars"] = clip.bars;
+                if (full || clip.minBars > 0.0) o["min_bars"] = clip.minBars;
                 if (full || clip.beatsPerBar != clipDefaults.beatsPerBar) o["beats_per_bar"] = clip.beatsPerBar;
                 o["tempo"] = clip.tempo;
                 if (full || !clip.key.empty()) o["key"] = clip.key;

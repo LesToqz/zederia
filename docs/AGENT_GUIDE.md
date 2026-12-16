@@ -200,9 +200,12 @@ working material. `get_patch` returns it (`form: "diff"` gives only what differs
 ### Play features
 
 `arp` (arpeggiator with a step lane), `chord` (chord memory), scale lock and strum, and the
-`clip` player (eight clips, triggered by the transport or by a key). `write_clip` with `target`
-and `slot` puts a clip into the clip player; `activate: true` switches the clip player on so a
-played key starts and transposes it.
+`clip` player (eight clips). The clip plays only when the user presses Play (or Alt) on the PLAY
+page: the host's transport and notes never start it, and `clip.on`, `clip.trigger` and
+`clip.latch` are retired (they do nothing since 1.1.0). `write_clip` with `target` and `slot`
+puts a clip into the clip player; `activate: true` also makes it the slot Play plays. The clip
+follows the host's tempo while `clip.sync` is on (the default); off, or without a host tempo (the
+Standalone), it plays at the clip's own `tempo`.
 
 ## 5. Recipes
 
@@ -645,3 +648,16 @@ list_presets {"search": "user tag:bell"}
 `tag_presets` changes user presets only; factory presets are reported as skipped. The search
 language takes free words plus `tag:`, `type:`, `genre:`, `pack:`, `author:`, `rating:`, `fav`,
 `factory` and `user`.
+
+## 14. Changing Zederia's code: commit in steps
+
+For agents that work on Zederia's source rather than its sounds:
+
+- Commit in steps as the work goes: each logical piece gets its own commit once it builds and its
+  tests pass (for example a version bump, then each fix or feature, then the docs), not one large
+  commit at the end.
+- Every commit should build on its own and keep the tests it touches passing.
+- Write messages in the repository's style: a short subject line, then a body that says what
+  changed and why.
+- Never commit straight to `master`: work on a branch.
+- Do not push, tag or publish a release unless asked.

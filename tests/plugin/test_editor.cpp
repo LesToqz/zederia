@@ -261,18 +261,25 @@ TEST_CASE("editor: every parameter of the registry can be reached from the inter
     for (const auto& t : reg.effectTypes())
         widestCount = std::max(widestCount, static_cast<int>(t.params.size()));
     CHECK(widestCount <= kNumFxSlotParams);
-    int missing = 0;
+    int missing = 0, retired = 0;
     for (int i = 0; i < reg.size(); ++i) {
         int lane = 0, slot = 0, k = 0;
         if (reg.fxSlotParamAt(i, lane, slot, k) && k >= widestCount)
             continue;
+        if (reg.at(i).retired) { // does nothing, and has no control
+            INFO(reg.at(i).id);
+            CHECK_FALSE(reached.count(i));
+            ++retired;
+            continue;
+        }
         if (!reached.count(i)) {
             UNSCOPED_INFO("not reachable: " << reg.at(i).id);
             ++missing;
         }
     }
     CHECK(missing == 0);
-    CHECK(reached.size() >= static_cast<std::size_t>(reg.size() - kNumFxLanes * kNumFxSlots * (kNumFxSlotParams - widestCount)));
+    CHECK(retired == 3); // the clip player's power switch, trigger and latch (1.1.0)
+    CHECK(reached.size() >= static_cast<std::size_t>(reg.size() - retired - kNumFxLanes * kNumFxSlots * (kNumFxSlotParams - widestCount)));
 }
 
 TEST_CASE("editor: undo and redo round trips over parameters, routes, shapes, tables, rack edits and presets", "[editor][undo]") {
@@ -1463,7 +1470,8 @@ TEST_CASE("editor: the PLAY page edits steps and clips, and clips go to and from
     rig.frames(1);
     auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
     auto& roll = play.pianoRoll();
-    const auto area = roll.getLocalBounds().toFloat().reduced(4.0f).withTrimmedLeft(30.0f).withTrimmedBottom(46.0f);
+    // The rows, right of the keys beside them (52 px and a gap).
+    const auto area = roll.getLocalBounds().toFloat().reduced(4.0f).withTrimmedLeft(56.0f).withTrimmedBottom(46.0f);
     roll.mouseDoubleClick(mouse(roll, {area.getX() + 10.0f, area.getCentreY()}, {}, {-1, -1}, 2));
     CHECK(rig.processor.clip(0).notes.size() == 1);
     const juce::File file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_clip_" + juce::Uuid().toString() + ".mid");
