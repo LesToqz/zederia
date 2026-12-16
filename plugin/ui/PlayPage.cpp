@@ -363,8 +363,8 @@ public:
         family = Family::Play;
         if (field_ == Field::Tempo) {
             setTitle("BPM");
-            setHelp("BPM", "The clip's own tempo: Play and the keys use it without a host tempo, or with Sync off. It goes out with the MIDI file. "
-                           "Drag, wheel or double-click to type.");
+            setHelp("BPM", "The clip's own tempo: Play uses it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, "
+                           "wheel or double-click to type.");
         } else {
             setTitle("Bars");
             setHelp("Bars", "The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel "
@@ -2102,20 +2102,14 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
                    {&lockMode, 110, kChoiceH}, {&play(parts_.add<Knob>(*chords_, ctx, "chord.strum", "Strum")), kKnobW, 0, true},
                    {&play(parts_.add<ChoiceBox>(*chords_, ctx, "chord.strum_direction", "Direction")), 110, kChoiceH}};
 
-    auto& clipOn = parts_.add<Toggle>(*clips_, ctx, "clip.on", "Clip player on");
-    clipOn.power = true;
-    clipOn.family = Family::Play;
-    clips_->powerSwitch = &clipOn;
+    // No power switch, trigger or latch: the clip plays only from Play (and Alt), never from the
+    // host's transport or notes.
     clips_->screws = false; // its left column runs to the bottom edge
     auto& slots = play(parts_.add<Segmented>(*clips_, ctx, "clip.slot", "Clip slot"));
     slots.names = {"1", "2", "3", "4", "5", "6", "7", "8"};
     slots.showLabel = false;
     slots.labelledBy = "Clip player";
     clipTabs_ = &slots;
-    auto& trigger = play(parts_.add<Segmented>(*clips_, ctx, "clip.trigger", "Trigger"));
-    trigger.names = {"Transport", "Key"};
-    trigger.labelledBy = "Trigger"; // full screen names it with a caption beside it instead
-    trigger_ = &trigger;
     auto& import = parts_.add<Button>(*clips_, "Import MIDI", Glyph::Folder);
     auto& exportButton = parts_.add<Button>(*clips_, "Export MIDI", Glyph::Save);
     auto& drag = parts_.add<Button>(*clips_, "Drag to host", Glyph::Grip);
@@ -2170,12 +2164,11 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     clearClip.onClick = [this] { roll_->commitClip({}, "Clear clip " + juce::String(clipSlot() + 1)); };
     dragButton_ = &drag;
     clipInfo_ = &parts_.add<Caption>(*clips_, "", kTextSmall, true);
-    latch_ = &play(parts_.add<Toggle>(*clips_, ctx, "clip.latch", "Latch"));
     loop_ = &play(parts_.add<Toggle>(*clips_, ctx, "clip.loop", "Loop"));
     midiOut_ = &play(parts_.add<Toggle>(*clips_, ctx, "global.midi_out", "MIDI out"));
     midiThru_ = &play(parts_.add<Toggle>(*clips_, ctx, "global.midi_thru", "MIDI thru"));
-    clipItems_ = {{&trigger, 150, kChoiceH}, {latch_, 80, 22, true},     {loop_, 80, 22},          {&import, 128, 24, true}, {&exportButton, 128, 24},
-                  {&drag, 128, 24, true},    {&quantize, 128, 24},       {&clearClip, 128, 24, true}, {midiOut_, 128, 22, true}, {midiThru_, 128, 22},
+    clipItems_ = {{&import, 128, 24},          {&exportButton, 128, 24}, {&drag, 128, 24, true},     {&quantize, 128, 24},
+                  {&clearClip, 128, 24, true}, {loop_, 128, 22},         {midiOut_, 128, 22, true}, {midiThru_, 128, 22},
                   {clipInfo_, 260, 16, true}};
 
     // The transport and full screen, in the card's header (Play and Stop come down into the
@@ -2208,7 +2201,6 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     pasteClipButton_ = &parts_.add<Button>(*clips_, "Paste clip", Glyph::Paste);
     copyNotesButton_ = &parts_.add<Button>(*clips_, "Copy notes", Glyph::Copy);
     pasteNotesButton_ = &parts_.add<Button>(*clips_, "Paste notes", Glyph::Paste);
-    triggerCaption_ = &parts_.add<Caption>(*clips_, "Trigger", kTextSmall, true);
     for (Button* b : {copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_})
         b->textSize = kTextSmall + 0.5f;
     copyNotesButton_->setHelp("Copy notes", "Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them).");
@@ -2251,7 +2243,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(error.isNotEmpty() ? error : juce::String("Copy a clip first."));
         }
     };
-    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_, triggerCaption_};
+    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_};
     for (auto* c : fullOnly_)
         c->setVisible(false);
     for (Button* b : {playButton_, stopButton_}) {
@@ -2373,7 +2365,6 @@ void PlayPage::setFullScreen(bool on) {
     for (auto* c : fullOnly_)
         c->setVisible(on);
     sync_->setVisible(on && ctx_.processor.insideHost()); // without a host there is no tempo to follow
-    trigger_->showLabel = !on;
     fullButton_->setText(on ? "Exit full screen" : "Full screen");
     fullButton_->glyph = on ? Glyph::Collapse : Glyph::Expand;
     fullButton_->setSize(on ? 132 : 104, 20);
@@ -2423,16 +2414,13 @@ void PlayPage::layoutClips(juce::Rectangle<int> body) {
     at(pasteClipButton_, 248, 64, 124, 24);
     at(bars_, 0, 96, 112, 24);
     at(sync_, 120, 97, 112, 22);
-    // How it plays.
-    at(triggerCaption_, 388, 0, 196, 24);
-    at(trigger_, 388, 32, 196, 24);
-    at(latch_, 388, 65, 96, 22);
-    at(loop_, 488, 65, 96, 22);
-    at(importButton_, 388, 96, 196, 24);
-    // Play and Stop.
+    // MIDI files in and out.
+    at(importButton_, 388, 32, 196, 24);
+    at(exportButton_, 388, 64, 196, 24);
+    // Play, Stop and Loop.
     at(playButton_, 600, 32, 74, 56);
     at(stopButton_, 678, 32, 74, 56);
-    at(exportButton_, 600, 96, 152, 24);
+    at(loop_, 600, 97, 152, 22);
     // To the host, editing, MIDI.
     at(dragButton_, 768, 0, 160, 24);
     at(clearButton_, 768, 32, 160, 24);

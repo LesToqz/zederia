@@ -185,8 +185,8 @@ void addMusicTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                      "Creates or replaces a clip: notes with start and length in beats, key (MIDI number or name) and velocity (0..1 or "
                      "1..127), the clip's bars, beats per bar, tempo and key. Checks range, overlaps, key membership and bar length and "
                      "reports problems (errors stop the write; warnings are notes). Returns a clip id for render_audio and export_pack. "
-                     "With target and slot (1..8) the clip also goes into that target's clip player; activate: true switches the clip "
-                     "player on so a played key starts and transposes the clip.",
+                     "With target and slot (1..8) the clip also goes into that target's clip player; activate: true also makes it the "
+                     "slot that the PLAY page's Play plays.",
                      schema(R"json({"type":"object","additionalProperties":false,"required":["name","bars","tempo","notes"],"properties":{
                         "clip_id":{"type":"string","description":"replace this clip"},
                         "name":{"type":"string","minLength":1,"maxLength":60,"description":"used in file names, such as \"chords\" or \"melody\""},
@@ -249,10 +249,8 @@ void addMusicTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                              const bool activate = argBool(a, "activate", false);
                              bridge.edit(t, call, "Clip " + std::to_string(slot) + ": " + clip.name, [&](Patch& p) {
                                  p.clips[static_cast<std::size_t>(slot - 1)] = clip;
-                                 if (activate) {
-                                     p.set("clip.on", 1.0);
+                                 if (activate)
                                      p.set("clip.slot", static_cast<double>(slot));
-                                 }
                              });
                              out.structured["loaded_into"] = {{"target", t}, {"slot", slot}, {"active", activate}};
                          }

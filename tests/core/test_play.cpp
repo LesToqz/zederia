@@ -124,7 +124,7 @@ TEST_CASE("play: Play, Pause and Stop run the clip at its own tempo without a ho
     clip.bars = 1;
     clip.tempo = 60.0; // a beat is a second
     clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.8}, {2.0, 0.5, 64, 0.8}, {3.0, 0.5, 65, 0.8}};
-    // The player is switched off and waits for a key: Play plays the clip all the same.
+    // Only Play plays the clip.
     PlayRig rig(p);
     rig.transport.tempoKnown = false; // the Standalone
     rig.run(256);
@@ -240,7 +240,7 @@ TEST_CASE("play: one transport at a time: Play waits while the host plays, and t
     clip.bars = 1;
     clip.tempo = 60.0;
     clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.8}, {2.0, 0.5, 64, 0.8}, {3.0, 0.5, 65, 0.8}};
-    PlayRig rig(p); // the player switched off: only Play plays the clip
+    PlayRig rig(p);
     rig.transport.bpm = 120.0;
     // The host plays: Play does nothing, and nothing of the clip sounds.
     rig.transport.playing = true;
@@ -269,21 +269,18 @@ TEST_CASE("play: one transport at a time: Play waits while the host plays, and t
     CHECK(rig.engine.clipPosition() < 0.0);
 }
 
-TEST_CASE("play: a clip a key starts follows the host's tempo, or its own with Sync off or without a host tempo", "[play][clip]") {
+TEST_CASE("play: a clip Play starts follows the host's tempo, or its own with Sync off or without a host tempo", "[play][clip]") {
     Patch p;
     p.clips[0].bars = 1;
     p.clips[0].tempo = 60.0;
     p.clips[0].notes = {{0.0, 0.25, 60, 0.8}, {1.0, 0.25, 62, 0.8}};
-    p.set("clip.on", 1);
-    p.set("clip.trigger", choiceOf("clip.trigger", "key"));
-    p.set("clip.latch", 1);
     const auto secondNote = [&](bool tempoKnown, bool sync) {
         Patch q = p;
         q.set("clip.sync", sync ? 1.0 : 0.0);
         PlayRig rig(q);
         rig.transport.bpm = 120.0;
         rig.transport.tempoKnown = tempoKnown;
-        rig.run(256, {MidiEvent::noteOn(0, 60, 0.8f)});
+        rig.engine.playClip(0.0);
         rig.runFor(48000 * 2);
         const auto played = rig.notes();
         return played.size() >= 2 ? played[1].on : std::int64_t{-1};
@@ -426,14 +423,14 @@ TEST_CASE("play: arpeggiator timing, gate, swing, latch and restart", "[play][ar
 TEST_CASE("play: a key pressed while nothing shaped the notes ends even if shaping started meanwhile", "[play][chord][arp]") {
     // Found by the soak render (milestone 7): with every play feature off, notes go straight
     // through and nothing is recorded. When the arpeggiator, chord memory, scale lock, a strum or
-    // the clip player came on while such a key was down, its release went into the shaping stage,
-    // which knew nothing of it, and the note hung for good.
+    // the clip player (now: its Play) came on while such a key was down, its release went into the
+    // shaping stage, which knew nothing of it, and the note hung for good.
     struct Case {
         const char* id;
         double value;
     };
     for (const Case c : {Case{"arp.on", 1.0}, Case{"chord.memory", 1.0}, Case{"chord.scale_lock", 1.0}, Case{"chord.strum", 30.0},
-                         Case{"clip.on", 1.0}}) {
+                         Case{"Play", 0.0}}) {
         INFO(c.id);
         Patch p;
         p.set("env1.release", 20.0);
@@ -441,7 +438,10 @@ TEST_CASE("play: a key pressed while nothing shaped the notes ends even if shapi
         rig.run(512, {MidiEvent::noteOn(0, 60, 0.8f)});
         rig.run(512);
         CHECK(rig.engine.activeVoices() == 1);
-        rig.engine.params().set(zedtest::idx(c.id), c.value); // switched on while the key is down
+        if (std::string_view(c.id) == "Play")
+            rig.engine.playClip(c.value); // the clip player's Play while the key is down
+        else
+            rig.engine.params().set(zedtest::idx(c.id), c.value); // switched on while the key is down
         rig.run(512);
         rig.run(512, {MidiEvent::noteOff(0, 60)});
         for (int b = 0; b < 40; ++b)
@@ -458,10 +458,11 @@ TEST_CASE("play: a key pressed while nothing shaped the notes ends even if shapi
     }
 }
 
-TEST_CASE("play: a key held when the clip player starts taking keys is released where it went down", "[play][clip][arp]") {
+TEST_CASE("play: a key held when the clip player starts is released where it went down", "[play][clip][arp]") {
     // Found by the soak render (milestone 7): a key went down while the arpeggiator took the keys,
-    // then the clip player came on in key-trigger mode; the key's release went to the clip player,
-    // the arpeggiator never heard it and played that key on for good.
+    // then the clip player came on (in the key trigger it had until 1.1.0); the key's release went
+    // to the clip player, the arpeggiator never heard it and played that key on for good. Now Play
+    // starts the clip, and the release still goes to the arpeggiator.
     Patch p = arpPatch("up");
     p.set("arp.octaves", 3);
     zedtest::EngineRig rig(p);
@@ -473,7 +474,7 @@ TEST_CASE("play: a key held when the clip player starts taking keys is released 
         if (block == 1)
             in = {MidiEvent::noteOn(0, 72, 0.8f)};
         if (block == 20)
-            rig.engine.params().set(zedtest::idx("clip.on"), 1.0); // key trigger: the clip takes the keys from now on
+            rig.engine.playClip(0.0); // the clip player plays from now on
         if (block == 40)
             in = {MidiEvent::noteOff(0, 72)};
         rig.left.resize(512);
@@ -609,39 +610,53 @@ TEST_CASE("play: chord memory, scale lock and strum", "[play][chord]") {
     CHECK(keysOf(notesOf(perform(hand, quick))) == std::vector<int>{60, 64});
 }
 
-TEST_CASE("play: the clip player follows the transport or a key", "[play][clip]") {
+TEST_CASE("play: only Play starts the clip: neither the host's transport nor a key does", "[play][clip]") {
     Patch p;
     Clip& clip = p.clips[1];
     clip.bars = 1;
     clip.notes = {{0.0, 0.5, 60, 0.8}, {1.0, 0.5, 62, 0.6}, {2.5, 1.0, 64, 1.0}};
-    p.set("clip.on", 1);
     p.set("clip.slot", 2);
+    // A patch from before 1.1.0 with the player switched on, on the host's transport or a key, and
+    // latched: those settings are retired and do nothing.
+    p.set("clip.on", 1);
     p.set("clip.trigger", choiceOf("clip.trigger", "transport"));
-    // Two passes of the one-bar loop, on the song's beats.
-    const auto transport = notesOf(perform(p, {}, 4.0));
-    REQUIRE(transport.size() >= 6);
+    p.set("clip.latch", 1);
+    CHECK(notesOf(perform(p, {}, 4.0)).empty()); // the host's transport plays: no clip
+    p.set("clip.trigger", choiceOf("clip.trigger", "key"));
+    CHECK(notesOf(perform(p, chordHeld({62}, 1000, 1000 + 30000))).empty()); // a key plays only itself
+    // Play plays it: two passes of the one-bar loop at the host's tempo, in the slot chosen.
+    PlayRig rig(p);
+    rig.engine.playClip(0.0);
+    rig.runFor(8 * kBeat);
+    CHECK(rig.engine.clipPlaying());
+    const auto played = rig.notes();
+    REQUIRE(played.size() >= 6);
     const std::int64_t starts[] = {0, kBeat, 60000, 4 * kBeat, 5 * kBeat, 4 * kBeat + 60000};
     for (std::size_t i = 0; i < 6; ++i) {
         INFO("note " << i);
-        CHECK(transport[i].on == starts[i]);
-        CHECK(transport[i].key == clip.notes[i % 3].key);
-        CHECK(transport[i].off - transport[i].on == static_cast<std::int64_t>(clip.notes[i % 3].length * kBeat));
-        CHECK(transport[i].velocity == Approx(clip.notes[i % 3].velocity).margin(0.01));
+        CHECK(played[i].on == starts[i]);
+        CHECK(played[i].key == clip.notes[i % 3].key);
+        CHECK(played[i].off - played[i].on == static_cast<std::int64_t>(clip.notes[i % 3].length * kBeat));
+        CHECK(played[i].velocity == Approx(clip.notes[i % 3].velocity).margin(0.01));
     }
-    // A key starts the clip transposed to it; letting go stops it.
-    p.set("clip.trigger", choiceOf("clip.trigger", "key"));
-    const auto key = notesOf(perform(p, chordHeld({62}, 1000, 1000 + 30000)));
-    REQUIRE(key.size() == 2);
-    CHECK(key[0].key == 62);
-    CHECK(key[0].on == 1000);
-    CHECK(key[1].key == 64);
-    CHECK(key[1].on == 1000 + kBeat);
-    CHECK(key[1].off == 1000 + 30000);
-    // Latched, it carries on; without the loop it plays once.
-    p.set("clip.latch", 1);
+    // A key played meanwhile neither stops, restarts nor transposes it.
+    const std::int64_t from = rig.now;
+    rig.run(256, {MidiEvent::noteOn(0, 70, 0.8f)});
+    rig.runFor(4 * kBeat);
+    rig.run(256, {MidiEvent::noteOff(0, 70)});
+    CHECK(rig.engine.clipPlaying());
+    std::vector<int> clipKeys;
+    for (const Played& n : rig.notes())
+        if (n.on >= from && n.on < from + 4 * kBeat && n.key != 70) // the next pass of the loop
+            clipKeys.push_back(n.key);
+    CHECK(clipKeys == std::vector<int>{60, 62, 64});
+    // Without the loop it plays once and stops by itself.
     p.set("clip.loop", 0);
-    const auto once = notesOf(perform(p, chordHeld({60}, 0, 100), 4.0));
-    CHECK(keysOf(once) == std::vector<int>{60, 62, 64});
+    PlayRig once(p);
+    once.engine.playClip(0.0);
+    once.runFor(8 * kBeat);
+    CHECK(keysOf(once.notes()) == std::vector<int>{60, 62, 64});
+    CHECK_FALSE(once.engine.clipPlaying());
 }
 
 TEST_CASE("play: a clip from a MIDI file plays back what the file holds", "[play][clip][midi]") {
@@ -669,13 +684,14 @@ TEST_CASE("play: a clip from a MIDI file plays back what the file holds", "[play
         CHECK(read.notes[i].key == written.notes[i].key);
         CHECK(read.notes[i].velocity == Approx(written.notes[i].velocity).margin(0.5 / 127.0));
     }
-    // Played by the clip player at the host's tempo, every note starts where the file says.
+    // Played by the clip player's Play at the host's tempo, every note starts where the file says.
     Patch p;
     p.clips[0] = read;
-    p.set("clip.on", 1);
-    p.set("clip.trigger", choiceOf("clip.trigger", "transport"));
     p.set("clip.loop", 0);
-    const auto notes = notesOf(perform(p, {}, 4.5));
+    PlayRig rig(p);
+    rig.engine.playClip(0.0);
+    rig.runFor(static_cast<std::int64_t>(4.5 * kRate));
+    const auto notes = rig.notes();
     for (const Played& n : notes)
         UNSCOPED_INFO("played " << n.key << " at " << n.on);
     REQUIRE(notes.size() == read.notes.size());

@@ -106,14 +106,12 @@ private:
     std::unique_ptr<PianoRoll> roll_;
     std::vector<FlowItem> arpItems_, chordItems_, clipItems_;
     Segmented* clipTabs_ = nullptr; // the clip slot, 1 to 8
-    Segmented* trigger_ = nullptr;
     Caption* clipInfo_ = nullptr;
-    Caption* triggerCaption_ = nullptr;
     Button *fullButton_ = nullptr, *playButton_ = nullptr, *stopButton_ = nullptr;
     Button *importButton_ = nullptr, *exportButton_ = nullptr, *quantizeButton_ = nullptr, *clearButton_ = nullptr;
     Button *copyHostButton_ = nullptr, *copyClipButton_ = nullptr, *pasteClipButton_ = nullptr;
     Button *copyNotesButton_ = nullptr, *pasteNotesButton_ = nullptr;
-    Toggle *latch_ = nullptr, *loop_ = nullptr, *midiOut_ = nullptr, *midiThru_ = nullptr, *sync_ = nullptr;
+    Toggle *loop_ = nullptr, *midiOut_ = nullptr, *midiThru_ = nullptr, *sync_ = nullptr;
     ClipNumber *tempo_ = nullptr, *bars_ = nullptr;
     std::vector<juce::Component*> fullOnly_; // parts that show in full screen only
     std::unique_ptr<juce::Component> ticker_;

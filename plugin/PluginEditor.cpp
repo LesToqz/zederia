@@ -536,8 +536,8 @@ std::vector<CommandPalette::Entry> ZederiaEditor::paletteEntries() {
         action("Size " + juce::String(s) + " %", "window size", [this, s] { setScalePercent(s); });
     const zed::Patch patch = processor_.snapshot();
     for (const auto& def : reg.params()) {
-        if (!patch.inUse(def.index))
-            continue; // an empty effect slot, a route that does not exist
+        if (!patch.inUse(def.index) || def.retired)
+            continue; // an empty effect slot, a route that does not exist, a setting with no control
         const int index = def.index;
         juce::String detail = str(def.module);
         out.push_back({"Control", str(def.name), detail, [this, index] { revealParam(index); }});

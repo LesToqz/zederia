@@ -36,7 +36,7 @@ struct Transport {
     int timeSigNumerator = 4, timeSigDenominator = 4;
     double barStartPpq = 0.0; // position of a bar line (any one): bar phase is counted from it
     // False when the host gave no tempo (the Standalone): `bpm` is then only the 120 assumed for
-    // tempo-linked times, and a clip that a key or Play starts keeps its own tempo.
+    // tempo-linked times, and the clip that Play starts keeps its own tempo.
     bool tempoKnown = true;
 };
 

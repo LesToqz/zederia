@@ -503,7 +503,7 @@ struct Ids {
         int memory, scaleLock, key, scale, lockMode, strum, strumDirection;
     } chord;
     struct {
-        int on, slot, trigger, latch, loop, sync;
+        int slot, loop, sync; // clip.on, clip.trigger and clip.latch do nothing since 1.1.0
     } clip;
 
     Ids() {
@@ -675,10 +675,7 @@ struct Ids {
         chord.lockMode = at("chord.lock_mode");
         chord.strum = at("chord.strum");
         chord.strumDirection = at("chord.strum_direction");
-        clip.on = at("clip.on");
         clip.slot = at("clip.slot");
-        clip.trigger = at("clip.trigger");
-        clip.latch = at("clip.latch");
         clip.loop = at("clip.loop");
         clip.sync = at("clip.sync");
     }

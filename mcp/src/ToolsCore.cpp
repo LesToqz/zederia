@@ -522,6 +522,8 @@ void addCoreTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                              }
                          }
                          for (const auto& p : reg.params()) {
+                             if (p.retired)
+                                 continue; // does nothing; kept so older presets load
                              bool ok = wanted.empty();
                              for (const auto& w : wanted)
                                  if (w.rfind("effect:", 0) != 0 && (p.module == w || p.id.rfind(w, 0) == 0))

@@ -716,10 +716,7 @@ struct Engine::Impl {
         st.filter = choice(ids.chord.lockMode) == 1;
         st.strumMs = value(ids.chord.strum);
         st.strumDirection = std::clamp(choice(ids.chord.strumDirection), 0, 2);
-        st.clipOn = flag(ids.clip.on);
         st.clipSlot = std::clamp(choice(ids.clip.slot) - 1, 0, kNumClips - 1);
-        st.clipFromKey = choice(ids.clip.trigger) == 1;
-        st.clipLatch = flag(ids.clip.latch);
         st.clipLoop = flag(ids.clip.loop);
         st.clipSync = flag(ids.clip.sync);
         // The count first: a command counted here was stored before it.
