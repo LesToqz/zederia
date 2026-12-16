@@ -2215,8 +2215,8 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
         if (ctx_.notify)
             ctx_.notify(message);
     };
-    copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in the open piano roll. Elsewhere, copies it as a MIDI file to paste into a "
-                                            "host or a folder.");
+    copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI "
+                                            "file to paste into a host or a folder.");
     copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
                                           "Studio's piano roll.");
     pasteClipButton_->setHelp("Paste clip", "Replaces this slot's clip with the one copied.");
@@ -2519,8 +2519,18 @@ bool PlayPage::copyClipForHost(juce::String& message) {
         message = "Could not put the clip on the clipboard.";
         return false;
     }
-    // FL Studio takes notes from elsewhere as a MIDI file dropped on its piano roll: the clip goes
-    // there at once when it is open.
+    // FL Studio takes notes from elsewhere as a MIDI file dropped on its piano roll, and the clip goes
+    // to the piano roll of Zederia's own channel: the click on Copy to DAW selected that channel (a
+    // click in a plug-in's window does), and F7 shows the piano roll on the selected channel, opening
+    // it or turning the open one to it. The clip is dropped there once FL shows it.
+    auto* peer = getPeer();
+    if (void* frame = pianoroll::pluginFrame(peer != nullptr ? peer->getNativeHandle() : nullptr)) {
+        pianoroll::showSelectedChannel(frame);
+        dropWhenShown(0);
+        message = "Putting clip " + slot + " in this channel's piano roll.";
+        return true;
+    }
+    // A piano roll open in this process without FL's frame around Zederia: the clip goes there.
     if (void* roll = pianoroll::open(); roll != nullptr && pianoroll::drop(roll, clipFile())) {
         message = "Put clip " + slot + " in FL Studio's piano roll (" + juce::String(static_cast<int>(clip().notes.size())) + " notes).";
         return true;
@@ -2530,6 +2540,30 @@ bool PlayPage::copyClipForHost(juce::String& message) {
     else
         message = "Copied " + clipFile().getFileName() + ": paste it into your host or a folder (or use Drag to host).";
     return true;
+}
+
+// Copy to DAW in FL Studio, after F7: the clip copied (as it was then) dropped on the piano roll as soon
+// as FL shows it, looking again for about a second; then the clipboard is the way left.
+void PlayPage::dropWhenShown(int attempt) {
+    juce::Timer::callAfterDelay(attempt == 0 ? 60 : 80, [safe = juce::Component::SafePointer<PlayPage>(this), attempt] {
+        if (safe == nullptr)
+            return;
+        auto& page = *safe;
+        const auto& copy = page.hostCopy_;
+        const juce::String slot(copy.slot + 1);
+        void* roll = pianoroll::open();
+        if (roll != nullptr && copy.file.replaceWithData(copy.midi.data(), copy.midi.size()) && pianoroll::drop(roll, copy.file)) {
+            if (page.ctx_.notify)
+                page.ctx_.notify("Put clip " + slot + " in this channel's piano roll (" + juce::String(copy.notes) + " notes).");
+            return;
+        }
+        if (attempt < 12) {
+            page.dropWhenShown(attempt + 1);
+            return;
+        }
+        if (page.ctx_.notify)
+            page.ctx_.notify("FL Studio's piano roll did not open. Clip " + slot + " is on the clipboard: open this channel's piano roll and press Ctrl+V.");
+    });
 }
 
 bool PlayPage::importClipFile(const juce::File& file, juce::String& error) {

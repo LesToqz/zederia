@@ -1,7 +1,7 @@
 // A stand-in for FL Studio around a plug-in, for the tests (Windows): windows of FL Studio's classes
 // and titles, kept off the screen (its main window, the piano roll with the scroll bars that frame its
-// note grid, and the playlist), the piano roll registered as an OLE drop target as FL registers its
-// own, with a target that records what a drop brings.
+// note grid, the playlist and a plug-in's window frame), the piano roll registered as an OLE drop target
+// as FL registers its own, with a target that records what a drop brings.
 #pragma once
 
 #ifdef _WIN32
@@ -86,7 +86,7 @@ class FakeFlStudio {
 public:
     FakeFlStudio() {
         ole_ = OleInitialize(nullptr);
-        for (const wchar_t* name : {L"TFruityLoopsMainForm", L"TEventEditForm", L"TQuickScroller", L"TNumBar"}) {
+        for (const wchar_t* name : {L"TFruityLoopsMainForm", L"TEventEditForm", L"TQuickScroller", L"TNumBar", L"TPluginForm"}) {
             WNDCLASSEXW c{};
             c.cbSize = sizeof c;
             c.lpfnWndProc = DefWindowProcW;
@@ -101,6 +101,7 @@ public:
         rows = child(roll, L"TNumBar", L"", 880, 44, 20, 420);
         lane = child(roll, L"TNumBar", L"", 880, 500, 20, 100);
         playlist = child(main, L"TEventEditForm", L"Playlist - Arrangement", 0, 0, 920, 640);
+        pluginForm = child(main, L"TPluginForm", L"Zederia (Master)", 40, 40, 400, 300); // a plug-in's window frame
         ShowWindow(main, SW_SHOWNA);
         registered_ = SUCCEEDED(RegisterDragDrop(roll, &target));
     }
@@ -121,8 +122,18 @@ public:
         return r;
     }
 
-    HWND main = nullptr, roll = nullptr, scroller = nullptr, rows = nullptr, lane = nullptr, playlist = nullptr;
+    HWND main = nullptr, roll = nullptr, scroller = nullptr, rows = nullptr, lane = nullptr, playlist = nullptr, pluginForm = nullptr;
     RecordingDropTarget target;
+
+    // The F7 presses posted to a window and waiting in this thread's queue, taken out of it.
+    static int postedF7(HWND to) {
+        int presses = 0;
+        MSG m;
+        while (PeekMessageW(&m, to, WM_KEYDOWN, WM_KEYUP, PM_REMOVE))
+            if (m.message == WM_KEYDOWN && m.wParam == VK_F7)
+                ++presses;
+        return presses;
+    }
 
 private:
     static HWND child(HWND parent, const wchar_t* cls, const wchar_t* title, int x, int y, int w, int h) {

@@ -22,6 +22,14 @@ void* containing(void* nativeWindow);
 // it. The piano roll must be a window of this thread.
 bool drop(void* pianoRoll, const juce::File& midiFile);
 
+// FL Studio's window around a plug-in's own (a TPluginForm, titled with the channel's name), from the
+// plug-in's native window, or null.
+void* pluginFrame(void* nativeWindow);
+// Asks FL Studio for the piano roll of the selected channel, as its F7 key does (posted to the plug-in's
+// frame): FL opens the piano roll on that channel, or turns the open one to it. The piano roll does not
+// follow the channel rack by itself, but a click in a plug-in's window selects the plug-in's channel.
+bool showSelectedChannel(void* pluginFrame);
+
 // What makes a window FL Studio's piano roll: its class and the start of its title.
 bool isPianoRoll(const juce::String& windowClass, const juce::String& title);
 

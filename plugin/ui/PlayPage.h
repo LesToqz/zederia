@@ -65,8 +65,9 @@ public:
     // Copy clip: the clip on the system clipboard, for Paste clip (another slot, another Zederia)
     // and for hosts. `message` says what happened.
     bool copyClip(juce::String& message);
-    // Copy to DAW: the clip in FL Studio's piano roll when it is open there (ui/HostPianoRoll.h), and
-    // on the system clipboard as Copy clip puts it, for any host or folder to paste.
+    // Copy to DAW: the clip on the system clipboard as Copy clip puts it, for any host or folder to
+    // paste, and in FL Studio in the piano roll of Zederia's own channel (ui/HostPianoRoll.h): FL shows
+    // it on that channel, and the clip is dropped there asynchronously.
     bool copyClipForHost(juce::String& message);
     // Ctrl+V, C or X in the host's window `focus` (ui/HostKeys.h). In FL Studio's piano roll a Ctrl+V
     // drops the clip copied last there (asynchronously), while the clipboard still holds that copy;
@@ -84,6 +85,7 @@ private:
     // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
     bool putClipOnClipboard();
     void pasteInto(void* pianoRoll, int waitedMs);
+    void dropWhenShown(int attempt);
 
     // The clip last put on the clipboard, as it was then: what a Ctrl+V in FL Studio's piano roll
     // drops there.

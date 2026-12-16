@@ -1167,6 +1167,22 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
         CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
         ztest::pumpMessages();
         CHECK(fl.target.drops == 3);
+
+        // Zederia's window in FL's frame, as FL holds a plug-in: Copy to DAW asks FL for the piano roll
+        // of the selected channel (Zederia's own, which the click selected) with F7, and drops the clip
+        // there once FL shows it, not on whatever channel the piano roll showed before.
+        rig.editor->addToDesktop(0, fl.pluginForm);
+        REQUIRE(rig.editor->getPeer() != nullptr);
+        REQUIRE(play.copyClipForHost(message));
+        CHECK(message.contains("this channel's piano roll"));
+        CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
+        CHECK(fl.target.drops == 3); // not yet: FL shows the piano roll first
+        for (int round = 0; round < 40 && fl.target.drops == 3; ++round)
+            ztest::pumpMessages();
+        CHECK(fl.target.drops == 4);
+        REQUIRE(fl.target.files.size() == 1);
+        CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        rig.editor->removeFromDesktop();
     }
 #endif
     // An empty slot has nothing to copy.

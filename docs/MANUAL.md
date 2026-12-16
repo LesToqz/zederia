@@ -911,7 +911,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Global MIDI Thru | Passes incoming MIDI on to the host unchanged. |
 | Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
 | BPM | The clip's own tempo: Play and the keys use it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, wheel or double-click to type. |
-| Copy to DAW | In FL Studio, puts the clip in the open piano roll. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
+| Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
 | Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
 | Copy clip | Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
 | Paste clip | Replaces this slot's clip with the one copied. |

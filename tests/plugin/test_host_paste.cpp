@@ -62,6 +62,23 @@ TEST_CASE("piano roll: FL Studio's piano roll is the open window of its class an
     CHECK(zui::pianoroll::open() == fl.roll);
 }
 
+TEST_CASE("piano roll: a plug-in finds FL Studio's frame around it and asks FL for the selected channel's piano roll", "[editor][host][clip]") {
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    // The plug-in's own window, as FL's wrapper holds it inside the frame.
+    const HWND inside = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 100, 100, fl.pluginForm, nullptr, GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(inside != nullptr);
+    CHECK(zui::pianoroll::pluginFrame(inside) == fl.pluginForm);
+    CHECK(zui::pianoroll::pluginFrame(fl.pluginForm) == fl.pluginForm);
+    CHECK(zui::pianoroll::pluginFrame(fl.roll) == nullptr);
+    CHECK(zui::pianoroll::pluginFrame(nullptr) == nullptr);
+    // F7, pressed and let go, through the frame's message queue.
+    REQUIRE(zui::pianoroll::showSelectedChannel(fl.pluginForm));
+    CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
+    CHECK_FALSE(zui::pianoroll::showSelectedChannel(nullptr));
+    DestroyWindow(inside);
+}
+
 TEST_CASE("piano roll: a MIDI file is dropped on the start of the note grid, as a drag of it ends", "[editor][host][clip]") {
     ztest::FakeFlStudio fl;
     REQUIRE(fl.ready());

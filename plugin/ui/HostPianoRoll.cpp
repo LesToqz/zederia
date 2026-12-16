@@ -287,11 +287,31 @@ bool drop(void* pianoRoll, const juce::File& midiFile) {
     return dropped;
 }
 
+void* pluginFrame(void* nativeWindow) {
+    const HWND desktop = GetDesktopWindow();
+    for (auto window = static_cast<HWND>(nativeWindow); window != nullptr && window != desktop; window = GetAncestor(window, GA_PARENT))
+        if (ownProcess(window) && classOf(window) == "TPluginForm")
+            return window;
+    return nullptr;
+}
+
+bool showSelectedChannel(void* frame) {
+    const auto window = static_cast<HWND>(frame);
+    if (window == nullptr || IsWindow(window) == 0)
+        return false;
+    // A key press and its release, as the keyboard sends F7 (its scan code in bits 16 to 23; the release
+    // with bits 30 and 31 set), through FL's message loop, where its shortcuts are read.
+    const auto scan = static_cast<LPARAM>(MapVirtualKeyW(VK_F7, MAPVK_VK_TO_VSC)) << 16;
+    return PostMessageW(window, WM_KEYDOWN, VK_F7, scan | 1) != 0 && PostMessageW(window, WM_KEYUP, VK_F7, scan | 1 | (LPARAM{3} << 30)) != 0;
+}
+
 #else
 
 void* open() { return nullptr; }
 void* containing(void*) { return nullptr; }
 bool drop(void*, const juce::File&) { return false; }
+void* pluginFrame(void*) { return nullptr; }
+bool showSelectedChannel(void*) { return false; }
 
 #endif
 
