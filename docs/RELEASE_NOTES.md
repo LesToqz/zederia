@@ -15,23 +15,36 @@ local bridge for AI agents. Please report what does not work.
 - **A click adds a note.** In both piano rolls a click on empty space adds a note and a drag
   places it; the right button removes notes and Ctrl+drag selects. The arrow keys move the
   selected notes. A double-click still adds one note, and removes one it lands on.
-- **Play, Pause and Stop** in the clip player's header (large in full screen) play the clip
-  whatever its trigger, also with the player switched off; Pause keeps the place and Stop goes
-  back to the start. **Alt**, pressed and let go on its own, plays and pauses on the PLAY page
-  (in a host, after a click in Zederia's window; the host still gets Alt).
+- **Play and Stop, and a playhead to place, as in FL Studio.** The yellow line in the piano roll
+  marks where Play starts; a click or a drag in the ruler moves it (on the Snap grid, anywhere with
+  Alt), also while the clip plays. **Play** (large in full screen) plays the clip from it whatever
+  the trigger, also with the player switched off, and pressed again stops it with the line back
+  where playing began, as FL Studio's Space does; Stop pressed again puts the line at the clip's
+  start. **Alt**, pressed and let go on its own, plays and stops on the PLAY page (in a host,
+  after a click in Zederia's window; the host still gets Alt).
+- **Copy, cut, paste and duplicate notes.** In the piano roll Ctrl+C copies the selected notes
+  (all of them when none is selected), Ctrl+X cuts them, Ctrl+V pastes them at the playhead, and
+  Ctrl+B duplicates the selection a bar on; full screen has **Copy notes** and **Paste notes**.
+  Notes travel between slots and between the Zederias in one host. In a host the piano roll's
+  keys work from a click in it; Space stays the host's.
+- **The clip's length follows its notes.** Notes past the end make it longer, and when the last
+  notes go it gets shorter again, but not below the length set in **Bars** (or brought by its MIDI
+  file), so rests at the end of a loop stay.
 - **A clip's own BPM and length.** **BPM** and **Bars** set the clip's tempo and length, and the
   BPM goes out with the MIDI file. In the Standalone a clip that a key or Play starts now plays
   at its own BPM (it played at 120), and the factory clips carry the tempo they were written at.
   In a host, the new **Sync** switch (on by default) follows the host's tempo; switch it off to
   play the clip at its own.
-- **Copy to DAW** puts the clip in the host: in FL Studio straight into the open piano roll (FL
-  adds the notes to the pattern it shows), and on the clipboard everywhere, as a MIDI file to paste
-  into a host that takes pasted files, or into a folder. **Drag to host** works in every host.
+- **Copy to DAW** puts the clip in the host: in FL Studio into the piano roll of Zederia's own
+  channel, which it opens or turns to (FL adds the notes to the pattern it shows), and on the
+  clipboard everywhere, as a MIDI file to paste into a host that takes pasted files, or into a
+  folder. **Drag to host** works in every host.
 - **Copy clip** puts the clip on the clipboard for **Paste clip** (another slot, another Zederia),
   and in FL Studio **Ctrl+V** in the piano roll pastes its notes while Zederia's window is open.
   The clipboard also holds the notes as a Standard MIDI File, FL's MIDI clipboard.
 - While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
-  redrawn while it is paused or stopped.
+  redrawn while it is stopped.
+- A clip in a preset may carry `"min_bars"`, the length set for it.
 
 ## What is in it
 
@@ -115,13 +128,14 @@ the plug-in database under its own name.
   rendering it) and the Standalone (loading, playing, the factory library, the agent link).
   The CLAP plug-in passed its validator but was not loaded in a host, and no other host was
   tried.
-- The clip player's full screen, Play and Pause with Alt, and the copy buttons are new in 1.1.0.
-  Copy to DAW, and Copy clip with Ctrl+V, were tried in FL Studio 2026 (26.1.1) with the installed
-  VST3: each put the whole clip in the piano roll from bar 1 with its velocities, and FL's Ctrl+Z
-  took it out again. The rest is checked by the automated tests and offscreen pictures of the
-  window, not by hand in a host. Ctrl+V needs Zederia's window open, and the notes go to the
-  channel the piano roll shows. In other hosts Copy to DAW pastes only where a host or a folder
-  takes pasted files.
+- The clip player's full screen, its transport and playhead, the copy buttons and the note
+  shortcuts are new in 1.1.0, checked by the automated tests and offscreen pictures of the window.
+  In FL Studio 2026 (26.1.1) with the installed VST3, Copy to DAW and Copy clip with Ctrl+V put the
+  whole clip in the piano roll from bar 1 with its velocities, and FL's Ctrl+Z took it out again;
+  how FL selects a plug-in's channel on a click in its window and turns the piano roll to it with
+  F7 was tried there by hand too. Ctrl+V in FL's piano roll needs Zederia's window open, and pastes
+  into the channel the piano roll shows. In other hosts Copy to DAW pastes only where a host or a
+  folder takes pasted files.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.

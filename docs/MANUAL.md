@@ -220,10 +220,13 @@ What turns the keys you play into other notes.
 - **Clip player**: eight clip slots with a piano roll. Trigger by the host's transport, or by a
   key (which transposes the clip). Latch and loop. Import a clip from the factory, your Clips
   folder or any MIDI file (or drop one on the page), export it as a MIDI file, or drag it from
-  the page into your host's arrangement. **Play** (it turns into **Pause** while the clip plays)
-  and **Stop** in the card's header play the clip whatever the trigger, also with the player
-  switched off; Stop goes back to the start. **Alt**, pressed and let go on its own, plays and
-  pauses it while the PLAY page shows (inside a host, once you have clicked in Zederia's window;
+  the page into your host's arrangement. **Play** and **Stop** in the card's header play the clip
+  whatever the trigger, also with the player switched off, as FL Studio's Space does: Play starts
+  from the playhead (the yellow line), and pressed again (it shows **Pause** while the clip plays)
+  stops the clip, the playhead going back to where it started. Stop does the same, and pressed
+  again with nothing playing puts the playhead back at the clip's start. A click or a drag in the
+  piano roll's ruler moves the playhead. **Alt**, pressed and let go on its own, plays and stops
+  the clip while the PLAY page shows (inside a host, once you have clicked in Zederia's window;
   the host still gets Alt for its own shortcuts).
 - **MIDI out** sends the notes these features make to the host; **MIDI thru** passes incoming
   MIDI on unchanged.
@@ -238,25 +241,41 @@ page stays in full screen for when you return.
 - Above the piano roll: the clip slots; **BPM**, the clip's own tempo, and **Bars**, its length;
   **Copy to DAW**, **Copy clip** and **Paste clip**; the trigger, Latch and Loop; large **Play /
   Pause** and **Stop** buttons; Import, Export, Drag to host, Quantize, Clear clip, MIDI out and
-  MIDI thru.
+  MIDI thru; **Copy notes** and **Paste notes**.
+- **The playhead**, the yellow line, works as FL Studio's: Play starts from it, Ctrl+V pastes notes
+  at it, and a click or a drag in the ruler moves it (on the Snap value's grid; hold Alt to place
+  it anywhere). While the clip plays, a drag in the ruler takes the playing clip along. It may
+  stand after the clip's end, to paste there.
 - **BPM**: without a host tempo (the Standalone) a clip that a key or Play starts plays at its
   own BPM. Inside a host, **Sync** (on by default) follows the host's tempo instead; switch it off
   to play the clip at its own BPM. With the Transport trigger the clip always follows the host.
   The BPM goes out with the MIDI file. The factory clips come with the tempo they were written at.
-- **Bars**: notes after the end stay in the clip but do not play; a note drawn after the end makes
-  the clip longer.
-- **Copy to DAW** puts the clip in the host. In FL Studio, with the piano roll open, the notes go
-  straight into it: FL adds them to the pattern the piano roll shows, so open it on Zederia's
-  channel (F7). With the piano roll closed the clip waits on the clipboard: open the piano roll and
-  press **Ctrl+V** there. In other hosts the clip is on the Windows clipboard as a MIDI file, as
-  Explorer's Copy puts files: paste it into a host that takes pasted files, or into a folder.
-  **Drag to host** works in every host.
+- **Bars**: the clip's length follows its notes, as an FL Studio pattern's. Notes drawn, moved,
+  stretched or pasted after the end make the clip longer, by whole bars, and when the last notes go
+  it gets shorter again, to the bar where its notes end, but never shorter than the length set in
+  Bars (or brought by the MIDI file or factory clip it came from), so rests at the end of a loop
+  stay. Set Bars below the notes to loop only the clip's start: notes after the end stay in the
+  clip but do not play, and edits leave the length as you set it. A clip saved before 1.1.0 fits
+  its notes at its next edit.
+- **Copy to DAW** puts the clip in the host. In FL Studio it goes into the piano roll of Zederia's
+  own channel: the click on the button selects the channel, Zederia asks FL to show that channel's
+  piano roll (as F7 does, opening it if it is closed) and the notes go in there, added to the
+  pattern it shows. The clip is on the clipboard too, so Ctrl+V in the piano roll pastes it again.
+  In other hosts the clip is on the Windows clipboard as a MIDI file, as Explorer's Copy puts
+  files: paste it into a host that takes pasted files, or into a folder. **Drag to host** works in
+  every host.
 - **Copy clip** puts the clip on the clipboard. **Paste clip** puts it in another slot, or in
   another Zederia. In FL Studio, **Ctrl+V** in the piano roll pastes its notes while Zederia's
   window is open: FL itself pastes only notes it copied, so Zederia hands them over the way a
   dropped MIDI file comes in. A copy you make in FL's piano roll, or anything copied later, gives
   Ctrl+V back to FL. The clipboard also holds the notes as a Standard MIDI File, which FL's
   **Tools > Save MIDI clipboard to browser** takes.
+- **Copy notes** (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
+  cuts them. **Paste notes** (Ctrl+V) pastes them at the playhead, the first note on the yellow
+  line, and selects them, as FL Studio does; Ctrl+B duplicates the selection a whole bar on. The
+  copied notes go between slots, and between the Zederias in one host. Inside a host the piano
+  roll's keys (these, Delete, Escape and the arrows) work from a click in it until a click
+  anywhere else; Space stays the host's.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
   rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
@@ -353,7 +372,8 @@ same on another computer.
 | Ctrl+B | Switch between A and B |
 | Ctrl+M | Mod map |
 | F1 | Keep the help strip on the control under the pointer |
-| Alt (on its own) | Play or pause the clip player's clip, on the PLAY page |
+| Alt (on its own) | Play the clip player's clip from the playhead, or stop it, on the PLAY page |
+| Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
 | Ctrl+V in FL Studio's piano roll | Paste the clip that Copy clip copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
