@@ -41,13 +41,14 @@ void moveEarlierUserFiles(const std::string& userDir) {
         if (userDir.empty() || prefs.userFolder.isNotEmpty())
             return;
         std::filesystem::path from, to;
-        try {
+        zed::UserFilesMove moved;
+        try { // a file system that throws never keeps the plug-in from opening: the files stay
             from = zed::earlierUserPath();
             to = std::filesystem::path(userDir);
+            moved = zed::moveUserFiles(from, to);
         } catch (const std::exception&) {
             return;
         }
-        const auto moved = zed::moveUserFiles(from, to);
         if (moved.moved + moved.duplicates == 0)
             return;
         const juce::File earlier(juce::String(from.wstring().c_str())), now(juce::String(to.wstring().c_str()));
