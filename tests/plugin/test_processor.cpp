@@ -1,6 +1,7 @@
 #include "../support/TestUtil.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "Prefs.h"
 #include "Session.h"
 #include "zederia/midi/MidiFile.h"
 #include "zederia/rt/AudioThreadGuard.h"
@@ -310,6 +311,16 @@ TEST_CASE("plug-in: a rack slot's generic parameters take the loaded effect's na
     REQUIRE(saved.ok());
     CHECK(saved.patch.fxSlotType(0, 0) == reg.effectIndex("delay"));
     CHECK(saved.patch.get(idx("fx.a1.p3")) == Approx(4000.0));
+}
+
+TEST_CASE("plug-in: the library and the preferences keep your files in one folder, in Windows' Documents", "[plugin][folders]") {
+    // Before 1.1.0 the library (presets, the agents' presets, renders) took %USERPROFILE%\Documents
+    // while the preferences, the file dialogs and the installer took Windows' Documents folder: two
+    // folders once OneDrive keeps Documents.
+    ZederiaProcessor processor;
+    const juce::File folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Zederia");
+    CHECK(juce::File(juce::String::fromUTF8(processor.library().userDir().c_str())) == folder);
+    CHECK(Prefs().userContentFolder() == folder);
 }
 
 TEST_CASE("plug-in: the editor opens at its default size and follows the processor", "[plugin][editor]") {
