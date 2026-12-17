@@ -165,7 +165,7 @@ bool PresetKeys::editingKey([[maybe_unused]] int virtualKey, [[maybe_unused]] bo
     case VK_RIGHT: code = juce::KeyPress::rightKey; break;
     case VK_UP: code = juce::KeyPress::upKey; break;
     case VK_DOWN: code = juce::KeyPress::downKey; break;
-    case 'A': case 'B': case 'C': case 'V': case 'X':
+    case 'A': case 'B': case 'C': case 'V': case 'X': case 'Y': case 'Z':
         code = virtualKey;
         letter = true;
         break;
@@ -233,6 +233,13 @@ void PresetKeys::clicked([[maybe_unused]] void* nativeWindow) {
 
 bool PresetKeys::key([[maybe_unused]] int virtualKey, [[maybe_unused]] bool down, [[maybe_unused]] bool repeat) {
 #ifdef _WIN32
+    // A menu or dialog of Zederia's is open: a new press is not taken (Up and Down would switch the
+    // preset behind a dropdown). The repeats and release of a key taken before it opened still are.
+    if (down && !repeat && juce::Component::getCurrentlyModalComponent() != nullptr && virtualKey != VK_MENU &&
+        virtualKey != VK_LMENU && virtualKey != VK_RMENU) {
+        altAlone_ = false;
+        return false;
+    }
     if (virtualKey == VK_MENU || virtualKey == VK_LMENU || virtualKey == VK_RMENU) {
         const double now = juce::Time::getMillisecondCounterHiRes();
         if (down) {
@@ -299,6 +306,12 @@ bool typingIn(const juce::Component& root) {
 }
 
 void giveKeysToHost(juce::Component& root) {
+    // A menu or dialog is open: it stays where the keyboard is until it closes. A window losing the
+    // keyboard under an open menu is, to JUCE, a click outside it, and the menu closes (in FL Studio,
+    // which gives a plug-in's window the keyboard when it is clicked, every dropdown and right-click
+    // menu closed as it opened).
+    if (juce::Component::getCurrentlyModalComponent() != nullptr)
+        return;
     if (auto* focused = juce::Component::getCurrentlyFocusedComponent(); focused != nullptr && (focused == &root || root.isParentOf(focused)))
         focused->giveAwayKeyboardFocus();
 #ifdef _WIN32

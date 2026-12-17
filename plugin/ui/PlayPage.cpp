@@ -26,16 +26,8 @@ bool isBlackKey(int key) {
     return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 
-// "C4", made once per key.
-const juce::String& keyName(int key) {
-    static const std::array<juce::String, 128> names = [] {
-        std::array<juce::String, 128> n;
-        for (int k = 0; k < 128; ++k)
-            n[static_cast<std::size_t>(k)] = str(zed::noteName(k));
-        return n;
-    }();
-    return names[static_cast<std::size_t>(juce::jlimit(0, 127, key))];
-}
+// Note names (keyName, in Widgets) are the host's: middle C is C5 inside FL Studio, so a note keeps
+// its name when the clip goes to FL's piano roll.
 
 // A whole number without decimals, others with up to two: "140", "92.5".
 juce::String numberText(double v) {
@@ -1660,12 +1652,22 @@ public:
     }
     // The roll's editing keys, from its own keyboard focus or, inside a host, from the keyboard hook
     // (ui/HostKeys.h). With Ctrl: A selects every note, C copies, X cuts, V pastes at the playhead, B
-    // duplicates. Delete removes the selected notes, Escape lets go of them, and the arrows move them:
-    // Up and Down a semitone (an octave with Shift), Left and Right a snap step (a bar with Shift).
-    // True when the key does something; with `act` false it only says so.
+    // duplicates, Z undoes and Shift+Z or Y redoes. Delete removes the selected notes, Escape lets go
+    // of them, and the arrows move them: Up and Down a semitone (an octave with Shift), Left and Right
+    // a snap step (a bar with Shift). True when the key does something; with `act` false it only says
+    // so.
     bool editKey(int code, bool ctrl, bool shift, bool act) {
         const auto letter = [code](char c) { return code == c || code == c - 'a' + 'A'; };
         const auto& c = page_.clip();
+        if (ctrl && (letter('z') || letter('y'))) {
+            // Zederia's undo, as the editor's Ctrl+Z everywhere else: here too so that inside a host,
+            // where the keyboard hook brings the roll its keys, the host's own undo does not take it.
+            if (act && ((letter('y') || shift) ? ctx_.session.redo() : ctx_.session.undo())) {
+                selected.clear(); // the notes may be others now
+                repaint();
+            }
+            return true;
+        }
         if (ctrl) {
             if (letter('a')) {
                 if (act) {
@@ -2356,10 +2358,12 @@ bool PlayPage::pasteNotes(juce::String& message) {
 bool PlayPage::rollKey(int keyCode, bool ctrl, bool shift, bool repeat) {
     if (!roll_->editKey(keyCode, ctrl, shift, false))
         return false;
-    // A held key repeats: the arrows move the notes on, the others act once.
+    // A held key repeats: the arrows move the notes on and undo and redo step on (as a held Ctrl+Z
+    // does in the Standalone), the others act once.
     const bool arrow = keyCode == juce::KeyPress::leftKey || keyCode == juce::KeyPress::rightKey || keyCode == juce::KeyPress::upKey ||
                        keyCode == juce::KeyPress::downKey;
-    if (!repeat || arrow)
+    const bool undoing = ctrl && (keyCode == 'Z' || keyCode == 'z' || keyCode == 'Y' || keyCode == 'y');
+    if (!repeat || arrow || undoing)
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<PlayPage>(this), keyCode, ctrl, shift] {
             if (safe != nullptr)
                 safe->roll_->editKey(keyCode, ctrl, shift, true);

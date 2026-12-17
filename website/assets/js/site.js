@@ -1,5 +1,5 @@
 // Zederia's website: the tour's tabs, copy buttons, the latest release and the repository's
-// numbers from GitHub's API. Every page works without it: the HTML already holds release 1.0.2.
+// numbers from GitHub's API. Every page works without it: the HTML already holds release 1.1.0.
 (() => {
   'use strict';
   const repo = 'LesToqz/zederia';

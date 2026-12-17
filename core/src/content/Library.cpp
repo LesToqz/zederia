@@ -5,9 +5,23 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cwchar>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 #include <thread>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#endif
 
 namespace zed {
 namespace {
@@ -27,6 +41,101 @@ std::string environment(const char* name) {
 #else
     const char* value = std::getenv(name);
     return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
+// The user's home folder, exactly (a name outside this system's narrow encoding included).
+fs::path homePath() {
+#if defined(_MSC_VER)
+    wchar_t* value = nullptr;
+    std::size_t length = 0;
+    fs::path out;
+    if (_wdupenv_s(&value, &length, L"USERPROFILE") == 0 && value != nullptr)
+        out = fs::path(std::wstring(value));
+    std::free(value);
+    if (!out.empty())
+        return out;
+#endif
+    const std::string home = environment("USERPROFILE").empty() ? environment("HOME") : environment("USERPROFILE");
+    return home.empty() ? fs::path() : fs::path(home);
+}
+
+// The Documents folder as the shell has it: OneDrive's while OneDrive keeps Documents. Windows
+// keeps where it is in the registry; %USERPROFILE%\Documents is only where it starts out.
+fs::path documentsPath() {
+#if defined(_WIN32)
+    PWSTR wide = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &wide)) && wide != nullptr)
+        out = fs::path(std::wstring(wide));
+    CoTaskMemFree(wide);
+    if (!out.empty())
+        return out;
+#endif
+    const fs::path home = homePath();
+    return home.empty() ? home : home / "Documents";
+}
+
+bool sameBytes(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    const auto size = fs::file_size(a, ec);
+    if (ec || size != fs::file_size(b, ec) || ec)
+        return false;
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    if (!fa || !fb)
+        return false;
+    std::vector<char> ba(1 << 16), bb(1 << 16);
+    while (fa && fb) {
+        fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
+        fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
+        if (fa.gcount() != fb.gcount() || !std::equal(ba.begin(), ba.begin() + fa.gcount(), bb.begin()))
+            return false;
+    }
+    return fa.eof() && fb.eof();
+}
+
+// `inner` is `outer` or a folder somewhere inside it (both canonical).
+bool within(const fs::path& inner, const fs::path& outer) {
+    auto i = inner.begin();
+    for (auto o = outer.begin(); o != outer.end(); ++o, ++i) {
+        if (i == inner.end())
+            return false;
+#if defined(_WIN32)
+        if (_wcsicmp(i->c_str(), o->c_str()) != 0) // Windows' names ignore case
+            return false;
+#else
+        if (*i != *o)
+            return false;
+#endif
+    }
+    return true;
+}
+
+// A link, a junction or another reparse point: never followed into, never moved.
+bool isLink(const fs::directory_entry& entry, fs::file_type type) {
+    if (type != fs::file_type::directory && type != fs::file_type::regular)
+        return true;
+#if defined(_WIN32)
+    const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+    return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    (void)entry;
+    return false;
+#endif
+}
+
+// Moves one file, never over another, never leaving a half: false when it stays where it was.
+bool moveFile(const fs::path& from, const fs::path& to) {
+#if defined(_WIN32)
+    // No MOVEFILE_REPLACE_EXISTING: a file already at `to` makes the move fail. Across drives the
+    // file is copied and then removed.
+    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED) != 0;
+#else
+    std::error_code ec;
+    if (fs::exists(to, ec) || ec)
+        return false;
+    fs::rename(from, to, ec);
+    return !ec;
 #endif
 }
 
@@ -55,6 +164,95 @@ std::string join(const std::string& a, std::string_view b) {
 
 } // namespace
 
+fs::path standardUserPath() {
+    const fs::path documents = documentsPath();
+    return documents.empty() ? documents : documents / "Zederia";
+}
+
+fs::path earlierUserPath() {
+    const fs::path home = homePath();
+    return home.empty() ? home : home / "Documents" / "Zederia";
+}
+
+UserFilesMove moveUserFiles(const fs::path& from, const fs::path& to) {
+    UserFilesMove report;
+    std::error_code ec;
+    if (from.empty() || to.empty() || !fs::is_directory(from, ec))
+        return report;
+    if (fs::exists(to, ec)) {
+        const bool same = fs::equivalent(from, to, ec);
+        if (ec || same)
+            return report; // one folder by two names
+    }
+    const fs::path source = fs::weakly_canonical(from, ec);
+    if (ec)
+        return report;
+    const fs::path target = fs::weakly_canonical(to, ec);
+    if (ec || within(source, target) || within(target, source))
+        return report; // moving a folder into itself would never end
+
+    // What there is first, then the moves: the folder does not change under its own listing.
+    std::vector<fs::path> files, folders;
+    for (fs::recursive_directory_iterator it(from, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code typeError;
+        const fs::file_type type = it->symlink_status(typeError).type();
+        if (typeError || isLink(*it, type)) {
+            it.disable_recursion_pending(); // neither followed nor moved
+            continue;
+        }
+        if (type == fs::file_type::directory)
+            folders.push_back(it->path());
+        else
+            files.push_back(it->path());
+    }
+    const auto keep = [&report](const fs::path& file) {
+        try {
+            report.kept.push_back(file.string());
+        } catch (const std::exception&) { // a name this system's narrow encoding cannot write
+            report.kept.push_back("?");
+        }
+    };
+    for (const fs::path& file : files) {
+        const fs::path relative = file.lexically_relative(from);
+        if (relative.empty() || *relative.begin() == "..") {
+            keep(file);
+            continue;
+        }
+        const fs::path destination = to / relative;
+        std::error_code e;
+        fs::create_directories(destination.parent_path(), e);
+        if (!fs::exists(destination, e) && !e) {
+            if (moveFile(file, destination)) {
+                ++report.moved;
+                continue;
+            }
+        } else if (!e && fs::is_regular_file(destination, e)) {
+            // The same bytes are in the new folder already: the old copy goes, unless the two names
+            // are one file.
+            const bool one = fs::equivalent(file, destination, e);
+            if (!e && !one && sameBytes(file, destination) && fs::remove(file, e)) {
+                ++report.duplicates;
+                continue;
+            }
+        }
+        keep(file);
+    }
+    // Empty folders go, the deepest first; a folder that still holds something stays.
+    std::sort(folders.begin(), folders.end(), [](const fs::path& a, const fs::path& b) {
+        return std::distance(a.begin(), a.end()) > std::distance(b.begin(), b.end());
+    });
+    for (const fs::path& folder : folders) {
+        std::error_code e;
+        if (fs::is_empty(folder, e) && !e)
+            fs::remove(folder, e);
+    }
+    std::error_code e;
+    if (fs::is_empty(from, e) && !e)
+        fs::remove(from, e);
+    return report;
+}
+
 ContentLibrary ContentLibrary::standard() {
     ContentLibrary library;
     const std::string chosen = environment("ZEDERIA_FACTORY");
@@ -66,9 +264,14 @@ ContentLibrary ContentLibrary::standard() {
         const std::string perUser = local.empty() ? std::string() : join(local, "Zederia/Factory");
         library.factory_ = isDirectory(machineWide) ? machineWide : perUser;
     }
-    const std::string home = environment("USERPROFILE").empty() ? environment("HOME") : environment("USERPROFILE");
-    if (!home.empty())
-        library.user_ = join(home, "Documents/Zederia");
+    try {
+        library.user_ = standardUserPath().string();
+    } catch (const std::exception&) {
+        // A Documents folder this system's narrow encoding cannot write: the home's, as before 1.1.0.
+        const std::string home = environment("USERPROFILE").empty() ? environment("HOME") : environment("USERPROFILE");
+        if (!home.empty())
+            library.user_ = join(home, "Documents/Zederia");
+    }
     return library;
 }
 

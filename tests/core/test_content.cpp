@@ -11,7 +11,10 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <set>
 
@@ -232,6 +235,106 @@ TEST_CASE("library: references resolve to files and load into the engine", "[con
     REQUIRE(loaded.ok());
     CHECK(loaded.patch.tables[0] == "factory:Basics/Saw Morph");
     CHECK(library.loadTable(loaded.patch.tables[0], error) != nullptr);
+}
+
+namespace {
+
+void put(const fs::path& file, const std::string& text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+std::string text(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+TEST_CASE("library: your files are in Zederia inside the Documents folder the shell gives", "[content][library][folders]") {
+    // Before 1.1.0 the library took %USERPROFILE%\Documents, which is another folder than Windows'
+    // Documents once OneDrive keeps that. The two agree where Documents has not moved.
+    const fs::path user = fs::path(ContentLibrary::standard().userDir());
+    CHECK(user == standardUserPath());
+    CHECK(user.filename() == "Zederia");
+    CHECK(earlierUserPath().filename() == "Zederia");
+    CHECK(earlierUserPath().parent_path().filename() == "Documents");
+}
+
+TEST_CASE("library: files in the earlier user folder move into the one used now, never over another", "[content][library][folders]") {
+    TempDir root("user_move");
+    const fs::path earlier = root.path / "Documents" / "Zederia", now = root.path / "OneDrive" / "Documents" / "Zederia";
+    put(earlier / "Presets" / "User Presets" / "Kick.zpreset", "kick");
+    put(earlier / "Presets" / "Agent" / "Phonk" / "Pad.zpreset", "pad");
+    put(earlier / "Renders" / "ZED_pluck_Glass_Am_124bpm.wav", "wav");
+    put(earlier / "Presets" / "Bass" / "Same.zpreset", "same");
+    put(now / "Presets" / "Bass" / "Same.zpreset", "same");     // already there, byte for byte
+    put(earlier / "Presets" / "Lead" / "Mine.zpreset", "older");
+    put(now / "Presets" / "Lead" / "Mine.zpreset", "newer");    // another file holds its place
+    fs::create_directories(earlier / "Presets" / "808");         // an empty folder
+
+    const UserFilesMove first = moveUserFiles(earlier, now);
+    CHECK(first.moved == 3);
+    CHECK(first.duplicates == 1);
+    REQUIRE(first.kept.size() == 1);
+    CHECK(fs::path(first.kept[0]).filename() == "Mine.zpreset");
+    CHECK(text(now / "Presets" / "User Presets" / "Kick.zpreset") == "kick");
+    CHECK(text(now / "Presets" / "Agent" / "Phonk" / "Pad.zpreset") == "pad");
+    CHECK(text(now / "Renders" / "ZED_pluck_Glass_Am_124bpm.wav") == "wav");
+    CHECK(text(now / "Presets" / "Bass" / "Same.zpreset") == "same");
+    CHECK(text(now / "Presets" / "Lead" / "Mine.zpreset") == "newer"); // never replaced
+    CHECK(text(earlier / "Presets" / "Lead" / "Mine.zpreset") == "older"); // and the other kept
+    CHECK_FALSE(fs::exists(earlier / "Presets" / "User Presets"));
+    CHECK_FALSE(fs::exists(earlier / "Presets" / "808"));
+    CHECK_FALSE(fs::exists(earlier / "Renders"));
+    CHECK(fs::exists(earlier)); // it still holds Mine
+
+    // Again: nothing more moves. Once the kept file is out of the way, the earlier folder goes.
+    const UserFilesMove again = moveUserFiles(earlier, now);
+    CHECK(again.moved + again.duplicates == 0);
+    CHECK(again.kept.size() == 1);
+    fs::rename(earlier / "Presets" / "Lead" / "Mine.zpreset", root.path / "Mine (older).zpreset");
+    moveUserFiles(earlier, now);
+    CHECK_FALSE(fs::exists(earlier));
+
+    // One folder by two names, or one inside the other: nothing moves and nothing is removed.
+    put(earlier / "Presets" / "Pluck" / "Tine.zpreset", "tine");
+    CHECK(moveUserFiles(now, now).moved == 0);
+    CHECK(moveUserFiles(earlier, earlier / "Inner").moved == 0);
+    CHECK(moveUserFiles(now / "Presets", now / "Presets" / "Bass").moved == 0);
+    CHECK(text(earlier / "Presets" / "Pluck" / "Tine.zpreset") == "tine");
+    CHECK(text(now / "Presets" / "Bass" / "Same.zpreset") == "same");
+    // A folder that is not there, and empty names, are no work.
+    CHECK(moveUserFiles(root.path / "Nowhere", now).moved == 0);
+    CHECK(moveUserFiles({}, now).moved == 0);
+    CHECK(moveUserFiles(earlier, {}).moved == 0);
+
+#if defined(_WIN32)
+    // Documents moved by a junction: the earlier name reaches the folder used now. Its files are the
+    // same files, so none is removed as a copy of itself.
+    const fs::path linked = root.path / "Linked";
+    const std::string junction = "cmd /c mklink /J \"" + linked.string() + "\" \"" + now.string() + "\" >nul 2>nul";
+    if (std::system(junction.c_str()) == 0 && fs::exists(linked / "Presets")) {
+        const UserFilesMove none = moveUserFiles(linked, now);
+        CHECK(none.moved + none.duplicates == 0);
+        CHECK(text(now / "Presets" / "Bass" / "Same.zpreset") == "same");
+        CHECK(text(now / "Presets" / "User Presets" / "Kick.zpreset") == "kick");
+        // A junction inside the earlier folder is neither followed nor moved.
+        const fs::path holder = root.path / "Holder";
+        fs::create_directories(holder);
+        const std::string inner = "cmd /c mklink /J \"" + (holder / "Presets").string() + "\" \"" + (now / "Presets").string() + "\" >nul 2>nul";
+        if (std::system(inner.c_str()) == 0) {
+            const UserFilesMove skipped = moveUserFiles(holder, root.path / "Elsewhere");
+            CHECK(skipped.moved + skipped.duplicates == 0);
+            CHECK(text(now / "Presets" / "Bass" / "Same.zpreset") == "same");
+            CHECK_FALSE(fs::exists(root.path / "Elsewhere" / "Presets" / "Bass" / "Same.zpreset"));
+            fs::remove(holder / "Presets"); // the junction itself, not what it points at
+        }
+        fs::remove(linked);
+    } else {
+        WARN("could not create a junction; that case was not checked");
+    }
+#endif
 }
 
 TEST_CASE("resynthesis: the warped cycle is what the oscillator plays", "[resynth][warp]") {

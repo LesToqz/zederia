@@ -551,6 +551,18 @@ juce::Rectangle<float> drawWhiteKey(juce::Graphics& g, juce::Rectangle<float> ke
 // A black key and the shadows it casts; returns its cap, where its legends go.
 juce::Rectangle<float> drawBlackKey(juce::Graphics& g, juce::Rectangle<float> key, bool down);
 
+// Note names as the host's piano roll writes them, so a note keeps its name on its way into the
+// host. FL Studio calls MIDI note 60 (middle C) C5; Ableton Live, Bitwig Studio, Cubase, Nuendo,
+// Studio One and Logic call it C3 (their default); the Standalone and other hosts C4, as Zederia's
+// agents and analysis do. Only the names differ: the notes are the same.
+int middleCOctave();
+// Tests: the octave number of middle C from here on (3, 4 or 5); 0 goes back to the host's.
+void setMiddleCOctave(int octave);
+// "C5" for note 60 inside FL Studio, "C4" in the Standalone.
+const juce::String& keyName(int key);
+// The octave number keyName gives the C at the bottom of Zederia's octave `octave` (3: note 48).
+int octaveName(int octave);
+
 // Short display names for choice tokens of some parameters (filter types, warp modes ...).
 juce::String choiceName(const zed::ParamDef& def, int index);
 

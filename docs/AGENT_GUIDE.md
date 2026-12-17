@@ -360,6 +360,11 @@ Things to know about the measurements:
   - a length that is not a whole number of bars.
 
   Errors stop the write; read and act on the warnings.
+- Note names in every tool are scientific: C4 is MIDI note 60 (middle C), as the analysis gives
+  them. Zederia's own piano roll names notes as its host does, so a user reads other names there:
+  in FL Studio middle C is C5, in Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and
+  Logic it is C3. A user in FL Studio who asks for "C5" from the screen means note 60, which you
+  write as `"C4"` or `60`. `list_targets` names each live instance's host.
 - `render_audio` with `clip` renders a loop of exactly the clip's bars at its tempo (or `tempo`),
   writes the `.mid`, and handles the tail:
   - `fold` (default): the tail wraps onto the loop's start, so the loop repeats seamlessly;

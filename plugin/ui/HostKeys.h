@@ -23,7 +23,8 @@ void setKeysStayWithHost(bool on);
 bool typingIn(const juce::Component& root);
 
 // Takes the keyboard focus from `root`'s parts and, when `root`'s window has the keyboard, gives it
-// to the host's window around it (Windows; elsewhere only the first).
+// to the host's window around it (Windows; elsewhere only the first). Nothing while a menu or a
+// dialog is open (a modal component): taking the keyboard from under a menu closes it.
 void giveKeysToHost(juce::Component& root);
 
 // Inside a host, Up and Down switch presets while the user works in Zederia (from a click in one of
@@ -32,7 +33,8 @@ void giveKeysToHost(juce::Component& root);
 // but while Zederia's clip plays (Space then stops it, and the host's transport does not start).
 // Hosts ignore the keys a plug-in passes on to them, so Zederia cannot hold the keyboard and pass
 // Space along. Nothing is taken while a Zederia window has the keyboard (a text field being typed
-// in, a menu) or with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
+// in, a menu), while one of its menus or dialogs is open (the host may have the keyboard then) or
+// with Ctrl, Alt or Shift held, but for the one Ctrl+V the clip player takes to paste
 // a copied clip into FL Studio's piano roll and the piano roll's own editing keys after a click in
 // it. Windows only; elsewhere it does nothing.
 class PresetKeys {
@@ -54,7 +56,8 @@ public:
     // decide there, and do the work asynchronously.
     void setHostClipboardKeys(std::function<bool(char key, void* focus)> handler);
     // The piano roll's editing keys while the host has the keyboard after a click in Zederia: Ctrl with
-    // A, B, C, V or X, Delete, Backspace, Escape and the arrows, as juce::KeyPress codes. True takes the
+    // A, B, C, V, X, Y or Z (Zederia's undo and redo, not the host's), Delete, Backspace, Escape and
+    // the arrows, as juce::KeyPress codes. True takes the
     // key from the host (its repeats are passed on too, and its release is taken); the handler acts
     // asynchronously. Called inside the keyboard hook, before Up and Down switch presets.
     void setEditingKeys(std::function<bool(int keyCode, bool ctrl, bool shift, bool repeat)> handler);

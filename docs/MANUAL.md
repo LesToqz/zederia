@@ -278,9 +278,11 @@ page stays in full screen for when you return.
 - **Copy notes** (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
   cuts them. **Paste notes** (Ctrl+V) pastes them at the playhead, the first note on the yellow
   line, and selects them, as FL Studio does; Ctrl+B duplicates the selection a whole bar on. The
-  copied notes go between slots, and between the Zederias in one host. Inside a host the piano
-  roll's keys (these, Delete, Escape and the arrows) work from a click in it until a click
-  anywhere else; Space stays the host's, except that it stops the clip while the clip plays.
+  copied notes go between slots, and between the Zederias in one host. Ctrl+Z undoes a note edit
+  and Ctrl+Shift+Z (or Ctrl+Y) redoes it, as everywhere in Zederia. Inside a host the piano
+  roll's keys (these, undo and redo, Delete, Escape and the arrows) work from a click in it until
+  a click anywhere else, so Ctrl+Z there is Zederia's undo and not the host's; Space stays the
+  host's, except that it stops the clip while the clip plays.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
   rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
@@ -288,6 +290,12 @@ page stays in full screen for when you return.
   piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on the C
   keys, and the key you click or a note the clip plays goes down, as a key you play does there.
   **Snap** in the corner sets the note value notes snap to (1/1 to 1/32, triplets, or none).
+- Note names follow the host's piano roll, so a note keeps its name when it goes there: inside FL
+  Studio middle C (MIDI note 60) is **C5**, as in FL's piano roll, and a C8 here is a C8 there. In
+  Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and Logic (their default) it is C3; in
+  the Standalone and other hosts C4, as agents and the analysis name it. The keyboard under the
+  dock and its Oct number follow the same names. Only the names differ between hosts: the notes
+  themselves, and how they sound, are the same.
 - Editing (here and in the piano roll on the page): a click on empty space adds a note, as long
   as the last one you stretched, and dragging on places it; drag a note to move it, its right edge
   to stretch it. The right button removes the notes you click or drag over; a double-click on a
@@ -348,7 +356,7 @@ The menu at the left of the preset bar:
   folder (program changes then load its presets).
 - **Preferences...**, **Command palette**, **History**.
 
-The preferences: Default size and Text size (90 to 150 %), Knob drag (vertical or around),
+The preferences: Text size (90 to 150 %), Knob drag (vertical or around),
 Mouse wheel (scroll the page, change values, or fine changes), Double-click (reset or type),
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
@@ -364,6 +372,13 @@ preset, Offline quality, the default author for saved presets, Content folder, a
 | Factory content (read-only) | `%PROGRAMDATA%\Zederia\Factory` |
 | Settings, agent permissions, what the library read of the preset folders (`PresetIndex.json`) | `%APPDATA%\Zederia` |
 | Agent link discovery files | `%LOCALAPPDATA%\Zederia\link` |
+
+`Documents` is Windows' Documents folder, the one Explorer shows: `OneDrive\Documents` while
+OneDrive keeps your Documents. Versions before 1.1.0 kept your presets, the agents' presets and
+renders in `%USERPROFILE%\Documents\Zederia` instead, which is another folder once OneDrive keeps
+Documents. The first start of 1.1.0 (the plug-in, the Standalone or `zederia-mcp`) moves what
+that folder holds into this one. A file never replaces one of the same name here: a copy of it
+byte for byte is removed, and any other stays where it was for you to sort out.
 
 The Content folder preference moves `Documents\Zederia` elsewhere. Presets are JSON documents
 (`.zpreset`); a preset that uses a table you edited carries the table inside it, so it plays the
@@ -382,6 +397,7 @@ same on another computer.
 | Alt (on its own) | Play the clip player's clip from the playhead, or stop it, on the PLAY page |
 | Space while the clip plays | Stop the clip; the host does not get it, so its transport does not start |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y in the clip player's piano roll | Undo, redo; inside a host too, from a click in the piano roll (Zederia's undo, not the host's) |
 | Ctrl+V in FL Studio's piano roll | Paste the clip that Copy clip copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
@@ -417,7 +433,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Simple view | Hides the advanced controls; everything stays reachable from Full view and the command palette. |
 | Mod map | Draws every modulation connection on this page at once (Ctrl+M). |
 | Find | The command palette: any control, action or preset by name (Ctrl+K). |
-| Preferences | Theme, size, knob and wheel behaviour, frame rate, rendering, default author and content folder. |
+| Preferences | Text size, knob and wheel behaviour, frame rate, rendering, default author and content folder. |
 | Pitch | Bends the pitch; springs back when released. |
 | Mod | The modulation wheel (controller 1). |
 | Octave down | Moves the computer keys an octave down (Left arrow). |

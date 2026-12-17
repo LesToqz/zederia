@@ -19,12 +19,55 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
 #include <nlohmann/json.hpp>
 
 namespace {
 
 // Instances alive in this process: the drawings kept for the next editor go with the last one.
 std::atomic<int> liveInstances{0};
+
+// Versions before 1.1.0 kept your presets, the agents' presets and renders in
+// %USERPROFILE%\Documents\Zederia, which is not Windows' Documents folder once OneDrive keeps that,
+// while the installer's presets and the file dialogs were in Windows' Documents already. What the
+// earlier folder holds moves into the folder used now, once per process, and the settings that name
+// its files (the default preset, the recent presets) follow them. Not when the preferences name a
+// content folder of your own.
+void moveEarlierUserFiles(const std::string& userDir) {
+    static std::once_flag once;
+    std::call_once(once, [&userDir] {
+        Prefs& prefs = Prefs::get();
+        if (userDir.empty() || prefs.userFolder.isNotEmpty())
+            return;
+        std::filesystem::path from, to;
+        zed::UserFilesMove moved;
+        try { // a file system that throws never keeps the plug-in from opening: the files stay
+            from = zed::earlierUserPath();
+            to = std::filesystem::path(userDir);
+            moved = zed::moveUserFiles(from, to);
+        } catch (const std::exception&) {
+            return;
+        }
+        if (moved.moved + moved.duplicates == 0)
+            return;
+        const juce::File earlier(juce::String(from.wstring().c_str())), now(juce::String(to.wstring().c_str()));
+        const auto follow = [&](juce::String& path) {
+            if (!juce::File::isAbsolutePath(path) || !juce::File(path).isAChildOf(earlier))
+                return false;
+            const juce::File there = now.getChildFile(juce::File(path).getRelativePathFrom(earlier));
+            if (!there.existsAsFile())
+                return false;
+            path = there.getFullPathName();
+            return true;
+        };
+        bool changed = follow(prefs.defaultPreset);
+        for (auto& path : prefs.recent)
+            changed = follow(path) || changed;
+        if (changed)
+            prefs.save();
+    });
+}
 
 // Plug-in state in a host project (plan 5.6): a small header followed by the deflated payload.
 // Version 1: the patch JSON. Version 2: the patch JSON, a zero byte, then the instrument's own
@@ -147,6 +190,11 @@ ZederiaProcessor::ZederiaProcessor()
     // What the preset scans read is kept beside the settings, so a new session's LIBRARY page reads
     // only the presets that changed since the last one.
     zed::setPresetIndexFile(Prefs::file().getSiblingFile("PresetIndex.json").getFullPathName().toStdString());
+    // In a host or the Standalone (not in tests and tools, which make the processor themselves), the
+    // files of the folder versions before 1.1.0 used come into the one used now, before the default
+    // preset loads.
+    if (insideHost_ || wrapperType == wrapperType_Standalone)
+        moveEarlierUserFiles(library_.userDir());
     tableBuilder_ = std::make_unique<TableBuilder>(*this);
     session_ = std::make_unique<Session>(*this);
     session_->startWithDefault(); // yours, the factory's, or the built-in init sound

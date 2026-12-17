@@ -47,7 +47,6 @@ public:
     void refresh();
     std::function<void()> onClose;
     std::function<void()> onThemeChanged;
-    std::function<void(int percent)> onScale;
     std::function<void()> onLayout; // macro strip, help strip, simple view
 
 private:

@@ -853,7 +853,7 @@ void PianoKeys::draw(juce::Graphics& g) {
         // where the rows overlap). They are printed on the face, so they travel with it.
         auto label = face.withTop(face.getBottom() - 14.0f);
         if (n % 12 == 0) {
-            drawText(g, "C" + juce::String(n / 12 - 1), label, kTextSmall, kKeyLegend, juce::Justification::centred);
+            drawText(g, keyName(n), label, kTextSmall, kKeyLegend, juce::Justification::centred); // the host's names: C5 at 60 in FL Studio
             label = label.translated(0.0f, -13.0f);
         }
         for (const auto& l : lettersOf(n)) {
@@ -1016,9 +1016,11 @@ void KeyboardLayer::allNotesOff() {
 }
 
 void KeyboardLayer::refresh() {
-    octave_.setText("Oct " + juce::String(piano_.octave()));
+    // The octave by the host's note names, as the keys show it (Oct 4 for Z on note 48 in FL Studio).
+    const int c = (piano_.octave() + 1) * 12;
+    octave_.setText("Oct " + juce::String(octaveName(piano_.octave())));
     velocity_.setText("Vel " + juce::String(piano_.velocity()));
-    octave_.setTitle("Computer keys: Z plays C" + juce::String(piano_.octave()) + ", Q plays C" + juce::String(piano_.octave() + 1));
+    octave_.setTitle("Computer keys: Z plays " + keyName(c) + ", Q plays " + keyName(c + 12));
     velocity_.setTitle("Computer keys velocity " + juce::String(piano_.velocity()));
     piano_.repaint();
 }

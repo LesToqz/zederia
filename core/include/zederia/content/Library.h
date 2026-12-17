@@ -13,6 +13,7 @@
 #include "zederia/table/TableData.h"
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -20,10 +21,33 @@
 
 namespace zed {
 
+// Where the user's files go: Zederia inside the Documents folder as Windows' shell gives it, which is
+// OneDrive's Documents while OneDrive keeps that folder. It is the folder the installer copies the
+// factory presets into and file dialogs open in. Elsewhere $HOME/Documents/Zederia.
+std::filesystem::path standardUserPath();
+
+// Where versions before 1.1.0 kept them: %USERPROFILE%\Documents\Zederia, another folder than
+// standardUserPath() once OneDrive keeps Documents.
+std::filesystem::path earlierUserPath();
+
+// What moveUserFiles did.
+struct UserFilesMove {
+    int moved = 0;                 // files now in the new folder
+    int duplicates = 0;            // files the new folder already held byte for byte: removed from the old one
+    std::vector<std::string> kept; // files left in the old folder: another file holds their place, or they would not move
+};
+
+// Moves every file under `from` to the same place under `to`. A file never replaces one already in
+// `to`: a byte-for-byte copy of that file is removed from `from`, any other file stays where it is.
+// Links and junctions inside `from` are neither followed nor moved. Folders left empty in `from` are
+// removed, `from` too. Nothing happens when the two are one folder (through a junction, say) or one
+// is inside the other.
+UserFilesMove moveUserFiles(const std::filesystem::path& from, const std::filesystem::path& to);
+
 class ContentLibrary {
 public:
     // The usual folders (plan 5.6): the environment variable ZEDERIA_FACTORY when set, otherwise
-    // the machine-wide factory folder and its per-user fallback; user content under Documents.
+    // the machine-wide factory folder and its per-user fallback; user content in standardUserPath().
     static ContentLibrary standard();
 
     void setFactoryDir(std::string dir) { factory_ = std::move(dir); }

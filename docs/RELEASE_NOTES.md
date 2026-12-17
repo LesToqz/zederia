@@ -34,6 +34,9 @@ local bridge for AI agents. Please report what does not work.
   Ctrl+B duplicates the selection a bar on; full screen has **Copy notes** and **Paste notes**.
   Notes travel between slots and between the Zederias in one host. In a host the piano roll's
   keys work from a click in it; Space stays the host's, but for stopping a playing clip.
+- **Ctrl+Z in the piano roll inside FL Studio.** After a click in the clip player's piano roll,
+  Ctrl+Z undoes the note edit and Ctrl+Shift+Z or Ctrl+Y redoes it, as in the Standalone. FL
+  Studio took these keys for its own undo before, so the notes stayed as they were.
 - **The clip's length follows its notes.** Notes past the end make it longer, and when the last
   notes go it gets shorter again, but not below the length set in **Bars** (or brought by its MIDI
   file), so rests at the end of a loop stay.
@@ -51,6 +54,30 @@ local bridge for AI agents. Please report what does not work.
 - **Copy clip** puts the clip on the clipboard for **Paste clip** (another slot, another Zederia),
   and in FL Studio **Ctrl+V** in the piano roll pastes its notes while Zederia's window is open.
   The clipboard also holds the notes as a Standard MIDI File, FL's MIDI clipboard.
+- **Note names as FL Studio writes them.** Inside FL Studio, Zederia's piano rolls and keyboard
+  call middle C (MIDI note 60) C5, as FL Studio's piano roll does, so a C8 in Zederia is a C8 in
+  FL's piano roll after Copy to DAW, Copy clip or Drag to host. Zederia called middle C C4 before:
+  a C7 there came into FL as C8. It was always the same note (the same MIDI note, sounding the
+  same); only the names differed. In Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and
+  Logic Zederia names it C3 as they do by default; in the Standalone and other hosts, and for
+  agents, middle C stays C4.
+- **Your files in one folder.** The presets you save, the agents' presets and renders, and every
+  other file of yours now go to `Documents\Zederia` in Windows' Documents folder, which is
+  `OneDrive\Documents` while OneDrive keeps your Documents: the folder the installer copies the
+  factory presets to and the file dialogs open in. Until now they went to
+  `%USERPROFILE%\Documents\Zederia` (`C:\Users\<you>\Documents\Zederia`), another folder once
+  OneDrive keeps Documents. The first start of 1.1.0 (the plug-in, the Standalone or
+  `zederia-mcp`) moves what that folder holds into the one used now, and the default preset and
+  the recent presets follow; a file never replaces another of the same name there, and such a file
+  stays where it was.
+- **No Default size in the preferences.** A new window opens at 100 % (smaller when the screen
+  needs it), and each instance keeps the size you give it with the host's window corner or the
+  command palette's Size items.
+- **Menus stay open in FL Studio.** Inside FL Studio the dropdowns (Quality, the filter types, an
+  effect's mode or filter) and the right-click menus (an effect in the chain, a control) closed
+  as soon as they opened: Zederia handed the keyboard back to FL from under the open menu, which
+  closes it. It now waits until the menu or dialog has closed, and while one is open Up and Down
+  no longer switch the preset behind it.
 - While a clip plays, the piano roll redraws only a narrow strip around its playhead; nothing is
   redrawn while it is stopped.
 - A clip in a preset may carry `"min_bars"`, the length set for it. The parameters `clip.on`,

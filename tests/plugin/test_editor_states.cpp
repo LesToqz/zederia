@@ -1359,6 +1359,28 @@ TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes 
     ztest::pumpMessages();
     CHECK(rig.processor.clip(1).notes.size() == 8);
     CHECK(rig.processor.clip(1).notes.back().start >= 8.0);
+    // Ctrl+Z undoes the paste and Ctrl+Shift+Z or Ctrl+Y redoes it: inside a host these come from the
+    // keyboard hook too, so the host's own undo (FL Studio's) does not take them. A held Ctrl+Z steps
+    // on with each repeat, as in the Standalone.
+    const auto notesAfter = [&](int code, bool shift, bool repeat = false) {
+        CHECK(play.rollKey(code, true, shift, repeat));
+        ztest::pumpMessages();
+        return rig.processor.clip(1).notes.size();
+    };
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Z', true) == 8);
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Y', false) == 8);
+    CHECK(notesAfter('Z', false) == 4);
+    CHECK(notesAfter('Z', false, true) == 0); // held: the paste into this slot before it goes too
+    CHECK(notesAfter('Y', false) == 4);
+    // From the roll's own keyboard focus (the Standalone) the same.
+    CHECK(key('y', ctrl));
+    CHECK(rig.processor.clip(1).notes.size() == 8);
+    CHECK(key('z', ctrl));
+    CHECK(rig.processor.clip(1).notes.size() == 4);
+    CHECK(key('z', ctrl | juce::ModifierKeys::shiftModifier));
+    CHECK(rig.processor.clip(1).notes.size() == 8);
 #endif
 }
 
@@ -1463,3 +1485,165 @@ TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Co
     CHECK(std::memcmp(dropped.getData(), clipFile.data(), clipFile.size()) == 0);
 }
 #endif
+
+#ifdef _WIN32
+TEST_CASE("editor: inside FL Studio its dropdowns and right-click menus stay open", "[editor][focus][host][menu]") {
+    // In FL Studio the dropdowns (Quality, a filter's type, an effect's mode) and the right-click menu
+    // of an effect in the chain closed as they opened: FL gives a plug-in's window the keyboard when
+    // it is clicked, and the editor gave it straight back to FL, from under the open menu.
+    Rig rig(nullptr, false, true); // inside a host
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    rig.editor->addToDesktop(0, fl.pluginForm);
+    rig.editor->setVisible(true);
+    REQUIRE(rig.editor->getPeer() != nullptr);
+    const auto window = static_cast<HWND>(rig.editor->getPeer()->getNativeHandle());
+
+    // A click on `control` as FL delivers it, then what each of the editor's frames does inside a
+    // host: whether its menu is still open, over a window that kept the keyboard. (Checked before the
+    // message loop runs: JUCE's menus close themselves when another program is in front, as the tests
+    // run, whereas FL Studio is in front when its user clicks.)
+    const auto staysOpen = [&](juce::Component& control, juce::ModifierKeys mods) {
+        SetFocus(window); // FL gives a plug-in's window the keyboard when it is clicked
+        REQUIRE(GetFocus() == window);
+        const auto at = control.getLocalBounds().getCentre().toFloat();
+        control.mouseDown(mouse(control, at, mods));     // it opens its menu
+        rig.editor->mouseDown(mouse(control, at, mods)); // the editor hears the click
+        auto* menu = juce::Component::getCurrentlyModalComponent();
+        zui::giveKeysToHost(*rig.editor);
+        const bool open = menu != nullptr && juce::Component::getCurrentlyModalComponent() == menu && GetFocus() == window;
+        juce::PopupMenu::dismissAllActiveMenus();
+        ztest::pumpMessages();
+        CHECK(juce::Component::getCurrentlyModalComponent() == nullptr);
+        return open;
+    };
+
+    rig.editor->showPage(ZederiaEditor::Synth);
+    rig.frames(2);
+    auto* quality = visibleWithParam<zui::ChoiceBox>(*rig.editor, "global.quality");
+    REQUIRE(quality != nullptr);
+    CHECK(staysOpen(*quality, {}));
+    auto* filterType = visibleWithParam<zui::ChoiceBox>(*rig.editor, "filter1.type");
+    REQUIRE(filterType != nullptr);
+    CHECK(staysOpen(*filterType, {}));
+
+    // A Chorus in Lane A and a Reverb in Master: a right-click on each in the chain.
+    rig.editor->showPage(ZederiaEditor::Fx);
+    auto& fx = dynamic_cast<zui::FxPage&>(rig.editor->page(ZederiaEditor::Fx));
+    const auto typeOf = [](const char* id) {
+        const auto types = Registry::get().effectTypes();
+        for (std::size_t i = 0; i < types.size(); ++i)
+            if (types[i].id == id)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(fx.insertEffect(0, 0, typeOf("chorus")));
+    REQUIRE(fx.insertEffect(2, 0, typeOf("reverb")));
+    const auto rowOf = [&](const char* title) -> zui::Widget* {
+        rig.frames(2);
+        for (auto* w : all<zui::Widget>(fx))
+            if (w->getTitle().contains(title) && zui::visibleWithin(*w, rig.editor))
+                return w;
+        return nullptr;
+    };
+    fx.select(0, 0);
+    auto* chorusRow = rowOf("Lane A slot 1: Chorus");
+    REQUIRE(chorusRow != nullptr);
+    CHECK(staysOpen(*chorusRow, juce::ModifierKeys::rightButtonModifier));
+    fx.select(2, 0);
+    auto* reverbRow = rowOf("Master slot 1: Reverb");
+    REQUIRE(reverbRow != nullptr);
+    CHECK(staysOpen(*reverbRow, juce::ModifierKeys::rightButtonModifier));
+
+    // Every dropdown on every page (on FX with Lane A's Chorus shown, then the Master lane's Reverb),
+    // and the right-click menu of a knob on each page.
+    std::set<juce::Component*> tried;
+    int knobs = 0;
+    const auto sweep = [&](int page, const juce::String& where) {
+        rig.frames(2);
+        for (auto* c : all<zui::ChoiceBox>(*rig.editor)) {
+            if (tried.count(c) > 0 || !c->isEnabled() || !zui::visibleWithin(*c, rig.editor))
+                continue;
+            tried.insert(c);
+            INFO(where << ": " << c->getTitle());
+            CHECK(staysOpen(*c, {}));
+        }
+        for (auto* k : all<zui::Knob>(rig.editor->page(page)))
+            if (k->isEnabled() && zui::visibleWithin(*k, rig.editor)) {
+                INFO(where << ": right-click on " << k->getTitle());
+                CHECK(staysOpen(*k, juce::ModifierKeys::rightButtonModifier));
+                ++knobs;
+                break;
+            }
+    };
+    for (int page = 0; page < ZederiaEditor::NumPages; ++page) {
+        rig.editor->showPage(page);
+        if (page == ZederiaEditor::Fx)
+            fx.select(0, 0);
+        sweep(page, "page " + juce::String(page));
+    }
+    rig.editor->showPage(ZederiaEditor::Fx);
+    fx.select(2, 0);
+    sweep(ZederiaEditor::Fx, "FX, Master lane");
+    CHECK(tried.size() >= 12);
+    CHECK(knobs >= 4);
+
+    // With every menu closed, the keyboard is FL's again within a frame.
+    SetFocus(window);
+    ztest::pumpMessages();
+    CHECK(GetFocus() != window);
+    rig.editor->removeFromDesktop();
+}
+#endif
+
+TEST_CASE("editor: notes are named as the host names them, so a C8 here is a C8 in FL Studio's piano roll", "[editor][play][host]") {
+    // The report: a C7 in the clip player came into FL Studio's piano roll as C8 after Copy to DAW,
+    // Copy clip or Drag to host. It was the same note (MIDI 96); FL Studio calls middle C (note 60)
+    // C5 where Zederia called it C4.
+    struct Restore {
+        ~Restore() { zui::setMiddleCOctave(0); }
+    } restore;
+    CHECK(zui::middleCOctave() == 4); // the test program is no host: as the Standalone, agents and the analysis
+    CHECK(zui::keyName(60) == "C4");
+    CHECK(zui::keyName(96) == "C7");
+    zui::setMiddleCOctave(5); // FL Studio
+    CHECK(zui::keyName(60) == "C5");
+    CHECK(zui::keyName(96) == "C8");
+    CHECK(zui::keyName(106) == "A#8");
+    CHECK(zui::keyName(0) == "C0");
+    CHECK(zui::keyName(127) == "G10");
+    CHECK(zui::octaveName(3) == 4); // the computer keys' Z on note 48
+    zui::setMiddleCOctave(3); // Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One, Logic
+    CHECK(zui::keyName(60) == "C3");
+    CHECK(zui::keyName(0) == "C-2");
+    CHECK(zui::octaveName(3) == 2);
+    zui::setMiddleCOctave(7); // not a convention: the host's again
+    CHECK(zui::middleCOctave() == 4);
+
+    // Inside FL Studio the piano roll names the notes it adds, and the keyboard its octave, by FL's names.
+    zui::setMiddleCOctave(5);
+    Rig rig(nullptr, false, true);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.processor.session().setValue(idx("clip.slot"), 8); // an empty slot
+    rig.frames(2);
+    auto& roll = play.pianoRoll();
+    const juce::Point<float> spot(roll.getWidth() * 0.4f, roll.getHeight() * 0.35f);
+    roll.mouseDown(mouse(roll, spot));
+    roll.mouseUp(mouse(roll, spot));
+    REQUIRE(rig.processor.clip(7).notes.size() == 1);
+    const int key = rig.processor.clip(7).notes[0].key;
+    CHECK(rig.processor.session().history().undoLabel() == ("Add note " + zui::keyName(key)).toStdString());
+    CHECK(zui::keyName(key).endsWith(juce::String(key / 12))); // FL's octave: one above Zederia's own C4 = 60
+    rig.ctx().prefs.keysOctave = 3;
+    rig.editor->keyboardLayer().refresh();
+    zui::Widget* octave = nullptr;
+    for (auto* w : all<zui::Widget>(*rig.editor))
+        if (w->getTitle().startsWith("Computer keys: Z plays"))
+            octave = w;
+    REQUIRE(octave != nullptr);
+    CHECK(octave->getTitle() == "Computer keys: Z plays C4, Q plays C5");
+    auto* caption = dynamic_cast<zui::Caption*>(octave);
+    REQUIRE(caption != nullptr);
+    CHECK(caption->text() == "Oct 4");
+}

@@ -5,12 +5,14 @@
 #include "src/Transport.h"
 
 #include "zederia/Version.h"
+#include "zederia/content/Library.h"
 #include "zederia/link/Link.h"
 #include "zederia/params/Registry.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -84,6 +86,18 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "zederia-mcp: unknown option %s\n\n", a.c_str());
             usage();
             return 2;
+        }
+    }
+
+    // Versions before 1.1.0 kept your files in %USERPROFILE%\Documents\Zederia, which is not Windows'
+    // Documents folder once OneDrive keeps that: what is left there moves into the folder used now.
+    if (config.userDir.empty() && !listTools) {
+        try { // a file system that throws never keeps the server from starting: the files stay
+            const auto moved = zed::moveUserFiles(zed::earlierUserPath(), std::filesystem::path(zed::ContentLibrary::standard().userDir()));
+            if (moved.moved + moved.duplicates > 0)
+                std::fprintf(stderr, "zederia-mcp: moved %d files from the earlier Zederia folder into Documents\\Zederia (%d left there)\n",
+                             moved.moved, static_cast<int>(moved.kept.size()));
+        } catch (const std::exception&) {
         }
     }
 

@@ -59,6 +59,10 @@ add_library(zederia_core STATIC
 )
 target_include_directories(zederia_core PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(zederia_core PUBLIC nlohmann_json::nlohmann_json PRIVATE zederia_warnings)
+if(WIN32)
+    # The Documents folder as the shell has it (content/Library.cpp).
+    target_link_libraries(zederia_core PRIVATE shell32 ole32 uuid)
+endif()
 
 # The eight-lane oscillator kernel is the only code compiled for AVX2; it runs only after a
 # run-time check (dsp/Simd.h). The kernels must not fuse multiplies and adds, or the scalar,
