@@ -290,6 +290,12 @@ page stays in full screen for when you return.
   piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on the C
   keys, and the key you click or a note the clip plays goes down, as a key you play does there.
   **Snap** in the corner sets the note value notes snap to (1/1 to 1/32, triplets, or none).
+- Note names follow the host's piano roll, so a note keeps its name when it goes there: inside FL
+  Studio middle C (MIDI note 60) is **C5**, as in FL's piano roll, and a C8 here is a C8 there. In
+  Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and Logic (their default) it is C3; in
+  the Standalone and other hosts C4, as agents and the analysis name it. The keyboard under the
+  dock and its Oct number follow the same names. Only the names differ between hosts: the notes
+  themselves, and how they sound, are the same.
 - Editing (here and in the piano roll on the page): a click on empty space adds a note, as long
   as the last one you stretched, and dragging on places it; drag a note to move it, its right edge
   to stretch it. The right button removes the notes you click or drag over; a double-click on a
@@ -366,6 +372,13 @@ preset, Offline quality, the default author for saved presets, Content folder, a
 | Factory content (read-only) | `%PROGRAMDATA%\Zederia\Factory` |
 | Settings, agent permissions, what the library read of the preset folders (`PresetIndex.json`) | `%APPDATA%\Zederia` |
 | Agent link discovery files | `%LOCALAPPDATA%\Zederia\link` |
+
+`Documents` is Windows' Documents folder, the one Explorer shows: `OneDrive\Documents` while
+OneDrive keeps your Documents. Versions before 1.1.0 kept your presets, the agents' presets and
+renders in `%USERPROFILE%\Documents\Zederia` instead, which is another folder once OneDrive keeps
+Documents. The first start of 1.1.0 (the plug-in, the Standalone or `zederia-mcp`) moves what
+that folder holds into this one. A file never replaces one of the same name here: a copy of it
+byte for byte is removed, and any other stays where it was for you to sort out.
 
 The Content folder preference moves `Documents\Zederia` elsewhere. Presets are JSON documents
 (`.zpreset`); a preset that uses a table you edited carries the table inside it, so it plays the
