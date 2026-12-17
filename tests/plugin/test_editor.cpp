@@ -1080,6 +1080,10 @@ TEST_CASE("editor: larger text sizes keep every page free of clipped or truncate
     }
     REQUIRE(larger != nullptr);
     REQUIRE(smaller != nullptr);
+    // Since 1.1.0 there is no Default size: a new window opens at 100 % and each instance keeps its
+    // own size. The preferences have no row and no - or + for it.
+    for (auto* b : buttons)
+        CHECK_FALSE(b->getTitle().containsIgnoreCase("default size"));
     larger->onClick();
     CHECK(rig.ctx().prefs.textSize == 125);
     CHECK(zui::textScale() == Catch::Approx(1.25));

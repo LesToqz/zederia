@@ -105,7 +105,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     findButton_.onClick = [this] { showPalette(); };
     prefsButton_.setTitle("Preferences");
     prefsButton_.setTooltip("Preferences");
-    prefsButton_.setHelp("Preferences", "Theme, size, knob and wheel behaviour, frame rate, rendering, default author and content folder.");
+    prefsButton_.setHelp("Preferences", "Text size, knob and wheel behaviour, frame rate, rendering, default author and content folder.");
     prefsButton_.ghost = true;
     prefsButton_.onClick = [this] { showPrefs(); };
 
@@ -118,7 +118,6 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     palette_->onClose = [this] { palette_->setVisible(false); };
     prefs_->onClose = [this] { prefs_->setVisible(false); };
     prefs_->onThemeChanged = [this] { applyTheme(); };
-    prefs_->onScale = [this](int percent) { setScalePercent(percent); };
     prefs_->onLayout = [this] { applyLayout(); };
     history_->onClose = [this] { history_->setVisible(false); };
 
@@ -529,7 +528,7 @@ std::vector<CommandPalette::Entry> ZederiaEditor::paletteEntries() {
             play->setFullScreen(!play->fullScreen());
     });
     action("Simple view", "hide advanced controls", [this] { ctx_.prefs.simpleView = !ctx_.prefs.simpleView; Prefs::get().save(); applyLayout(); });
-    action("Preferences", "size, text size, behaviour", [this] { showPrefs(); });
+    action("Preferences", "text size, behaviour", [this] { showPrefs(); });
     action("All notes off", "stops every note and sound", [this] { keys_->allNotesOff(); });
     action("FX off", "bypass the whole rack", [this] { ctx_.session.setValue(idx("global.fx_off"), ctx_.processor.plainValue(idx("global.fx_off")) >= 0.5 ? 0.0 : 1.0); });
     for (const int s : {70, 100, 125, 150, 200, 300})
@@ -1212,7 +1211,7 @@ void ZederiaEditor::loadUiState() {
         }
     } catch (const std::exception&) {
     }
-    setScalePercent(percent > 0 ? percent : ctx_.prefs.defaultScale); // the resize limits may already have set a size
+    setScalePercent(percent > 0 ? percent : 100); // the resize limits may already have set a size
     fitPending_ = true; // once on a screen: never larger than the screen
     // Pages already made take their state now; the others when they are first shown (page()).
     for (auto& pending : pendingStates_)

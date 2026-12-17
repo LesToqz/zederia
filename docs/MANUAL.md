@@ -350,7 +350,7 @@ The menu at the left of the preset bar:
   folder (program changes then load its presets).
 - **Preferences...**, **Command palette**, **History**.
 
-The preferences: Default size and Text size (90 to 150 %), Knob drag (vertical or around),
+The preferences: Text size (90 to 150 %), Knob drag (vertical or around),
 Mouse wheel (scroll the page, change values, or fine changes), Double-click (reset or type),
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
@@ -420,7 +420,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Simple view | Hides the advanced controls; everything stays reachable from Full view and the command palette. |
 | Mod map | Draws every modulation connection on this page at once (Ctrl+M). |
 | Find | The command palette: any control, action or preset by name (Ctrl+K). |
-| Preferences | Theme, size, knob and wheel behaviour, frame rate, rendering, default author and content folder. |
+| Preferences | Text size, knob and wheel behaviour, frame rate, rendering, default author and content folder. |
 | Pitch | Bends the pitch; springs back when released. |
 | Mod | The modulation wheel (controller 1). |
 | Octave down | Moves the computer keys an octave down (Left arrow). |

@@ -11,7 +11,6 @@
 struct Prefs {
     // Interface
     juce::String theme = "Graphite"; // the only theme; kept for old settings files
-    int defaultScale = 100;      // percent of 1320 x 940, 70..300
     int textSize = 120;          // percent of the text sizes the layout was made for, 90..150 in steps of 5
     bool rotaryDrag = false;     // false: knobs follow vertical drags; true: they follow the angle around them
     int wheel = 1;               // 0 off, 1 normal, 2 fine

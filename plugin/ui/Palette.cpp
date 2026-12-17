@@ -133,22 +133,6 @@ PrefsPanel::PrefsPanel(Context& ctx) : ctx_(ctx) {
     addAndMakeVisible(close);
     Prefs& p = ctx_.prefs;
     const auto save = [] { Prefs::get().save(); };
-    addStepRow("Default size", "The size new editor windows open at, in percent of 1320 x 940. - and + step through the sizes.",
-               [&p] { return juce::String(p.defaultScale) + " %"; },
-               [this, &p, save](int direction) {
-                   static const int sizes[] = {70, 85, 100, 125, 150, 175, 200, 250, 300};
-                   int at = 0;
-                   for (int i = 0; i < 9; ++i)
-                       if (sizes[i] <= p.defaultScale)
-                           at = i;
-                   if (direction < 0 && sizes[at] == p.defaultScale)
-                       --at;
-                   else if (direction > 0)
-                       ++at;
-                   p.defaultScale = sizes[juce::jlimit(0, 8, at)];
-                   save();
-                   if (onScale) onScale(p.defaultScale);
-               });
     addStepRow("Text size", "How large labels, values and lists are drawn, independent of the window size, from 90 to 150 % in steps of 5. "
                             "Where a larger text has no room it stays as large as fits, never below 100 %.",
                [&p] { return juce::String(p.textSize) + " %" + (p.textSize == 120 ? juce::String("  (default)") : juce::String()); },

@@ -75,7 +75,8 @@ bool Prefs::load(const juce::File& from) {
                 out = juce::jlimit(low, high, static_cast<int>(doc[key].get<double>()));
         };
         text("theme", theme);
-        number("default_scale", defaultScale, 70, 300);
+        // "default_scale", the Default size the preferences had until 1.1.0, is no longer read: a new
+        // window opens at 100 % and each instance keeps the size it is given.
         flag("rotary_drag", rotaryDrag);
         number("wheel", wheel, 0, 2);
         // Settings from before the 120 % text default and the hidden help strip take those defaults once.
@@ -116,7 +117,6 @@ void Prefs::save() const {
     nlohmann::json doc = nlohmann::json::object();
     doc["format"] = "zederia.settings";
     doc["theme"] = theme.toStdString();
-    doc["default_scale"] = defaultScale;
     doc["rotary_drag"] = rotaryDrag;
     doc["wheel"] = wheel;
     doc["text_size"] = textSize;
