@@ -5,14 +5,14 @@
 <h1 align="center">Zederia</h1>
 
 <p align="center">
-  <b>Download</b>: <a href="https://github.com/LesToqz/zederia/releases/download/v1.0.2/ZederiaSetup-1.0.2.exe">ZederiaSetup-1.0.2.exe</a>
+  <b>Download</b>: <a href="https://github.com/LesToqz/zederia/releases/download/v1.1.0/ZederiaSetup-1.1.0.exe">ZederiaSetup-1.1.0.exe</a>
   &nbsp;|&nbsp;
   <b>Website</b>: <a href="https://lestoqz.github.io/zederia/">lestoqz.github.io/zederia</a>
   &nbsp;|&nbsp;
   <b>User manual</b>: <a href="docs/MANUAL.md">docs/MANUAL.md</a>
 </p>
 
-<p align="center">Zederia 1.0.2 · <a href="https://github.com/LesToqz/zederia/releases/tag/v1.0.2">Release notes</a> · <a href="https://github.com/LesToqz/zederia/releases">All versions</a></p>
+<p align="center">Zederia 1.1.0 · <a href="https://github.com/LesToqz/zederia/releases/tag/v1.1.0">Release notes</a> · <a href="https://github.com/LesToqz/zederia/releases">All versions</a></p>
 
 > [!WARNING]
 > **Not code-signed.** Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
@@ -32,7 +32,8 @@
 - Four envelopes, eight drawn LFOs, two random generators, eight macros and a 64-route
   modulation matrix: drag a source onto any control.
 - Three effect lanes of up to eight effects each, from thirteen effects.
-- An arpeggiator with a step lane, chord memory, scale lock, strum and a clip player.
+- An arpeggiator with a step lane, chord memory, scale lock, strum, and a clip player with a
+  full-screen piano roll and Copy to DAW (straight into FL Studio's piano roll).
 - A wavetable workshop: draw, import audio or images, process, morph, sort and resynthesize.
 - Factory content: 184 presets, 62 wavetables, 21 textures, 24 LFO shapes, 16 clips and 20
   effect rack presets.

@@ -48,20 +48,20 @@
         <div class="card release">
           <img class="release-icon" src="assets/img/mark.svg" alt="" width="72" height="72">
           <div>
-            <h2>Zederia <span data-release="version">1.0.2</span></h2>
-            <p class="sub"><span>Released <span data-release="date">14 December 2026</span></span><span>Windows 10 and 11, 64-bit</span><span><span data-release="file">ZederiaSetup-1.0.2.exe</span>, <span data-release="size">34 MB</span></span></p>
+            <h2>Zederia <span data-release="version">1.1.0</span></h2>
+            <p class="sub"><span>Released <span data-release="date">17 December 2026</span></span><span>Windows 10 and 11, 64-bit</span><span><span data-release="file">ZederiaSetup-1.1.0.exe</span>, <span data-release="size">34 MB</span></span></p>
           </div>
           <div class="actions">
-            <a class="btn btn-primary" data-release="url" data-attr="href" href="https://github.com/LesToqz/zederia/releases/download/v1.0.2/ZederiaSetup-1.0.2.exe">
+            <a class="btn btn-primary" data-release="url" data-attr="href" href="https://github.com/LesToqz/zederia/releases/download/v1.1.0/ZederiaSetup-1.1.0.exe">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
               Download installer
             </a>
-            <a class="btn btn-ghost" data-release="notes" data-attr="href" href="https://github.com/LesToqz/zederia/releases/tag/v1.0.2">Release notes</a>
+            <a class="btn btn-ghost" data-release="notes" data-attr="href" href="https://github.com/LesToqz/zederia/releases/tag/v1.1.0">Release notes</a>
           </div>
           <p class="warn" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><strong>Not code-signed.</strong> Windows may say “Windows protected your PC”: click <em>More info</em>, then <em>Run anyway</em>. <a href="#not-signed">Learn more</a></span></p>
           <div class="checksum">
             <span class="label">SHA-256</span>
-            <code id="sha256" data-release="sha256">aaeddd4460187df6b682623aea17b335bab4627b24f0c07d495b8fc3be6f14b7</code>
+            <code id="sha256" data-release="sha256">ee5edd4348bebf216442d9709d2fa0d81e3ae71f57b57b38271ad48e2dbd7ab3</code>
             <button class="copy" type="button" data-copy="sha256"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy</span></button>
           </div>
         </div>
@@ -78,7 +78,7 @@
             <li><strong>Allow the administrator prompt.</strong> Windows asks once. Then choose the parts: VST3, CLAP, Standalone and agent tools; the factory content is always installed.</li>
             <li><strong>Open your host.</strong> Let it scan for plug-ins. In FL Studio: <em>ADD › Refresh plugin list (fast scan)</em>.</li>
           </ol>
-          <div class="note"><strong>Check the file first.</strong> In PowerShell, <code>Get-FileHash .\<span data-release="file">ZederiaSetup-1.0.2.exe</span></code> must print the SHA-256 above. If <em>Smart App Control</em> is on in Windows 11, it blocks unsigned installers and offers no Run anyway.</div>
+          <div class="note"><strong>Check the file first.</strong> In PowerShell, <code>Get-FileHash .\<span data-release="file">ZederiaSetup-1.1.0.exe</span></code> must print the SHA-256 above. If <em>Smart App Control</em> is on in Windows 11, it blocks unsigned installers and offers no Run anyway.</div>
         </div>
 
         <div class="card block">
@@ -90,7 +90,7 @@
               <tr><th scope="row">Standalone, agent tools, manual</th><td><code>C:\Program Files\Zederia</code></td></tr>
               <tr><th scope="row">Factory content</th><td><code>%PROGRAMDATA%\Zederia\Factory</code></td></tr>
               <tr><th scope="row">Factory presets, to browse</th><td><code>Documents\Zederia\Presets</code></td></tr>
-              <tr><th scope="row">Your presets and files</th><td><code>Documents\Zederia</code></td></tr>
+              <tr><th scope="row">Your presets and files</th><td><code>Documents\Zederia</code> (<code>OneDrive\Documents</code> while OneDrive keeps your Documents)</td></tr>
             </tbody>
           </table>
           <p class="caption">Hosts find the plug-ins in these standard folders, with no extra search folder to add.</p>
@@ -116,7 +116,7 @@
           </div>
           <div class="card block">
             <h3>How to continue</h3>
-            <p>Click <em>More info</em>, check that the app is <code data-release="file">ZederiaSetup-1.0.2.exe</code>, then click <em>Run anyway</em>. If Smart App Control is on in Windows 11, there is no Run anyway: it blocks every unsigned installer.</p>
+            <p>Click <em>More info</em>, check that the app is <code data-release="file">ZederiaSetup-1.1.0.exe</code>, then click <em>Run anyway</em>. If Smart App Control is on in Windows 11, there is no Run anyway: it blocks every unsigned installer.</p>
           </div>
           <div class="card block">
             <h3>How to check the file yourself</h3>
