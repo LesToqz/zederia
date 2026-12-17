@@ -2,6 +2,8 @@
 
 #include "HostKeys.h"
 
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <typeinfo>
@@ -2244,6 +2246,48 @@ juce::Rectangle<float> drawBlackKey(juce::Graphics& g, juce::Rectangle<float> k,
     g.fillRoundedRectangle(cap.reduced(2.5f, 0.0f).withTrimmedBottom(cap.getHeight() * (down ? 0.3f : 0.18f)).withTrimmedTop(1.0f).withWidth(1.5f), 0.75f);
     return cap;
 }
+
+namespace {
+
+std::atomic<int> chosenMiddleC{0}; // tests only; 0: the host's
+
+// Each host's default: FL Studio's piano roll says C5 for note 60, the Yamaha-style hosts C3.
+int hostMiddleC() {
+    static const int octave = [] {
+        const juce::PluginHostType host;
+        if (host.isFruityLoops())
+            return 5;
+        if (host.isAbletonLive() || host.isBitwigStudio() || host.isCubase() || host.isNuendo() || host.isStudioOne() ||
+            host.isFenderStudioPro() || host.isLogic() || host.isGarageBand() || host.isMainStage())
+            return 3;
+        return 4;
+    }();
+    return octave;
+}
+
+} // namespace
+
+int middleCOctave() {
+    const int chosen = chosenMiddleC.load(std::memory_order_relaxed);
+    return chosen != 0 ? chosen : hostMiddleC();
+}
+
+void setMiddleCOctave(int octave) { chosenMiddleC.store(octave >= 3 && octave <= 5 ? octave : 0, std::memory_order_relaxed); }
+
+const juce::String& keyName(int key) {
+    // Every name in all three conventions, made once.
+    static const auto names = [] {
+        static const char* const pitch[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+        std::array<std::array<juce::String, 128>, 3> n;
+        for (int middleC = 3; middleC <= 5; ++middleC)
+            for (int k = 0; k < 128; ++k)
+                n[static_cast<std::size_t>(middleC - 3)][static_cast<std::size_t>(k)] = juce::String(pitch[k % 12]) + juce::String(k / 12 - 5 + middleC);
+        return n;
+    }();
+    return names[static_cast<std::size_t>(middleCOctave() - 3)][static_cast<std::size_t>(juce::jlimit(0, 127, key))];
+}
+
+int octaveName(int octave) { return octave + middleCOctave() - 4; }
 
 void drawWell(juce::Graphics& g, juce::Rectangle<float> area) {
     const Theme& t = theme();

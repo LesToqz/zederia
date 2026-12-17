@@ -1595,3 +1595,55 @@ TEST_CASE("editor: inside FL Studio its dropdowns and right-click menus stay ope
     rig.editor->removeFromDesktop();
 }
 #endif
+
+TEST_CASE("editor: notes are named as the host names them, so a C8 here is a C8 in FL Studio's piano roll", "[editor][play][host]") {
+    // The report: a C7 in the clip player came into FL Studio's piano roll as C8 after Copy to DAW,
+    // Copy clip or Drag to host. It was the same note (MIDI 96); FL Studio calls middle C (note 60)
+    // C5 where Zederia called it C4.
+    struct Restore {
+        ~Restore() { zui::setMiddleCOctave(0); }
+    } restore;
+    CHECK(zui::middleCOctave() == 4); // the test program is no host: as the Standalone, agents and the analysis
+    CHECK(zui::keyName(60) == "C4");
+    CHECK(zui::keyName(96) == "C7");
+    zui::setMiddleCOctave(5); // FL Studio
+    CHECK(zui::keyName(60) == "C5");
+    CHECK(zui::keyName(96) == "C8");
+    CHECK(zui::keyName(106) == "A#8");
+    CHECK(zui::keyName(0) == "C0");
+    CHECK(zui::keyName(127) == "G10");
+    CHECK(zui::octaveName(3) == 4); // the computer keys' Z on note 48
+    zui::setMiddleCOctave(3); // Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One, Logic
+    CHECK(zui::keyName(60) == "C3");
+    CHECK(zui::keyName(0) == "C-2");
+    CHECK(zui::octaveName(3) == 2);
+    zui::setMiddleCOctave(7); // not a convention: the host's again
+    CHECK(zui::middleCOctave() == 4);
+
+    // Inside FL Studio the piano roll names the notes it adds, and the keyboard its octave, by FL's names.
+    zui::setMiddleCOctave(5);
+    Rig rig(nullptr, false, true);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.processor.session().setValue(idx("clip.slot"), 8); // an empty slot
+    rig.frames(2);
+    auto& roll = play.pianoRoll();
+    const juce::Point<float> spot(roll.getWidth() * 0.4f, roll.getHeight() * 0.35f);
+    roll.mouseDown(mouse(roll, spot));
+    roll.mouseUp(mouse(roll, spot));
+    REQUIRE(rig.processor.clip(7).notes.size() == 1);
+    const int key = rig.processor.clip(7).notes[0].key;
+    CHECK(rig.processor.session().history().undoLabel() == ("Add note " + zui::keyName(key)).toStdString());
+    CHECK(zui::keyName(key).endsWith(juce::String(key / 12))); // FL's octave: one above Zederia's own C4 = 60
+    rig.ctx().prefs.keysOctave = 3;
+    rig.editor->keyboardLayer().refresh();
+    zui::Widget* octave = nullptr;
+    for (auto* w : all<zui::Widget>(*rig.editor))
+        if (w->getTitle().startsWith("Computer keys: Z plays"))
+            octave = w;
+    REQUIRE(octave != nullptr);
+    CHECK(octave->getTitle() == "Computer keys: Z plays C4, Q plays C5");
+    auto* caption = dynamic_cast<zui::Caption*>(octave);
+    REQUIRE(caption != nullptr);
+    CHECK(caption->text() == "Oct 4");
+}

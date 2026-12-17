@@ -26,16 +26,8 @@ bool isBlackKey(int key) {
     return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 
-// "C4", made once per key.
-const juce::String& keyName(int key) {
-    static const std::array<juce::String, 128> names = [] {
-        std::array<juce::String, 128> n;
-        for (int k = 0; k < 128; ++k)
-            n[static_cast<std::size_t>(k)] = str(zed::noteName(k));
-        return n;
-    }();
-    return names[static_cast<std::size_t>(juce::jlimit(0, 127, key))];
-}
+// Note names (keyName, in Widgets) are the host's: middle C is C5 inside FL Studio, so a note keeps
+// its name when the clip goes to FL's piano roll.
 
 // A whole number without decimals, others with up to two: "140", "92.5".
 juce::String numberText(double v) {
