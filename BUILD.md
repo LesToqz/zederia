@@ -287,6 +287,78 @@ Done when: the content check passes for every preset; all tests, benchmarks and 
 
 ---
 
+## Publishing a release
+
+Every copy of Zederia from 1.1.1 on asks GitHub once a day for the latest release and shows an
+update icon when that is newer (`plugin/Updater.h`). There is no server of our own: publishing the
+release is what offers it. The plug-in offers a release only when all of this is true, and says
+nothing when it is not:
+
+- it is published, neither a draft nor a pre-release, and GitHub marks it as the latest;
+- its tag is `v<version>`, a higher number than the version that asks, with no suffix;
+- it has the installer as a file named exactly `ZederiaSetup-<version>.exe`, and GitHub's API gives
+  that file's size and SHA-256 (GitHub works both out when the file is uploaded).
+
+1. **Version.** In `CMakeLists.txt` set `project(Zederia VERSION <version> ...)`, higher than every
+   version before, and leave `ZED_VERSION_SUFFIX` empty.
+2. **Documents**, before the installer is made, because it carries them: `docs/RELEASE_NOTES.md`
+   (title, changes, the installer's name, the tag), the download links and the version in
+   `README.md`, and `docs/MANUAL.md` where it changed.
+3. **Test and build.** `scripts\test.ps1`, then the installer and its SHA-256:
+
+   ```powershell
+   scripts\package.ps1
+   Get-FileHash build\package\ZederiaSetup-<version>.exe
+   ```
+
+   Install it over the version before and try it in a host. Write the size, the SHA-256 and what
+   was checked in `docs/STATUS.md`.
+4. **Merge and tag.** Push only the tag for now: the README on `master` links to a file that does
+   not exist yet.
+
+   ```powershell
+   git checkout master
+   git merge --no-ff <branch>
+   git tag -a v<version> -m "Zederia <version>"
+   git push origin v<version>
+   ```
+
+5. **Draft the release** with the installer. Its text is a short form of the release notes, as for
+   the releases before; "What's new" in the plug-in opens this page.
+
+   ```powershell
+   gh release create v<version> build\package\ZederiaSetup-<version>.exe --repo LesToqz/zederia --verify-tag --draft --title "Zederia <version>" --notes-file <text>.md
+   ```
+
+6. **Publish it** as the latest release:
+
+   ```powershell
+   gh release edit v<version> --repo LesToqz/zederia --draft=false --prerelease=false --latest
+   ```
+
+7. **Check what the plug-in sees.** This must print the tag, `false`, `false`, the installer's name,
+   its size, and `sha256:` with the hash from step 3. While the hash is missing or another one,
+   nobody can update.
+
+   ```powershell
+   gh api repos/LesToqz/zederia/releases/latest --jq '.tag_name, .draft, .prerelease, (.assets[] | .name, .size, .digest)'
+   ```
+
+   Then open the version before: its icon appears within a day of its last check. To see it at once,
+   set `last_update_check` to `0` in `%APPDATA%\Zederia\settings.json` and open Zederia's window
+   again.
+8. **Push `master`.** The website shows the latest release by itself, but its pages also hold the
+   version, links, date, size and SHA-256 of one for readers without scripts: put the new ones in
+   `website/*.html` first. A push that changes `website/` publishes the website too.
+
+**Taking a release back:** `gh release edit v<version> --repo LesToqz/zederia --prerelease` makes the
+release before it the latest again, and the icon goes away with the next daily check. Whoever has
+installed it keeps it until there is a higher version, so publish the correction under a new number.
+Never put another installer under a published version: whoever runs that version is not offered it
+again.
+
+---
+
 ## Helper prompts
 
 ### Resume (same effort as the interrupted milestone)

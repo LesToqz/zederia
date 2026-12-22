@@ -137,6 +137,8 @@ The processor holds a `ContentLibrary` (factory folder, user folder). Applying a
 
 For the interface the processor also offers: `snapshot()` and `restore()` (a whole patch out and back in; `restore` applies only what differs, so an undo step costs what it changed), `loadPresetPatch` (honours locks), `setTableLive` (the workshop's table, built by `TableBuilder`, a worker thread that drops a build overtaken by a newer stroke and reports the latency), live setters for shapes, curves, patterns, clips and chords that skip the patch round trip while a pointer moves, preset audition through `rt::Handoff`, a ring of the output for the spectrum display, and the CPU meter.
 
+**In-app updates** (`plugin/Updater.*`) need no server: they read this repository's GitHub releases. One `Updater` serves every instance in a process and goes with the last one. Only a plug-in in a host and the Standalone have one, so tests, the command-line tool and pluginval never use the network. When a window opens and a day has passed since the last check (`update_check`, `last_update_check` and `update_found` in the settings file, which every process shares), the updater's thread asks `api.github.com` for the latest release. That is offered when its number is higher than `zed::kVersion`, it is neither a draft nor a pre-release, and it has a `ZederiaSetup-<version>.exe` at the repository's own address with a size and a SHA-256; anything else, an error or no connection changes nothing. The top bar then shows an icon (`TopBar::update`), and its popup (`UpdatePanel`) follows the updater's steps: the download into `%LOCALAPPDATA%\Zederia\updates`, what to save and close, and the start of the installer. Requests go through Windows' own internet functions (`juce::URL` without curl); redirects are followed one by one, over HTTPS only, and a download that finds nobody at an address is tried once more, because Windows then takes another address of that host. A file whose size or SHA-256 is not the release's is deleted. Before the installer starts, the file is opened so that nothing can change or replace it, and checked once more. It stays open until the installer ends, since the installer starts itself a second time as the administrator. The thread waits for that end, because only the installer hears the answer to Windows' administrator prompt: closed before it was done, it is offered again. Closing the last instance cancels a transfer or that wait and joins the thread. `tests/plugin/test_updater.cpp` runs all of it on canned answers; the steps that publish a release are in `BUILD.md`.
+
 ## The interface
 
 ```
@@ -144,7 +146,7 @@ For the interface the processor also offers: `snapshot()` and `restore()` (a who
         ▲               History · A/B · locks · variation · presets · module and shape clipboard
         │ snapshot / restore / setValue gestures
  ZederiaEditor ── Root (1320 x 820, one transform for 70 to 300 %) ── TopBar, TabStrip, pages, MacroStrip, HelpStrip
-        │                                                            overlays: hover list, mod map, palette, preferences, history
+        │                                                            overlays: hover list, mod map, palette, preferences, history, updates
         └── frame clock (15 / 30 / 60 per second): Context::refresh, then Widget::tick on what is showing, repaint what changed
 ```
 
@@ -154,7 +156,7 @@ For the interface the processor also offers: `snapshot()` and `restore()` (a who
 - **Component kit** (`plugin/ui/Widgets.*`, `CurveEditor.*`, `Displays.*`). Every control is a `ParamWidget` bound to one registry parameter: gestures through the session, typed values with units, modulation arcs and the live value, drop target for source chips, Alt-drag depth, the right-click menu, keyboard and screen-reader access. One curve editor serves LFO shapes, multi-segment envelopes, warp curves, Drive's curves and route curves. Displays read what the engine reports and cache their still parts as images.
 - **Frame clock.** One timer at the preferred rate. Each frame refreshes the route list, then calls `tick()` on each showing widget; a widget returns whether it changed and `dirtyArea()` says which part (a knob whose live marker moved repaints its ring, the 3D table view the band its lit line crossed). When the window is hidden the clock drops to a slow check and nothing animates.
 - **Themes** (`plugin/themes/*.json`). Token files (colours, radii, glow, text sizes) compiled in; more can be dropped into `Documents/Zederia/Themes`. A test checks text contrast and the colours that carry meaning in every theme.
-- **Preferences** (`plugin/Prefs.*`). One settings file per user (`%APPDATA%\Zederia\settings.json`), shared by every instance: theme, default scale, knob and wheel behaviour, tooltips, help strip, macro strip, Simple view, frame rate, graphics card, author, user folder, default preset, MPE default, recent files.
+- **Preferences** (`plugin/Prefs.*`). One settings file per user (`%APPDATA%\Zederia\settings.json`), shared by every instance: theme, default scale, knob and wheel behaviour, tooltips, help strip, macro strip, Simple view, frame rate, graphics card, author, user folder, default preset, MPE default, recent files, the update check and what it found.
 - **Snapshots and checks** (`plugin/ui/Audit.*`, `zederia-cli ui-snapshot`). Any page painted offscreen at any scale and theme, in software and without a window, then checked: clipped, overlapping, unlabeled, zero-size or cramped controls, truncated or too small text, and theme contrast. The editor tests run the checks on every page at 100, 150 and 200 % and write the images to `build/<preset>/snapshots`.
 
 ## The agent bridge
@@ -189,6 +191,7 @@ For the interface the processor also offers: `snapshot()` and `restore()` (a who
 | Message | Interface, the editing session, patch load and save, host notifications | Block on the audio thread |
 | Workers (from milestone 2) | Table builds (the workshop's `TableBuilder`), imports, analysis, offline renders | Touch live engine state directly |
 | Link | Pipe I/O for agent requests: checks the token and queues each request for the message thread | Apply edits directly |
+| Updater (one per process, made for its first job) | Asks GitHub for the latest release, downloads the installer, checks it, starts it and waits for its end | Touch the engine, the interface or the preferences (a check's result goes to the message thread); keep the last instance from closing |
 
 How the rules are kept:
 
