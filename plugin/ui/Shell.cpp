@@ -537,14 +537,19 @@ void UpdatePanel::describe() {
         break;
     case Step::Starting:
         heading_ = "Starting the installer";
-        text_ = "Windows asks whether it may make changes to this computer.";
+        text_ = "It is checked once more first.";
         button = "Start installer";
         break;
-    case Step::Started:
+    case Step::Started: // also while Windows still asks, which only the installer hears of
         heading_ = "The installer is open";
-        text_ = juce::String(host ? "Close your DAW now, then go on in the installer. " : "Close Zederia now, then go on in the installer. ") + version +
+        text_ = "Allow it when Windows asks, close " + juce::String(host ? "your DAW" : "Zederia") + ", then go on in the installer. " + version +
                 " is there when you open it again.";
-        button = "Start it again";
+        button = "Start installer";
+        break;
+    case Step::Installed:
+        heading_ = version + " is installed";
+        text_ = "Close " + juce::String(host ? "your DAW" : "Zederia") + " and open it again to use it.";
+        button = "Close";
         break;
     case Step::Failed:
         heading_ = "Zederia was not updated";
@@ -555,7 +560,7 @@ void UpdatePanel::describe() {
     setDescription(heading_ + ". " + text_); // the text is drawn: this is how a screen reader gets it
     action.accentStyle = status_.step == Step::Offer || status_.step == Step::Ready || status_.step == Step::Failed;
     action.setText(button);
-    action.setEnabledState(status_.step != Step::Starting);
+    action.setEnabledState(status_.step != Step::Starting && status_.step != Step::Started);
     repaint();
 }
 
@@ -570,9 +575,13 @@ void UpdatePanel::act() {
         if (juce::Time::getMillisecondCounterHiRes() - changedAt_ > 500.0) // not the second half of a double-click on Update now
             updater->cancelDownload();
         break;
-    case Step::Ready:
-    case Step::Started: updater->startInstaller(getWindowHandle()); break;
-    case Step::Starting: break;
+    case Step::Ready: updater->startInstaller(getWindowHandle()); break;
+    case Step::Installed:
+        if (onClose)
+            onClose();
+        break;
+    case Step::Starting:
+    case Step::Started: break;
     }
 }
 

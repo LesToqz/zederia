@@ -17,10 +17,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using J = nlohmann::json;
@@ -80,6 +82,7 @@ public:
         juce::String location;
     };
     std::map<juce::String, Page> pages;
+    std::map<juce::String, int> misses; // so many requests to this address find nobody there first
     std::vector<juce::String> asked;
     juce::String stalls; // this address sends its body and then nothing more, until cancel()
 
@@ -90,6 +93,8 @@ public:
                 return {};
             cancelled_ = false;
             asked.push_back(url);
+            if (auto left = misses.find(url); left != misses.end() && left->second-- > 0)
+                return {};
         }
         const auto page = pages.find(url);
         if (page == pages.end())
@@ -129,8 +134,11 @@ struct Rig {
     juce::File folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_updates_" + juce::Uuid().toString());
     juce::File downloads = folder.getChildFile("updates");
     juce::int64 now = 1'800'000'000'000;
+    // The installer: it opens, stays open while `stays` is true, and then ends as `ends` says.
     std::vector<juce::File> launched;
-    std::function<Updater::Launch(const juce::File&)> onLaunch = [](const juce::File&) { return Updater::Launch::Started; };
+    std::function<void()> beforeItOpens = [] {};
+    std::atomic<bool> stays = false;
+    std::atomic<Updater::Launch> ends = Updater::Launch::Done;
     FakeNetwork* network = nullptr;
     std::shared_ptr<Updater> updater;
 
@@ -155,9 +163,14 @@ struct Rig {
         network = fake.get();
         Updater::Setup setup;
         setup.network = std::move(fake);
-        setup.launch = [this](const juce::File& file, void*) {
+        setup.launch = [this](const juce::File& file, void*, const Updater::Stop& stop, const std::function<void()>& opened) {
             launched.push_back(file);
-            return onLaunch(file);
+            beforeItOpens();
+            if (ends != Updater::Launch::Failed)
+                opened();
+            while (stays && !stop)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return ends.load();
         };
         setup.now = [this] { return now; };
         setup.folder = downloads;
@@ -175,6 +188,19 @@ struct Rig {
     }
     Updater::Status install() {
         updater->startInstaller(nullptr);
+        updater->finish();
+        return updater->status();
+    }
+    // After startInstaller(), with `stays`.
+    void waitUntilOpen() const {
+        const auto until = std::chrono::steady_clock::now() + kPatience;
+        while (updater->status().step == Step::Starting && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(updater->status().step == Step::Started);
+    }
+    Updater::Status closeInstaller(Updater::Launch how) {
+        ends = how;
+        stays = false;
         updater->finish();
         return updater->status();
     }
@@ -421,18 +447,34 @@ TEST_CASE("updates: the installer is downloaded, checked, and started only when 
     CHECK(rig.filesLeft() == 1);
     CHECK(file.getSize() == static_cast<juce::int64>(kInstaller.size()));
     CHECK(rig.launched.empty());
-    // "No" at Windows' prompt: it can be started again. While it starts, nobody can swap the file.
-    rig.onLaunch = [&](const juce::File& f) {
-        CHECK_FALSE(f.replaceWithText("something else"));
-        CHECK_FALSE(f.deleteFile());
-        return Updater::Launch::Refused;
-    };
-    const auto refused = rig.install();
-    CHECK(refused.step == Step::Ready);
-    CHECK(refused.problem.isNotEmpty());
-    rig.onLaunch = [](const juce::File&) { return Updater::Launch::Started; };
-    CHECK(rig.install().step == Step::Started);
+    // While it is open nobody can swap the file, which it starts a second time as the administrator.
+    rig.stays = true;
+    rig.updater->startInstaller(nullptr);
+    rig.waitUntilOpen();
+    CHECK_FALSE(file.replaceWithText("something else"));
+    CHECK_FALSE(file.deleteFile());
+    CHECK_FALSE(file.moveFileTo(rig.downloads.getChildFile("elsewhere.exe")));
+    rig.updater->startInstaller(nullptr); // it is open already
+    rig.updater->download();
+    CHECK(rig.updater->status().step == Step::Started);
+    // "No" at Windows' prompt, or Cancel in the installer: it can be started again.
+    const auto closed = rig.closeInstaller(Updater::Launch::Closed);
+    CHECK(closed.step == Step::Ready);
+    CHECK(closed.version == "1.1.2");
+    CHECK(closed.problem.isNotEmpty());
+    CHECK(rig.launched == std::vector<juce::File>{file});
+    rig.ends = Updater::Launch::Done;
+    const auto installed = rig.install();
+    CHECK(installed.step == Step::Installed);
+    CHECK(installed.version == "1.1.2");
     CHECK(rig.launched == std::vector<juce::File>{file, file});
+    CHECK(rig.updater->offered() == "1.1.2"); // until it runs
+    // Windows cannot start it at all.
+    CHECK(rig.download().step == Step::Ready);
+    rig.ends = Updater::Launch::Failed;
+    const auto failed = rig.install();
+    CHECK(failed.step == Step::Failed);
+    CHECK(failed.problem.isNotEmpty());
     // The next session has it already: nothing is downloaded twice.
     rig.start("1.1.1");
     rig.network->pages[kApi].body = release().dump();
@@ -573,6 +615,38 @@ TEST_CASE("updates: a download can be cancelled, and never holds up the last ins
         rig.updater.reset();
         CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(2));
         CHECK(rig.filesLeft() == 0);
+    }
+}
+
+TEST_CASE("updates: the last instance closes while the installer is open, as it should", "[updates]") {
+    Rig rig;
+    REQUIRE(rig.download().step == Step::Ready);
+    rig.stays = true;
+    rig.updater->startInstaller(nullptr);
+    rig.waitUntilOpen();
+    const auto before = std::chrono::steady_clock::now();
+    rig.updater.reset();
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(2));
+    CHECK(rig.filesLeft() == 1); // the installer still needs it
+    CHECK(rig.downloads.getChildFile("ZederiaSetup-1.1.2.exe").deleteFile()); // but nobody here holds it any more
+}
+
+TEST_CASE("updates: a download that finds nobody at one address is tried once more", "[updates]") {
+    Rig rig;
+    for (const juce::String& address : {kFile, kStore}) {
+        INFO(address);
+        rig.downloads.deleteRecursively();
+        rig.network->misses[address] = 1;
+        CHECK(rig.download().step == Step::Ready);
+        rig.downloads.deleteRecursively();
+        rig.network->misses[address] = 2;
+        rig.network->asked.clear();
+        const auto status = rig.download();
+        CHECK(status.step == Step::Failed);
+        CHECK(status.problem.contains("did not finish"));
+        CHECK(std::count(rig.network->asked.begin(), rig.network->asked.end(), address) == 2);
+        CHECK(rig.filesLeft() == 0);
+        rig.network->misses.clear();
     }
 }
 
@@ -876,21 +950,34 @@ TEST_CASE("updates: the popup leads from the offer to the installer, one step at
     CHECK(rig.launched.empty()); // nothing starts by itself
     window.snapshot("ready");
 
-    // "No" at Windows' prompt, then "Yes".
-    rig.onLaunch = [](const juce::File&) { return Updater::Launch::Refused; };
+    // Open, and closed with "No" at Windows' prompt or with Cancel.
+    rig.stays = true;
     popup.action.onClick();
-    window.settle(rig);
-    CHECK(rig.launched.size() == 1);
+    rig.waitUntilOpen();
+    window.editor->tickFrame();
+    CHECK(popup.heading() == "The installer is open");
+    CHECK(popup.text().contains("close your DAW"));
+    CHECK_FALSE(popup.action.isEnabled()); // one is enough
+    window.snapshot("started");
+    rig.closeInstaller(Updater::Launch::Closed);
+    window.editor->tickFrame();
+    CHECK(popup.heading() == "Zederia 1.1.2 is ready to install");
+    CHECK(popup.text().contains("closed before it was done"));
     CHECK(popup.action.text() == "Start installer");
-    CHECK(popup.text().contains("nothing was installed"));
-    window.snapshot("refused");
-    rig.onLaunch = [](const juce::File&) { return Updater::Launch::Started; };
+    CHECK(popup.action.isEnabled());
+    window.snapshot("closed");
+    // Done, with the DAW still open.
+    rig.ends = Updater::Launch::Done;
     popup.action.onClick();
     window.settle(rig);
     CHECK(rig.launched.size() == 2);
-    CHECK(popup.heading() == "The installer is open");
-    CHECK(popup.text().contains("Close your DAW"));
-    window.snapshot("started");
+    CHECK(popup.heading() == "Zederia 1.1.2 is installed");
+    CHECK(popup.text().contains("Close your DAW and open it again"));
+    window.snapshot("installed");
+    popup.action.onClick(); // Close
+    CHECK_FALSE(popup.isVisible());
+    window.editor->tickFrame();
+    CHECK(window.icon().isVisible()); // this session still runs the old version
 }
 
 TEST_CASE("updates: the popup's texts fit at every size, also the Standalone's and the longest", "[updates][editor]") {
@@ -899,13 +986,10 @@ TEST_CASE("updates: the popup's texts fit at every size, also the Standalone's a
     window.settle(rig);
     auto& popup = window.popup();
     window.icon().onClick();
-    // While Windows asks.
-    std::mutex asking;
-    asking.lock();
-    rig.onLaunch = [&asking](const juce::File&) {
-        const std::lock_guard<std::mutex> until(asking);
-        return Updater::Launch::Started;
-    };
+    std::mutex opening;
+    opening.lock();
+    rig.beforeItOpens = [&opening] { const std::lock_guard<std::mutex> until(opening); };
+    rig.stays = true;
     rig.download();
     window.editor->tickFrame();
     CHECK(popup.text().contains("close Zederia"));
@@ -916,11 +1000,19 @@ TEST_CASE("updates: the popup's texts fit at every size, also the Standalone's a
     CHECK(popup.heading() == "Starting the installer");
     CHECK_FALSE(popup.action.isEnabled());
     window.snapshot("starting");
-    asking.unlock();
-    window.settle(rig);
-    CHECK(popup.text().contains("Close Zederia"));
+    opening.unlock();
+    rig.waitUntilOpen();
+    window.editor->tickFrame();
+    CHECK(popup.text().contains("close Zederia"));
     window.snapshot("standalone_started");
+    rig.closeInstaller(Updater::Launch::Done);
+    window.editor->tickFrame();
+    CHECK(popup.text().contains("Close Zederia"));
+    CHECK_FALSE(popup.text().contains("DAW"));
+    window.snapshot("standalone_installed");
     // The installer is gone when it is to start again: the longest of the messages.
+    rig.download();
+    window.editor->tickFrame();
     rig.downloads.deleteRecursively();
     popup.action.onClick();
     window.settle(rig);

@@ -57,10 +57,13 @@ public:
         // From another thread, after `stop` was set: a request under way returns at once.
         virtual void cancel() = 0;
     };
-    enum class Launch { Started, Refused, Failed }; // Refused: "No" at Windows' administrator prompt
+    // How the installer ended: with its work done or closed before that (also by "No" at Windows'
+    // administrator prompt, which it asks for itself); or it could not be started.
+    enum class Launch { Done, Closed, Failed };
     struct Setup {
         std::unique_ptr<Network> network;
-        std::function<Launch(const juce::File& installer, void* window)> launch;
+        // Starts the installer, calls `opened`, and returns when the installer has ended or `stop` is set.
+        std::function<Launch(const juce::File& installer, void* window, const Stop& stop, const std::function<void()>& opened)> launch;
         std::function<juce::int64()> now; // milliseconds since 1970
         juce::File folder;                // the downloads
         juce::String version;             // the running version
@@ -74,9 +77,10 @@ public:
     enum class Step {
         Offer,       // nothing under way
         Downloading, // `done` of `size` bytes are here; while `size` is 0, GitHub is being asked
-        Ready,       // downloaded and checked: startInstaller() may run it. `problem` after a refusal
-        Starting,    // checked once more; Windows asks for permission
+        Ready,       // downloaded and checked: startInstaller() may run it. `problem` when it was closed too early
+        Starting,    // checked once more
         Started,     // the installer is open
+        Installed,   // it has done its work: the next session runs the new version
         Failed       // `problem` says why
     };
     struct Status {
@@ -91,7 +95,7 @@ public:
     Status status() const;
     void download();              // always the newest release, also when a newer one came out meanwhile
     void cancelDownload();
-    void startInstaller(void* window); // the native window the person clicked in, for Windows' prompt
+    void startInstaller(void* window); // the native window the person clicked in: the installer opens in front of it
 
     void finish(); // tests: waits for the thread to be done and takes over what it found
 

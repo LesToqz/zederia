@@ -121,22 +121,32 @@ private:
     juce::WebInputStream* stream_ = nullptr; // the request under way
 };
 
-// Opens the installer as a double-click would: Windows shows its administrator prompt, and this
-// returns once that is answered.
-Updater::Launch launchInstaller(const juce::File& installer, void* window) {
+// Opens the installer as a double-click would, and stays with it: it asks Windows for the
+// administrator's permission itself, and only its end tells whether it got that.
+Updater::Launch launchInstaller(const juce::File& installer, void* window, const Updater::Stop& stop, const std::function<void()>& opened) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const juce::String path = installer.getFullPathName();
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof info;
-    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    info.hwnd = GetAncestor(static_cast<HWND>(window), GA_ROOT); // the prompt opens in front of the host's window
+    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+    info.hwnd = GetAncestor(static_cast<HWND>(window), GA_ROOT); // the host's window
     info.lpFile = path.toWideCharPointer();
     info.nShow = SW_SHOWNORMAL;
     const bool started = ShellExecuteExW(&info) != FALSE;
     const DWORD error = started ? ERROR_SUCCESS : GetLastError();
     if (SUCCEEDED(com))
         CoUninitialize();
-    return started ? Updater::Launch::Started : error == ERROR_CANCELLED ? Updater::Launch::Refused : Updater::Launch::Failed;
+    if (!started)
+        return error == ERROR_CANCELLED ? Updater::Launch::Closed : Updater::Launch::Failed;
+    opened();
+    while (!stop && WaitForSingleObject(info.hProcess, 50) == WAIT_TIMEOUT) {
+    }
+    DWORD code = 1; // 0 once the installer has done its work
+    if (info.hProcess != nullptr) {
+        GetExitCodeProcess(info.hProcess, &code);
+        CloseHandle(info.hProcess);
+    }
+    return code == 0 ? Updater::Launch::Done : Updater::Launch::Closed;
 }
 #endif
 
@@ -260,7 +270,7 @@ Updater::Status Updater::status() const {
 }
 
 void Updater::download() {
-    if (const Step step = status().step; step == Step::Downloading || step == Step::Starting)
+    if (const Step step = status().step; step == Step::Downloading || step == Step::Starting || step == Step::Started)
         return;
     setStatus({Step::Downloading, offered(), 0, 0, {}});
     downloadStop_ = post([this](const Stop& stop) { runDownload(stop); });
@@ -275,7 +285,7 @@ void Updater::cancelDownload() {
 
 void Updater::startInstaller(void* window) {
     const Status now = status();
-    if (now.step != Step::Ready && now.step != Step::Started)
+    if (now.step != Step::Ready)
         return;
     setStatus({Step::Starting, now.version, 0, 0, {}});
     post([this, window](const Stop& stop) { runInstaller(window, stop); });
@@ -410,8 +420,11 @@ bool Updater::fetch(const Installer& installer, const juce::File& file, const St
         return true;
     };
     juce::String url = installer.url;
+    int unanswered = 0;
     for (int hop = 0; hop <= kMostRedirects && out.openedOk() && url.startsWith("https://"); ++hop) {
         const Reply reply = setup_.network->get(url, stop, save);
+        if (reply.status == 0 && ++unanswered == 1 && !stop)
+            continue; // the file store has several addresses: when one is dead, Windows takes another the next time
         if (reply.status < 300 || reply.status >= 400) {
             out.flush();
             return reply.status == 200 && !stop && done == installer.size && out.getStatus().wasOk();
@@ -432,21 +445,21 @@ void Updater::runInstaller(void* window, const Stop& stop) {
     bool intact = false;
     {
 #ifdef _WIN32
-        const FileHold hold(file);
+        const FileHold hold(file); // until it ends: it starts itself a second time, as the administrator
         intact = hold.held() && isIntact(file, installer);
 #endif
-        if (stop)
-            return;
-        if (intact)
-            result = setup_.launch(file, window);
+        if (intact && !stop)
+            result = setup_.launch(file, window, stop, [&] { setStatus({Step::Started, installer.version, 0, 0, {}}); });
     }
+    if (stop) // the host closes, as it should while the installer is open
+        return;
     if (!intact) {
         file.deleteFile();
         setStatus({Step::Failed, {}, 0, 0, "The installer on this computer was changed or removed, so it was not run. Download it again."});
-    } else if (result == Launch::Started) {
-        setStatus({Step::Started, installer.version, 0, 0, {}});
-    } else if (result == Launch::Refused) {
-        setStatus({Step::Ready, installer.version, 0, 0, "Windows was not given permission, so nothing was installed."});
+    } else if (result == Launch::Done) {
+        setStatus({Step::Installed, installer.version, 0, 0, {}});
+    } else if (result == Launch::Closed) {
+        setStatus({Step::Ready, installer.version, 0, 0, "The installer was closed before it was done. You can start it again."});
     } else {
         setStatus({Step::Failed, {}, 0, 0, "Windows could not start the installer."});
     }
