@@ -5,6 +5,7 @@
 #include "Prefs.h"
 #include "ProcessorParts.h"
 #include "Session.h"
+#include "Updater.h"
 #include "zederia/content/PresetIndex.h"
 #include "zederia/midi/MidiFile.h"
 #include "zederia/render/OfflineRenderer.h"
@@ -212,6 +213,9 @@ ZederiaProcessor::ZederiaProcessor()
         std::string error;
         agentLink_->setEnabled(true, error);
     }
+    // Updates only where a person plays: not in tests, tools and pluginval, nor the Standalone tests start.
+    if ((insideHost_ || wrapperType == wrapperType_Standalone) && !forceAgentLink_ && !juce::PluginHostType().isPluginval())
+        updater_ = Updater::shared();
     startTimerHz(30);
 }
 
@@ -220,6 +224,7 @@ ZederiaProcessor::~ZederiaProcessor() {
     if (presetWarmer_.joinable())
         presetWarmer_.join();
     stopTimer();
+    updater_.reset();   // the last instance stops its thread, and a check or download with it
     agentLink_.reset(); // closes the pipe and removes the discovery file before anything it uses goes
     session_.reset();
     tableBuilder_.reset(); // stops its thread before anything it touches goes away

@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+
 namespace {
 
 juce::StringArray toArray(const nlohmann::json& v) {
@@ -18,6 +20,34 @@ nlohmann::json fromArray(const juce::StringArray& a) {
     for (const auto& s : a)
         out.push_back(s.toStdString());
     return out;
+}
+
+// The settings file as it is now: an empty object when it is missing or broken.
+nlohmann::json readDocument(const juce::File& file) {
+    nlohmann::json doc = nlohmann::json::parse(file.loadFileAsString().toStdString(), nullptr, false);
+    return doc.is_object() ? doc : nlohmann::json::object();
+}
+
+void writeDocument(const juce::File& file, const nlohmann::json& doc) {
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText(juce::String::fromUTF8(doc.dump(2).c_str()));
+}
+
+constexpr const char *kUpdateCheck = "update_check", *kLastUpdateCheck = "last_update_check", *kUpdateFound = "update_found";
+
+void readUpdates(const nlohmann::json& doc, Prefs& p) {
+    if (doc.contains(kUpdateCheck) && doc[kUpdateCheck].is_boolean())
+        p.updateCheck = doc[kUpdateCheck].get<bool>();
+    if (doc.contains(kLastUpdateCheck) && doc[kLastUpdateCheck].is_number_integer())
+        p.lastUpdateCheck = juce::jmax(juce::int64{0}, static_cast<juce::int64>(doc[kLastUpdateCheck].get<std::int64_t>()));
+    if (doc.contains(kUpdateFound) && doc[kUpdateFound].is_string())
+        p.updateFound = juce::String::fromUTF8(doc[kUpdateFound].get<std::string>().c_str());
+}
+
+void writeUpdates(nlohmann::json& doc, const Prefs& p) {
+    doc[kUpdateCheck] = p.updateCheck;
+    doc[kLastUpdateCheck] = static_cast<std::int64_t>(p.lastUpdateCheck);
+    doc[kUpdateFound] = p.updateFound.toStdString();
 }
 
 } // namespace
@@ -107,6 +137,7 @@ bool Prefs::load(const juce::File& from) {
         if (doc.contains("recent")) recent = toArray(doc["recent"]);
         if (doc.contains("factory_favourites")) factoryFavourites = toArray(doc["factory_favourites"]);
         flag("agent_link", agentLink);
+        readUpdates(doc, *this);
         return true;
     } catch (const std::exception&) {
         return false;
@@ -140,9 +171,25 @@ void Prefs::save() const {
     doc["recent"] = fromArray(recent);
     doc["factory_favourites"] = fromArray(factoryFavourites);
     doc["agent_link"] = agentLink;
+    writeUpdates(doc, *this);
     const juce::File target = file();
-    target.getParentDirectory().createDirectory();
-    target.replaceWithText(juce::String::fromUTF8(doc.dump(2).c_str()));
+    const nlohmann::json now = readDocument(target);
+    for (const char* key : {kUpdateCheck, kLastUpdateCheck, kUpdateFound})
+        if (now.contains(key))
+            doc[key] = now[key]; // another copy of Zederia may have written it since this one read the file
+    writeDocument(target, doc);
+}
+
+void Prefs::loadUpdates() { readUpdates(readDocument(file()), *this); }
+
+void Prefs::saveUpdates() const {
+    nlohmann::json doc = readDocument(file());
+    if (doc.empty())
+        save(); // no settings file yet: all of them, these included
+    else {
+        writeUpdates(doc, *this);
+        writeDocument(file(), doc);
+    }
 }
 
 void Prefs::noteRecent(const juce::String& presetPath) {
