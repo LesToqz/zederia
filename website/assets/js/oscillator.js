@@ -99,7 +99,7 @@
     g.lineJoin = 'bevel';
     return { g, w: box.width, h: box.height };
   };
-  let surface, line, cycle;
+  let surface, line, cycle; // set by the first measurement; nothing is drawn before it
 
   // TableProjection: depth goes up and to the right, the amplitude up. The view sits under the headline.
   const project = (at, depth, value) => [
@@ -219,12 +219,12 @@
   };
   const wake = () => {
     const busy = built < 1 || change < 1 || drifts() || drift > 0.002;
-    if (request || !busy || !seen || document.hidden) return;
+    if (!surface || request || !busy || !seen || document.hidden) return;
     if (!last) last = performance.now();
     request = requestAnimationFrame(frame);
   };
   const rest = () => { cancelAnimationFrame(request); request = 0; last = 0; wake(); };
-  const redraw = () => { drawn = 0; if (built >= 1 || calm.matches) { built = 1; drawSurface(); } drawLine(); drawCycle(); drawKnob(); wake(); };
+  const redraw = () => { if (!surface) return; drawn = 0; if (built >= 1 || calm.matches) { built = 1; drawSurface(); } drawLine(); drawCycle(); drawKnob(); wake(); };
 
   const measure = () => {
     surface = fit(layers.surface); line = fit(layers.line); cycle = fit(layers.cycle);
@@ -306,5 +306,5 @@
     measure();
   }).observe(layers.surface);
   // The first drawing takes 0.9 s. A tab that hardly draws gets the finished table all the same.
-  setTimeout(() => { if (built < 1) { built = 1; if (surface) redraw(); } }, 1600);
+  setTimeout(() => { if (built < 1) { built = 1; redraw(); } }, 1600);
 })();
