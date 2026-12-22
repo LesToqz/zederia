@@ -5,6 +5,8 @@
 #include "Audit.h"
 #include "../AgentLink.h"
 
+#include "zederia/Version.h"
+
 namespace zui {
 
 // --- TopBar ------------------------------------------------------------------------------------------
@@ -84,6 +86,10 @@ TopBar::TopBar(Context& ctx) : ctx_(ctx) {
     menu.setTitle("Menu");
     menu.setHelp("Menu", "Init, open and save presets, MIDI learn and controller maps, programs, preferences, theme and size.");
     menu.setTooltip("Menu");
+    update.setTitle("Update");
+    update.setHelp("Update", "A newer version of Zederia: what is new in it, and its installer.");
+    update.lampGlyph = true;
+    update.setToggled(true); // lit for as long as it shows
     prev.setTitle("Previous preset");
     prev.setTooltip("Previous preset");
     next.setTitle("Next preset");
@@ -107,6 +113,7 @@ TopBar::TopBar(Context& ctx) : ctx_(ctx) {
     for (juce::Component* c : std::initializer_list<juce::Component*>{&menu, &prev, &next, &presetName, &save, &history, &abA, &abB,
                                                                        &abCopy, quality.get(), &cpuText, fxOff.get(), &agent})
         addAndMakeVisible(c);
+    addChildComponent(update);
     for (Button* b : {&menu, &prev, &next, &history})
         b->ghost = true;
     presetName.ghost = true;
@@ -127,11 +134,25 @@ TopBar::TopBar(Context& ctx) : ctx_(ctx) {
     };
     history.onClick = [this] { if (onHistory) onHistory(); };
     menu.onClick = [this] { if (onMenu) onMenu(); };
+    update.onClick = [this] { if (onUpdate) onUpdate(); };
     save.onClick = [this] { if (onSavePreset) onSavePreset(); };
     presetName.onClick = [this] { if (onPresetBrowse) onPresetBrowse(); };
     prev.onClick = [this] { if (onStepPreset) onStepPreset(-1); };
     next.onClick = [this] { if (onStepPreset) onStepPreset(1); };
+    showOffer();
     refresh();
+}
+
+void TopBar::showOffer() {
+    const auto* updater = ctx_.processor.updater();
+    const juce::String offered = updater != nullptr ? updater->offered() : juce::String();
+    if (offered == offered_)
+        return;
+    offered_ = offered;
+    update.setTooltip("Zederia " + offered + " is available");
+    update.setVisible(offered.isNotEmpty());
+    resized(); // the preset window makes room for it
+    repaint();
 }
 
 void TopBar::refresh() {
@@ -149,6 +170,7 @@ void TopBar::refresh() {
 // The CPU readout changes at most twice a second, and only when the number it shows changes: a
 // figure that changes every frame cannot be read.
 bool TopBar::tick() {
+    showOffer();
     // The indicator follows the instance's Agent Link (plan 4.8: the top bar shows when it is on).
     const juce::String agentText = ctx_.processor.agentLink().enabled() ? "Agent on" : "Agent off";
     if (agentText != agent.text()) {
@@ -175,6 +197,10 @@ void TopBar::resized() {
     auto area = getLocalBounds().reduced(6, 5);
     menu.setBounds(area.removeFromLeft(28));
     area.removeFromLeft(5);
+    if (update.isVisible()) {
+        update.setBounds(area.removeFromLeft(28));
+        area.removeFromLeft(7);
+    }
     agent.setBounds(area.removeFromRight(57));
     area.removeFromRight(6);
     fxOff->setBounds(area.removeFromRight(68));
@@ -418,6 +444,174 @@ void HistoryPanel::paint(juce::Graphics& g) {
     const auto& h = ctx_.session.history();
     drawText(g, "HISTORY  " + juce::String(h.size() - 1) + " changes" + (h.dropped() > 0 ? ", oldest dropped" : ""),
              getLocalBounds().reduced(10, 8).removeFromTop(24).toFloat(), kTextSmall + 0.5f, t.text, juce::Justification::centredLeft, true);
+}
+
+// --- UpdatePanel -------------------------------------------------------------------------------------
+
+namespace {
+
+using Step = Updater::Step;
+
+constexpr int kUpdateHeading = 24, kUpdateLines = 3, kUpdateButtons = 28, kUpdateGap = 14;
+
+int updateLineHeight() { return juce::roundToInt(std::ceil(font(kTextBody).getHeight())) + 2; }
+
+// A text as lines that fit a width, broken at its spaces.
+juce::StringArray linesOf(const juce::String& text, float width, float size) {
+    juce::StringArray lines;
+    for (const juce::String& word : juce::StringArray::fromTokens(text, " ", {})) {
+        const juce::String longer = lines.isEmpty() ? word : lines[lines.size() - 1] + " " + word;
+        if (!lines.isEmpty() && textWidth(longer, size) <= width)
+            lines.set(lines.size() - 1, longer);
+        else
+            lines.add(word);
+    }
+    return lines;
+}
+
+juce::String megabytes(juce::int64 bytes) { return juce::String(static_cast<double>(bytes) / (1024.0 * 1024.0), 1); }
+
+} // namespace
+
+UpdatePanel::UpdatePanel(Context& ctx) : ctx_(ctx) {
+    setTitle("Update");
+    markOverlay(*this);
+    close.setTitle("Close update");
+    close.setTooltip("Close");
+    close.ghost = true;
+    close.setWantsKeyboardFocus(false); // Escape closes it; no focus outline when it opens
+    close.onClick = [this] { if (onClose) onClose(); };
+    news.setHelp("What's new", "Opens the release notes of the newest version on GitHub, in the browser.");
+    news.onClick = [] { Updater::releaseNotes().launchInDefaultBrowser(); };
+    action.setHelp("Update", "Downloads the installer from GitHub and checks it. It starts only when you say so.");
+    action.onClick = [this] { act(); };
+    for (Button* b : {&close, &news, &action})
+        addAndMakeVisible(b);
+    describe();
+}
+
+juce::Rectangle<int> UpdatePanel::neededSize() { return {380, 26 + kUpdateHeading + kUpdateLines * updateLineHeight() + kUpdateGap + kUpdateButtons}; }
+
+bool UpdatePanel::tick() {
+    const auto* updater = ctx_.processor.updater();
+    if (updater == nullptr)
+        return false;
+    const Updater::Status now = updater->status();
+    const juce::String offered = updater->offered();
+    if (now == status_ && offered == offered_)
+        return false;
+    const bool ended = status_.step == Step::Downloading && (now.step == Step::Ready || now.step == Step::Failed);
+    if (now.step != status_.step)
+        changedAt_ = juce::Time::getMillisecondCounterHiRes();
+    status_ = now;
+    offered_ = offered;
+    describe();
+    if (ended && !isVisible() && ctx_.notify) // closed while it went on: say how it ended
+        ctx_.notify(heading_ + " (the update icon in the top bar)");
+    if (now.step == Step::Offer && offered.isEmpty() && isVisible() && onClose) // a check found the release withdrawn
+        onClose();
+    return true;
+}
+
+void UpdatePanel::describe() {
+    const bool host = ctx_.processor.insideHost();
+    const juce::String version = "Zederia " + (status_.version.isNotEmpty() ? status_.version : offered_);
+    juce::String button;
+    switch (status_.step) {
+    case Step::Offer:
+        heading_ = version + " is available";
+        text_ = "You have " + juce::String(zed::kVersion) + ". The installer is downloaded and checked first, and starts when you say so.";
+        button = "Update now";
+        break;
+    case Step::Downloading:
+        heading_ = "Downloading " + version;
+        text_ = status_.size > 0 ? megabytes(status_.done) + " of " + megabytes(status_.size) + " MB" : juce::String("Asking GitHub for the newest version...");
+        button = "Cancel";
+        break;
+    case Step::Ready:
+        heading_ = version + " is ready to install";
+        text_ = status_.problem.isNotEmpty() ? status_.problem
+                : host ? "Save your project first. When the installer is open, close your DAW, then go on in the installer."
+                       : "Save your sound first. When the installer is open, close Zederia, then go on in the installer.";
+        button = "Start installer";
+        break;
+    case Step::Starting:
+        heading_ = "Starting the installer";
+        text_ = "It is checked once more first.";
+        button = "Start installer";
+        break;
+    case Step::Started: // also while Windows still asks, which only the installer hears of
+        heading_ = "The installer is open";
+        text_ = "Allow it when Windows asks, close " + juce::String(host ? "your DAW" : "Zederia") + ", then go on in the installer. " + version +
+                " is there when you open it again.";
+        button = "Start installer";
+        break;
+    case Step::Installed:
+        heading_ = version + " is installed";
+        text_ = "Close " + juce::String(host ? "your DAW" : "Zederia") + " and open it again to use it.";
+        button = "Close";
+        break;
+    case Step::Failed:
+        heading_ = "Zederia was not updated";
+        text_ = status_.problem;
+        button = "Try again";
+        break;
+    }
+    setDescription(heading_ + ". " + text_); // the text is drawn: this is how a screen reader gets it
+    action.accentStyle = status_.step == Step::Offer || status_.step == Step::Ready || status_.step == Step::Failed;
+    action.setText(button);
+    action.setEnabledState(status_.step != Step::Starting && status_.step != Step::Started);
+    repaint();
+}
+
+void UpdatePanel::act() {
+    auto* updater = ctx_.processor.updater();
+    if (updater == nullptr)
+        return;
+    switch (status_.step) {
+    case Step::Offer:
+    case Step::Failed: updater->download(); break;
+    case Step::Downloading:
+        if (juce::Time::getMillisecondCounterHiRes() - changedAt_ > 500.0) // not the second half of a double-click on Update now
+            updater->cancelDownload();
+        break;
+    case Step::Ready: updater->startInstaller(getWindowHandle()); break;
+    case Step::Installed:
+        if (onClose)
+            onClose();
+        break;
+    case Step::Starting:
+    case Step::Started: break;
+    }
+}
+
+void UpdatePanel::resized() {
+    auto area = getLocalBounds().reduced(12, 10);
+    close.setBounds(area.getRight() - 24, area.getY(), 24, 24);
+    auto row = area.removeFromBottom(kUpdateButtons);
+    news.setBounds(row.removeFromLeft(118));
+    action.setBounds(row.removeFromRight(140));
+}
+
+void UpdatePanel::paint(juce::Graphics& g) {
+    const Theme& t = theme();
+    drawPanel(g, getLocalBounds().toFloat(), t.raised);
+    g.setColour(t.lineStrong);
+    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), t.radius, 1.0f);
+    auto area = getLocalBounds().reduced(12, 10).withTrimmedBottom(kUpdateButtons + kUpdateGap).toFloat();
+    drawText(g, heading_, area.removeFromTop(kUpdateHeading).withTrimmedRight(30.0f), kTextTitle, t.text, juce::Justification::centredLeft, true);
+    area.removeFromTop(6.0f);
+    const bool problem = status_.problem.isNotEmpty();
+    for (const juce::String& line : linesOf(text_, area.getWidth(), kTextBody))
+        drawText(g, line, area.removeFromTop(static_cast<float>(updateLineHeight())), kTextBody, problem ? t.warning : t.text);
+    if (status_.step == Step::Downloading) {
+        area.removeFromTop(6.0f);
+        const auto bar = area.removeFromTop(10.0f);
+        drawWell(g, bar);
+        const double part = status_.size > 0 ? static_cast<double>(status_.done) / static_cast<double>(status_.size) : 0.0;
+        g.setColour(t.control);
+        g.fillRect(bar.reduced(2.0f).withWidth((bar.getWidth() - 4.0f) * static_cast<float>(part)));
+    }
 }
 
 } // namespace zui

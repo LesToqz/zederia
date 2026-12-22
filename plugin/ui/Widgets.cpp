@@ -1298,6 +1298,11 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         p.addTriangle(P(0.28f, 0.3f), P(0.72f, 0.3f), P(0.5f, 0.04f));
         break;
     }
+    case Glyph::Update: // an arrow down onto a tray
+        line(0.5f, 0.1f, 0.5f, 0.45f, 0.14f);
+        p.addTriangle(P(0.2f, 0.4f), P(0.8f, 0.4f), P(0.5f, 0.73f));
+        line(0.14f, 0.9f, 0.86f, 0.9f, 0.13f);
+        break;
     // The drawing shapes, as the line each draws across a segment.
     case Glyph::ShapeLine: line(0.1f, 0.8f, 0.9f, 0.2f, 0.13f); break;
     case Glyph::ShapeFlat: line(0.1f, 0.5f, 0.9f, 0.5f, 0.13f); line(0.1f, 0.25f, 0.1f, 0.75f, 0.08f); line(0.9f, 0.25f, 0.9f, 0.75f, 0.08f); break;

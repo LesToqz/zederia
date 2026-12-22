@@ -1,7 +1,8 @@
 // The editor's frame (plan 3.13): the top bar, the page tabs, the macro strip, the help strip, the
-// history list, and the base class of every page.
+// history list, the update popup, and the base class of every page.
 #pragma once
 
+#include "../Updater.h"
 #include "Displays.h"
 #include "OutputMonitor.h"
 #include "Widgets.h"
@@ -48,10 +49,11 @@ public:
     void refresh(); // names, history and A/B state
     juce::Rectangle<int> presetWindow() const; // the dark window behind the preset name, in the bar's coordinates
     bool tick();    // CPU and meters
-    std::function<void()> onMenu, onPalette, onHistory, onSavePreset, onPresetBrowse;
+    std::function<void()> onMenu, onUpdate, onPalette, onHistory, onSavePreset, onPresetBrowse;
     std::function<void(int)> onStepPreset;
 
     Button menu{"", Glyph::Menu}, prev{"", Glyph::Prev}, next{"", Glyph::Next}, save{"Save", Glyph::Save};
+    Button update{"", Glyph::Update}; // hidden unless a newer version is offered (Updater.h)
     Button presetName{"Init"};
     Button history{"", Glyph::History};
     Button abA{"A"}, abB{"B"}, abCopy{"A>B"};
@@ -61,7 +63,9 @@ public:
     std::unique_ptr<Toggle> fxOff;
 
 private:
+    void showOffer(); // the update icon, when a newer version was found or is no longer offered
     Context& ctx_;
+    juce::String offered_;
     double cpuShownAt_ = -1.0e9; // when the CPU readout last changed
 };
 
@@ -141,6 +145,31 @@ private:
     void listBoxItemClicked(int row, const juce::MouseEvent&) override;
     void returnKeyPressed(int row) override;
     Context& ctx_;
+    Button close{"", Glyph::Close};
+};
+
+// What the update icon opens: the newer version and the way to it, one text and one action for each
+// step of the updater (Updater.h): the download with its progress, what to save and close before the
+// installer starts, or what went wrong. The updater goes on while the popup is closed.
+class UpdatePanel final : public juce::Component {
+public:
+    explicit UpdatePanel(Context& ctx);
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    bool tick(); // follows the updater; true when something it shows changed
+    static juce::Rectangle<int> neededSize(); // depends on the text size preference
+    std::function<void()> onClose;
+    Button news{"What's new", Glyph::Export}, action{"Update now"};
+    const juce::String& heading() const { return heading_; }
+    const juce::String& text() const { return text_; }
+
+private:
+    void describe();
+    void act();
+    Context& ctx_;
+    Updater::Status status_;
+    juce::String offered_, heading_, text_;
+    double changedAt_ = 0.0; // when the step last changed
     Button close{"", Glyph::Close};
 };
 

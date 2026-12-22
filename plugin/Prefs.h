@@ -35,6 +35,12 @@ struct Prefs {
     juce::StringArray factoryFavourites; // factory presets cannot be written to: their favourite flag lives here
     // Agent link (milestone 6 fills these in; shown on the AGENT page)
     bool agentLink = false;
+    // Updates (Updater.h). Several copies of Zederia (two hosts, the Standalone) share the settings
+    // file, and the daily check writes to it on its own. So these three are read again before they
+    // are used and written alone, and save() keeps the ones in the file.
+    bool updateCheck = true;         // look for a newer release once a day
+    juce::int64 lastUpdateCheck = 0; // when that last happened, in milliseconds since 1970 (0: never)
+    juce::String updateFound;        // the newest version it found ("1.1.2"): the icon stays between checks
 
     static Prefs& get();         // loaded on first use
     // Tools and tests: read and write another settings file (a missing file means defaults).
@@ -42,6 +48,8 @@ struct Prefs {
     static juce::File file();
     void save() const;
     bool load(const juce::File& from);
+    void loadUpdates();
+    void saveUpdates() const;
     void noteRecent(const juce::String& presetPath);
     juce::File userContentFolder() const;
 };

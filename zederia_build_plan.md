@@ -43,7 +43,7 @@ Producers and sound designers; preset and sample-pack makers; developers and AI 
 
 Windows 10/11 x64 first: VST3, Standalone, CLAP. macOS (AU, VST3, CLAP, universal binary) is the first port after version 1, so the core must stay portable: no platform calls outside clearly isolated files.
 
-Zederia works fully offline. It has no activation step and sends no telemetry.
+Zederia works without an internet connection. It has no activation step and sends no telemetry. The one thing it contacts is `api.github.com`, once a day, to ask for the newest version (since 1.1.1; it can be switched off in the preferences); an update is downloaded from GitHub only when the user asks for it.
 
 ---
 
@@ -72,7 +72,7 @@ Before fixing the feature list we reviewed public feedback from producers about 
 | 17 | Frequency modulation between sources is restricted (fixed pairs, octave-only pitch for some sources) | Any source can modulate any oscillator, free ratios | 3.2 |
 | 18 | Master tuning range too narrow; micro-tuning only through files | ±100 cents with 0.1-cent steps, reference pitch, tuning files | 3.6 |
 | 19 | Want an audio-follower as a modulation source | Envelope follower source | 3.7 |
-| 20 | Activation gets in the way on offline studio machines | No activation, fully offline | 1.4 |
+| 20 | Activation gets in the way on offline studio machines | No activation; works offline, and the daily check for a newer version can be switched off | 1.4 |
 | 21 | No CLAP build | CLAP is a target format | 1.4, 5.1 |
 | 22 | Wavetable editors that lag while editing | Interaction budget for the workshop | 3.13, 5.8 |
 

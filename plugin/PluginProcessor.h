@@ -23,6 +23,7 @@
 class ZederiaProcessor;
 class Session;
 class AgentLink;
+class Updater;
 
 // A host parameter backed by one registry entry. Values live in the engine's parameter store in
 // plain units; the host sees them normalized through the entry's range and skew.
@@ -256,6 +257,10 @@ public:
     // open): an open editor then takes the restored state instead of saving its own over it.
     int uiStateRestores() const { return uiRestores_.load(std::memory_order_relaxed); }
     Session& session() { return *session_; }
+    // Looks for newer versions (Updater.h): one for all instances in a host or the Standalone, none
+    // in tests and tools, unless a test gives the processor one with canned answers.
+    Updater* updater() const { return updater_.get(); }
+    void setUpdater(std::shared_ptr<Updater> updater) { updater_ = std::move(updater); }
 
 private:
     void handleNoteOn(juce::MidiKeyboardState*, int channel, int note, float velocity) override;
@@ -363,6 +368,7 @@ private:
     std::atomic<double> tableLatencyMs_{0.0};
     std::unique_ptr<Session> session_;
     std::unique_ptr<AgentLink> agentLink_;
+    std::shared_ptr<Updater> updater_;
     std::thread presetWarmer_;               // warmPresetIndex(); stopped and joined by the destructor
     std::atomic<bool> stopWarming_{false}, warming_{false};
     bool forceAgentLink_ = false; // ZEDERIA_AGENT_LINK=1 (automated live-link tests)

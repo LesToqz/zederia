@@ -48,10 +48,12 @@ scans for plug-ins, with no extra search folder. The Standalone has a Start menu
 **Choose the parts** on the components page to leave out a part; the factory content is always
 installed.
 
-To upgrade, run the newer installer: it removes the files of the version before it first, so
-nothing stale is left. To uninstall, use **Apps & features** (Installed apps) in the Windows
-settings. Both keep your own files: `Documents\Zederia` (your presets, wavetables, clips, renders
-and packs) and the settings in `%APPDATA%\Zederia`.
+To upgrade, click the update icon when it shows in the top bar ([Updates](#updates)), or run the
+newer installer yourself. Versions before 1.1.1 never show the icon: install the newer version
+over them by hand once. The installer removes the files of the version before it first, so nothing
+stale is left. To uninstall, use **Apps & features** (Installed apps) in the Windows settings. Both
+keep your own files: `Documents\Zederia` (your presets, wavetables, clips, renders and packs) and
+the settings in `%APPDATA%\Zederia`.
 
 ## 2. The window
 
@@ -59,7 +61,8 @@ The window has four layers that stay in place on every page:
 
 - **The header**: the logo plate, the preset bar (menu, preset name, Save, History, the A and B
   sides of the compare, Quality, FX off, the output scope, meter and master volume) and the
-  **page tabs**: SYNTH, FX, MOD, TABLE, PLAY, LIBRARY and AGENT.
+  **page tabs**: SYNTH, FX, MOD, TABLE, PLAY, LIBRARY and AGENT. Beside the menu an update icon
+  shows while there is a newer version of Zederia ([Updates](#updates)).
 - **The page** you chose.
 - **The modulation dock**: the eight macros, and the envelopes, LFOs and Flux generators, each
   with a chip you drag onto a control to modulate it, its graph and its controls.
@@ -360,7 +363,28 @@ The preferences: Text size (90 to 150 %), Knob drag (vertical or around),
 Mouse wheel (scroll the page, change values, or fine changes), Double-click (reset or type),
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
-preset, Offline quality, the default author for saved presets, Content folder, and Agent link.
+preset, Offline quality, the default author for saved presets, Content folder, Agent link, and
+Updates.
+
+### Updates
+
+Zederia asks GitHub (`api.github.com`) for its newest version at most once a day, when its window
+opens. The question holds nothing about you or your sounds; GitHub sees the internet address it
+comes from, as any website does. When there is a newer version, an update icon shows in the top
+bar, beside the menu, until that version is installed. Click it:
+
+1. The popup names the new version. **What's new** opens its page on GitHub in the browser.
+2. **Update now** downloads the installer (about 35 MB) and shows the progress; **Cancel** stops
+   it. You can close the popup and go on playing: a message says when the installer is there. It is
+   kept only when its size and SHA-256 are the ones GitHub gives for the release.
+3. Save your project, click **Start installer**, and allow the administrator prompt.
+4. When the installer is open, close your DAW (or the Standalone) and go on in the installer. Then
+   open your DAW again. If you closed the installer before it was done, click the icon and start it
+   again: it is not downloaded a second time.
+
+Nothing is downloaded or installed until you say so. **Updates** in the preferences switches the
+daily question off. Without an internet connection, or when GitHub does not answer, there is no
+message and Zederia works as always; it asks again the next day.
 
 ## 12. Files and folders
 
@@ -372,6 +396,7 @@ preset, Offline quality, the default author for saved presets, Content folder, a
 | Factory content (read-only) | `%PROGRAMDATA%\Zederia\Factory` |
 | Settings, agent permissions, what the library read of the preset folders (`PresetIndex.json`) | `%APPDATA%\Zederia` |
 | Agent link discovery files | `%LOCALAPPDATA%\Zederia\link` |
+| Installers downloaded by an update (removed by a later check) | `%LOCALAPPDATA%\Zederia\updates` |
 
 `Documents` is Windows' Documents folder, the one Explorer shows: `OneDrive\Documents` while
 OneDrive keeps your Documents. Versions before 1.1.0 kept your presets, the agents' presets and
