@@ -85,10 +85,11 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     palette_ = std::make_unique<CommandPalette>(ctx_);
     prefs_ = std::make_unique<PrefsPanel>(ctx_);
     history_ = std::make_unique<HistoryPanel>(ctx_);
+    update_ = std::make_unique<UpdatePanel>(ctx_);
     for (juce::Component* c : std::initializer_list<juce::Component*>{topBar_.get(), output_.get(), nameplate_.get(), tabs_.get(), &simpleButton_, &mapButton_, &findButton_,
                                                                        &prefsButton_, dock_.get(), keys_.get(), help_.get()})
         root_->addAndMakeVisible(c);
-    for (juce::Component* c : std::initializer_list<juce::Component*>{&modMap_, hoverList_.get(), history_.get(), palette_.get(), prefs_.get(), monitor_.get()})
+    for (juce::Component* c : std::initializer_list<juce::Component*>{&modMap_, hoverList_.get(), history_.get(), update_.get(), palette_.get(), prefs_.get(), monitor_.get()})
         root_->addChildComponent(c);
 
     simpleButton_.toggleRole = true;
@@ -110,6 +111,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     prefsButton_.onClick = [this] { showPrefs(); };
 
     topBar_->onMenu = [this] { showMainMenu(); };
+    topBar_->onUpdate = [this] { toggleUpdate(); };
     topBar_->onPalette = [this] { showPalette(); };
     topBar_->onHistory = [this] { toggleHistory(); };
     topBar_->onSavePreset = [this] { savePresetAs(); };
@@ -120,6 +122,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     prefs_->onThemeChanged = [this] { applyTheme(); };
     prefs_->onLayout = [this] { applyLayout(); };
     history_->onClose = [this] { history_->setVisible(false); };
+    update_->onClose = [this] { update_->setVisible(false); };
 
     ctx_.openParamMenu = [this](ParamWidget& w) { openParamMenu(w); };
     ctx_.hoverParam = [this](ParamWidget* w) {
@@ -153,6 +156,9 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     // The preset folders are read in the background while the window opens: the LIBRARY page, the
     // preset arrows and the palette then find them read.
     processor_.warmPresetIndex(ctx_.userFolder().getFullPathName().toStdString());
+    // Here and not when an instance is made: a host that only scans its plug-ins opens no window.
+    if (auto* updater = processor_.updater())
+        updater->checkIfDue();
 }
 
 ZederiaEditor::~ZederiaEditor() {
@@ -213,7 +219,7 @@ void ZederiaEditor::setScalePercent(int percent) {
 }
 
 void ZederiaEditor::applyLayout() {
-    if (layingOut_ || topBar_ == nullptr || help_ == nullptr || prefs_ == nullptr || history_ == nullptr)
+    if (layingOut_ || topBar_ == nullptr || help_ == nullptr || prefs_ == nullptr || history_ == nullptr || update_ == nullptr)
         return;
     const juce::ScopedValueSetter<bool> guard(layingOut_, true);
     auto area = root_->getLocalBounds();
@@ -264,6 +270,7 @@ void ZederiaEditor::applyLayout() {
     palette_->setBounds(juce::Rectangle<int>(560, 420).withCentre(root_->getLocalBounds().getCentre()).withY(80));
     prefs_->setBounds(juce::Rectangle<int>(520, 640).withCentre(root_->getLocalBounds().getCentre()));
     history_->setBounds(juce::Rectangle<int>(360, 460).withPosition(330 + kLogoWidth, kHeaderHeight - 30));
+    update_->setBounds(UpdatePanel::neededSize().withPosition(topBar_->getX() + 39, kHeaderHeight - 30)); // under its icon
     monitor_->setBounds(area.getRight() - 714, kHeaderHeight, 714, 254);
     if (isTimerRunning())
         startTimerHz(ctx_.prefs.frameCap);
@@ -451,7 +458,7 @@ bool ZederiaEditor::revealParam(int index) {
 
 void ZederiaEditor::closeOverlays() {
     const bool returnToScope = monitor_->isVisible() && monitor_->hasKeyboardFocus(true);
-    for (juce::Component* c : std::initializer_list<juce::Component*>{palette_.get(), prefs_.get(), history_.get(), hoverList_.get(), monitor_.get()})
+    for (juce::Component* c : std::initializer_list<juce::Component*>{palette_.get(), prefs_.get(), history_.get(), update_.get(), hoverList_.get(), monitor_.get()})
         c->setVisible(false);
     if (returnToScope && isShowing())
         output_->scope.grabKeyboardFocus();
@@ -491,6 +498,18 @@ void ZederiaEditor::toggleHistory() {
     if (show) {
         history_->refresh();
         history_->toFront(true);
+    }
+}
+
+void ZederiaEditor::toggleUpdate() {
+    const bool show = !update_->isVisible();
+    const bool keyboard = topBar_->update.hasKeyboardFocus(false);
+    closeOverlays();
+    update_->setVisible(show);
+    if (show) {
+        update_->toFront(false); // the keyboard stays where it is, but for someone who opened it with the keyboard
+        if (keyboard && isShowing())
+            update_->action.grabKeyboardFocus();
     }
 }
 
@@ -942,8 +961,8 @@ bool ZederiaEditor::keyPressed(const juce::KeyPress& key) {
     }
     if (code == juce::KeyPress::escapeKey) {
         // Escape closes what is open over the page first; with nothing open, it leaves full screen.
-        const bool overlays = palette_->isVisible() || prefs_->isVisible() || history_->isVisible() || hoverList_->isVisible() ||
-                              monitor_->isVisible() || modMapShown();
+        const bool overlays = palette_->isVisible() || prefs_->isVisible() || history_->isVisible() || update_->isVisible() ||
+                              hoverList_->isVisible() || monitor_->isVisible() || modMapShown();
         closeOverlays();
         setModMap(false);
         if (!overlays && pages_[static_cast<std::size_t>(current_)] != nullptr)
@@ -1146,6 +1165,8 @@ std::vector<juce::Rectangle<int>> ZederiaEditor::tickFrame() {
     tickTree(*monitor_, dirty);
     if (topBar_->tick())
         dirty.push_back(getLocalArea(&topBar_->cpuText, topBar_->cpuText.getLocalBounds()));
+    if (update_->tick() && update_->isVisible())
+        dirty.push_back(getLocalArea(update_.get(), update_->getLocalBounds()));
     // The fixed layers under the page (hidden while a page is in full screen).
     tickTree(*dock_, dirty);
     if (dock_->isVisible() && dock_->tickDock())

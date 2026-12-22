@@ -84,6 +84,7 @@ public:
         juce::String version; // the one being installed
         juce::int64 done = 0, size = 0;
         juce::String problem;
+        bool operator==(const Status&) const = default;
     };
     void checkIfDue();            // looks for a newer release, when that is on and a day has passed
     juce::String offered() const; // the newer version to offer, or nothing

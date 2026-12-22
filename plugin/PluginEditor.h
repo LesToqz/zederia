@@ -1,9 +1,9 @@
 // The editor (plan 3.13): a 1320 x 940 vector interface scaled freely from 70 % to 300 %, in fixed
 // layers: the header (logo, preset bar, page tabs), the seven pages, the modulation dock (macros,
 // envelopes, LFOs, Flux), the keyboard and the help strip; and the overlays (hover lists, the
-// mod map, the command palette, preferences, history). Animation runs on one frame clock capped
-// by the preferences (15, 30 or 60 per second) and stops while the window is hidden; rendering is
-// in software unless the preferences allow the graphics card.
+// mod map, the command palette, preferences, history, updates). Animation runs on one frame clock
+// capped by the preferences (15, 30 or 60 per second) and stops while the window is hidden;
+// rendering is in software unless the preferences allow the graphics card.
 #pragma once
 
 #include "PluginProcessor.h"
@@ -63,6 +63,7 @@ public:
     void showPalette();
     void showPrefs();
     void toggleHistory();
+    void toggleUpdate();
     void toggleOutputMonitor();
     void setModMap(bool shown);
     bool modMapShown() const { return modMap_.isVisible(); }
@@ -96,6 +97,7 @@ public:
     zui::KeyboardLayer& keyboardLayer() { return *keys_; }
     juce::Rectangle<int> pageArea() const; // where pages go, between the header and the dock
     zui::CommandPalette& palette() { return *palette_; }
+    zui::UpdatePanel& updatePanel() { return *update_; }
     zui::ModHoverList& hoverList() { return *hoverList_; }
     zui::ModMapOverlay& modMap() { return modMap_; }
     void applyLayout();      // after preferences change
@@ -145,6 +147,7 @@ private:
     std::unique_ptr<zui::CommandPalette> palette_;
     std::unique_ptr<zui::PrefsPanel> prefs_;
     std::unique_ptr<zui::HistoryPanel> history_;
+    std::unique_ptr<zui::UpdatePanel> update_;
     juce::Component::SafePointer<zui::ParamWidget> hoverCandidate_;
     double hoverSince_ = 0.0, hoverLeft_ = 0.0;
     int seenGeneration_ = -1, seenSession_ = -1, seenRestores_ = 0;

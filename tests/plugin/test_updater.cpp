@@ -1,10 +1,16 @@
 // In-app updates (Updater.h) without a network: canned answers of GitHub's "latest release" address,
 // and an updater whose network, clock and Windows are stand-ins. What is offered, what is refused,
 // how often it asks, that nothing runs which is not exactly the release's installer, and that a
-// transfer under way never keeps the last instance from closing.
+// transfer under way never keeps the last instance from closing. Then the same through the
+// interface: the icon, the popup and the preference, with snapshots in
+// build/<preset>/snapshots/updates.
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Prefs.h"
 #include "Updater.h"
+#include "ui/Audit.h"
+
+#include "zederia/Version.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <juce_cryptography/juce_cryptography.h>
@@ -62,8 +68,12 @@ J release(const std::string& version = "1.1.2") {
 }
 
 // GitHub, canned. Addresses it does not know behave as if there were no connection.
+constexpr std::chrono::seconds kPatience(10); // then a test fails, and does not hang
+
 class FakeNetwork final : public Updater::Network {
 public:
+    ~FakeNetwork() override { CHECK_FALSE(ranOut_); } // every stalled transfer was cancelled
+
     struct Page {
         int status = 200;
         std::string body;
@@ -92,7 +102,7 @@ public:
             std::unique_lock<std::mutex> lock(mutex_);
             stalled_ = true;
             changed_.notify_all();
-            changed_.wait(lock, [this] { return cancelled_; });
+            ranOut_ = !changed_.wait_for(lock, kPatience, [this] { return cancelled_; }) || ranOut_;
         }
         return {page->second.status, page->second.location};
     }
@@ -103,13 +113,14 @@ public:
     }
     void waitUntilStalled() {
         std::unique_lock<std::mutex> lock(mutex_);
-        changed_.wait(lock, [this] { return stalled_; });
+        REQUIRE(changed_.wait_for(lock, kPatience, [this] { return stalled_; }));
+        stalled_ = false; // seen: the next call waits for the next one
     }
 
 private:
     std::mutex mutex_;
     std::condition_variable changed_;
-    bool cancelled_ = false, stalled_ = false;
+    bool cancelled_ = false, stalled_ = false, ranOut_ = false;
 };
 
 // A folder and preferences of the test's own, both removed with it.
@@ -612,4 +623,312 @@ TEST_CASE("updates: copies of Zederia that share the settings keep each other's 
     REQUIRE(file.load(Prefs::file()));
     CHECK_FALSE(file.updateCheck);
     CHECK(file.textSize == 90);
+}
+
+namespace {
+
+// An editor over the rig's updater, as a host's window (or the Standalone's) would be.
+struct Window {
+    ZederiaProcessor processor;
+    juce::File content;
+    std::unique_ptr<juce::AudioProcessorEditor> base;
+    ZederiaEditor* editor = nullptr;
+
+    explicit Window(Rig& rig, bool insideHost = true) : content(rig.folder.getChildFile("content")) {
+        content.createDirectory();
+        processor.setInsideHost(insideHost);
+        processor.setPlayConfigDetails(0, 2, 48000.0, 512);
+        processor.prepareToPlay(48000.0, 512);
+        processor.setContentFolders("", content.getFullPathName().toStdString());
+        processor.setUpdater(rig.updater);
+        base.reset(processor.createEditor());
+        editor = dynamic_cast<ZederiaEditor*>(base.get());
+        REQUIRE(editor != nullptr);
+    }
+    zui::UpdatePanel& popup() { return editor->updatePanel(); }
+    zui::Button& icon() { return editor->topBar().update; }
+    // The updater does what it was asked to, and the next frame shows it.
+    void settle(Rig& rig) {
+        rig.updater->finish();
+        editor->tickFrame();
+    }
+    // The window with the automatic checks at every text size: none may find anything.
+    void snapshot(const juce::String& name) {
+        for (const int size : {100, 120, 150}) {
+            editor->context().prefs.textSize = size;
+            editor->applyTheme();
+            editor->tickFrame();
+            std::vector<zui::Finding> findings;
+            const auto image = zui::renderSnapshot(*editor, &findings);
+            for (auto& f : zui::checkLayout(*editor))
+                findings.push_back(f);
+            const juce::String file = "update_" + name + "_text" + juce::String(size);
+            REQUIRE(zui::writePng(image, juce::File(juce::String(ZED_SNAPSHOT_DIR)).getChildFile("updates").getChildFile(file + ".png")));
+            for (const auto& f : findings)
+                UNSCOPED_INFO(file << ": " << f.kind << ": " << f.where << ": " << f.detail);
+            CHECK(findings.empty());
+        }
+        editor->context().prefs.textSize = 100;
+        editor->applyTheme();
+    }
+    zui::Button* preference(const juce::String& title, juce::Component* in = nullptr) {
+        for (auto* child : (in != nullptr ? *in : editor->content()).getChildren()) {
+            if (auto* button = dynamic_cast<zui::Button*>(child); button != nullptr && button->getTitle() == title)
+                return button;
+            if (auto* found = preference(title, child))
+                return found;
+        }
+        return nullptr;
+    }
+};
+
+} // namespace
+
+TEST_CASE("updates: the icon shows in the top bar for as long as a newer version is offered", "[updates][editor]") {
+    Rig rig;
+    juce::Rectangle<int> alone;
+    {
+        Window window(rig);
+        CHECK_FALSE(window.icon().isVisible()); // nothing is known yet
+        alone = window.editor->topBar().presetWindow();
+        window.settle(rig);
+        CHECK(rig.network->asked == std::vector<juce::String>{kApi}); // opening the window asked
+        REQUIRE(window.icon().isVisible());
+        CHECK(window.icon().getTooltip() == "Zederia 1.1.2 is available");
+        CHECK_FALSE(window.popup().isVisible()); // nobody asked for it
+        const auto& bar = window.editor->topBar();
+        CHECK(window.icon().getX() >= bar.menu.getRight());
+        CHECK(window.icon().getRight() <= bar.presetWindow().getX());
+        CHECK(bar.presetWindow().getRight() == alone.getRight()); // nothing else moved
+        window.snapshot("icon");
+    }
+    {
+        INFO("a new session on the same day: there from the first frame, and nothing asked");
+        rig.start("1.1.1");
+        Window window(rig);
+        CHECK(window.icon().isVisible());
+        window.settle(rig);
+        CHECK(rig.network->asked.empty());
+        CHECK(window.icon().isVisible());
+    }
+    {
+        INFO("the newer version runs");
+        rig.start("1.1.2");
+        Window window(rig);
+        window.settle(rig);
+        CHECK_FALSE(window.icon().isVisible());
+        CHECK(window.editor->topBar().presetWindow() == alone);
+        window.snapshot("none");
+    }
+    {
+        INFO("no connection: as if there were no updater");
+        rig.start("1.1.1");
+        Prefs::get().updateFound = {};
+        Prefs::get().lastUpdateCheck = 0;
+        Prefs::get().saveUpdates();
+        Window window(rig);
+        window.settle(rig);
+        CHECK(rig.network->asked == std::vector<juce::String>{kApi});
+        CHECK_FALSE(window.icon().isVisible());
+        CHECK_FALSE(window.editor->helpStrip().showingMessage());
+    }
+}
+
+TEST_CASE("updates: a release taken back takes its icon and popup with it", "[updates][editor]") {
+    Rig rig;
+    Window window(rig);
+    window.settle(rig);
+    window.icon().onClick();
+    REQUIRE(window.popup().isVisible());
+    rig.network->pages[kApi].body = release("1.1.1").dump(); // the one before is the latest again
+    rig.now += 25 * 60 * 60 * 1000;
+    rig.updater->checkIfDue();
+    window.settle(rig);
+    CHECK_FALSE(window.icon().isVisible());
+    CHECK_FALSE(window.popup().isVisible());
+}
+
+TEST_CASE("updates: the preferences switch the check off and on", "[updates][editor][prefs]") {
+    Rig rig;
+    Window window(rig);
+    window.settle(rig);
+    REQUIRE(window.icon().isVisible());
+    window.editor->showPrefs();
+    auto* row = window.preference("Updates");
+    REQUIRE(row != nullptr);
+    CHECK(row->text() == "Checked once a day"); // on unless switched off
+    window.editor->context().prefs.helpStrip = true;
+    window.editor->applyLayout();
+    window.editor->helpStrip().show(row->helpTitle, row->helpText); // one line: it has to fit
+    window.snapshot("preferences");
+    rig.network->stalls = kStore;
+    rig.updater->download();
+    rig.network->waitUntilStalled();
+    row->onClick();
+    CHECK(row->text() == "Off");
+    window.settle(rig); // the download under way ended with it
+    CHECK(rig.updater->status().step == Step::Offer);
+    CHECK_FALSE(window.icon().isVisible());
+    Prefs file;
+    REQUIRE(file.load(Prefs::file()));
+    CHECK_FALSE(file.updateCheck);
+    // Off: days later nothing is asked, whatever opens.
+    rig.start("1.1.1");
+    rig.now += 30 * 24 * 60 * 60 * 1000ll;
+    window.processor.setUpdater(rig.updater);
+    {
+        Window later(rig);
+        later.settle(rig);
+        CHECK(rig.network->asked.empty());
+        CHECK_FALSE(later.icon().isVisible());
+    }
+    // On again: asked at once, as the last answer is old.
+    rig.network->pages[kApi].body = release().dump();
+    row->onClick();
+    CHECK(row->text() == "Checked once a day");
+    window.settle(rig);
+    CHECK(rig.network->asked == std::vector<juce::String>{kApi});
+    CHECK(window.icon().isVisible());
+}
+
+TEST_CASE("updates: the popup leads from the offer to the installer, one step at a time", "[updates][editor]") {
+    Rig rig;
+    // An installer of the real size, of which a third arrives before the transfer stalls.
+    J answer = release();
+    answer["assets"][0]["size"] = 36084329;
+    rig.network->pages[kApi].body = answer.dump();
+    rig.network->pages[kStore].body.assign(12'900'000, 'z');
+    rig.network->stalls = kStore;
+    Window window(rig);
+    window.settle(rig);
+    auto& popup = window.popup();
+
+    window.icon().onClick();
+    REQUIRE(popup.isVisible());
+    CHECK(popup.heading() == "Zederia 1.1.2 is available");
+    CHECK(popup.text().contains(zed::kVersion));
+    CHECK(popup.news.text() == "What's new");
+    CHECK(popup.action.text() == "Update now");
+    CHECK(Updater::releaseNotes().toString(true) == "https://github.com/LesToqz/zederia/releases/latest");
+    window.snapshot("offer");
+    // The icon and Escape close it, and nothing was downloaded by looking.
+    window.icon().onClick();
+    CHECK_FALSE(popup.isVisible());
+    window.icon().onClick();
+    CHECK(window.editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+    CHECK_FALSE(popup.isVisible());
+    window.icon().onClick();
+    CHECK(rig.network->asked.size() == 1);
+    CHECK(rig.filesLeft() == 0);
+
+    popup.action.onClick(); // Update now
+    window.editor->tickFrame();
+    CHECK(popup.action.text() == "Cancel");
+    popup.action.onClick(); // the second half of a double-click cancels nothing
+    rig.network->waitUntilStalled();
+    window.editor->tickFrame();
+    CHECK(popup.heading() == "Downloading Zederia 1.1.2");
+    CHECK(popup.text() == "12.3 of 34.4 MB");
+    window.snapshot("downloading");
+    popup.action.onClick(); // the snapshots took longer than a double-click
+    window.settle(rig);
+    CHECK(popup.heading() == "Zederia 1.1.2 is available");
+    CHECK(rig.filesLeft() == 0);
+
+    // One that ends early, and one that is not the file GitHub describes.
+    rig.network->stalls = {};
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(popup.heading() == "Zederia was not updated");
+    CHECK(popup.text().contains("did not finish"));
+    answer["assets"][0]["size"] = 12'900'000;
+    rig.network->pages[kApi].body = answer.dump();
+    popup.action.onClick(); // Try again
+    window.settle(rig);
+    CHECK(popup.heading() == "Zederia was not updated");
+    CHECK(popup.text().contains("deleted"));
+    CHECK(rig.filesLeft() == 0);
+    CHECK(popup.action.text() == "Try again");
+    CHECK(rig.launched.empty());
+    window.snapshot("failed");
+
+    // The right one, with the popup closed before it is there: a message says when it is.
+    rig.network->pages[kApi].body = release().dump();
+    rig.network->pages[kStore].body = kInstaller;
+    rig.network->stalls = kStore;
+    popup.action.onClick();
+    rig.network->waitUntilStalled();
+    window.editor->tickFrame();
+    window.editor->closeOverlays();
+    window.editor->tickFrame();
+    CHECK(rig.updater->status().step == Step::Downloading); // closing it stops nothing
+    CHECK_FALSE(window.editor->helpStrip().showingMessage());
+    rig.network->cancel(); // of the connection, not the download: it goes on with all it was sent
+    window.settle(rig);
+    CHECK(rig.updater->status().step == Step::Ready);
+    CHECK(window.editor->helpStrip().showingMessage());
+    CHECK_FALSE(popup.isVisible());
+    window.icon().onClick();
+    CHECK(popup.heading() == "Zederia 1.1.2 is ready to install");
+    CHECK(popup.text().contains("Save your project"));
+    CHECK(popup.text().contains("close your DAW"));
+    CHECK(popup.action.text() == "Start installer");
+    CHECK(rig.launched.empty()); // nothing starts by itself
+    window.snapshot("ready");
+
+    // "No" at Windows' prompt, then "Yes".
+    rig.onLaunch = [](const juce::File&) { return Updater::Launch::Refused; };
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(rig.launched.size() == 1);
+    CHECK(popup.action.text() == "Start installer");
+    CHECK(popup.text().contains("nothing was installed"));
+    window.snapshot("refused");
+    rig.onLaunch = [](const juce::File&) { return Updater::Launch::Started; };
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(rig.launched.size() == 2);
+    CHECK(popup.heading() == "The installer is open");
+    CHECK(popup.text().contains("Close your DAW"));
+    window.snapshot("started");
+}
+
+TEST_CASE("updates: the popup's texts fit at every size, also the Standalone's and the longest", "[updates][editor]") {
+    Rig rig;
+    Window window(rig, false);
+    window.settle(rig);
+    auto& popup = window.popup();
+    window.icon().onClick();
+    // While Windows asks.
+    std::mutex asking;
+    asking.lock();
+    rig.onLaunch = [&asking](const juce::File&) {
+        const std::lock_guard<std::mutex> until(asking);
+        return Updater::Launch::Started;
+    };
+    rig.download();
+    window.editor->tickFrame();
+    CHECK(popup.text().contains("close Zederia"));
+    CHECK_FALSE(popup.text().contains("DAW"));
+    window.snapshot("standalone_ready");
+    popup.action.onClick();
+    window.editor->tickFrame();
+    CHECK(popup.heading() == "Starting the installer");
+    CHECK_FALSE(popup.action.isEnabled());
+    window.snapshot("starting");
+    asking.unlock();
+    window.settle(rig);
+    CHECK(popup.text().contains("Close Zederia"));
+    window.snapshot("standalone_started");
+    // The installer is gone when it is to start again: the longest of the messages.
+    rig.downloads.deleteRecursively();
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(popup.heading() == "Zederia was not updated");
+    window.snapshot("changed");
+    rig.network->pages.clear();
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(popup.text().contains("internet connection"));
+    window.snapshot("offline");
 }
