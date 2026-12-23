@@ -149,6 +149,13 @@ juce::MouseEvent mouse(juce::Component& c, juce::Point<float> at, juce::Modifier
     return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, at, now, 1, false);
 }
 
+// A drag of the left button from `from`, now at `to`.
+juce::MouseEvent dragged(juce::Component& c, juce::Point<float> from, juce::Point<float> to) {
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f,
+                            0.0f, 0.0f, &c, &c, now, from, now, 1, true);
+}
+
 // The luminance of a pixel (Rec. 709 weights), 0..1: what a grayscale view shows.
 double luminance(juce::Colour c) { return (0.2126 * c.getRed() + 0.7152 * c.getGreen() + 0.0722 * c.getBlue()) / 255.0; }
 
@@ -1235,6 +1242,155 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     CHECK(rig.processor.clip(7).notes.size() == 2);
     play.stopPlay();
     rig.frames(2);
+}
+
+TEST_CASE("editor: the piano roll's vertical zoom makes the keys taller or shorter and keeps the notes in view", "[editor][play][fullscreen][zoom]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 0);
+        for (const int key : {96, 93, 89, 84}) // high notes, near the top of the view once it is scrolled there
+            p.clips[0].notes.push_back({static_cast<double>(96 - key) / 4.0, 0.5, key, 0.8});
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto* play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto* zoom = widgetTitled(*play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    CHECK_FALSE(zui::visibleWithin(*zoom, rig.editor)); // the page's small roll always shows the whole clip
+    play->setFullScreen(true);
+    rig.frames(3);
+    CHECK(zui::visibleWithin(*zoom, rig.editor));
+    CHECK(zoom->getWidth() >= 16);
+    CHECK_FALSE(zoom->getMouseClickGrabsKeyboardFocus()); // the roll keeps its selection's keys
+    auto* roll = &play->pianoRoll();
+    CHECK(zoom->getRight() == roll->getWidth() - 4); // at the top right, over the scroll bar, as in FL Studio
+    CHECK(zoom->getY() == 4);
+
+    const auto height = [&] { return zoom->createAccessibilityHandler()->getValueInterface()->getCurrentValue(); };
+    // The key at `y` of the rows, read off the keyboard beside them.
+    const auto keyAt = [&](float y) {
+        int found = -1;
+        roll->mouseDown(mouse(*roll, {20.0f, y}));
+        for (int k = 0; k < 128; ++k)
+            if (rig.processor.keyboardState().isNoteOnForChannels(0xffff, k))
+                found = k;
+        roll->mouseUp(mouse(*roll, {20.0f, y}));
+        return found;
+    };
+    const auto top = [&] { return static_cast<float>(zoom->getBottom()); };
+    const auto bottom = [&] { return static_cast<float>(roll->getHeight()) - 4.0f - 96.0f - 8.0f; }; // the velocity lane and its splitter
+    const auto allInView = [&] { return keyAt(top() + 1.0f) >= 96 && keyAt(bottom() - 1.0f) <= 84; };
+    const juce::Point<float> grip(static_cast<float>(zoom->getWidth()) * 0.5f, static_cast<float>(zoom->getHeight()) * 0.5f);
+    const auto dragUp = [&](float px) {
+        zoom->mouseDown(mouse(*zoom, grip));
+        for (const float part : {0.3f, 0.7f, 1.0f})
+            zoom->mouseDrag(dragged(*zoom, grip, grip.translated(0.0f, -px * part)));
+        zoom->mouseUp(mouse(*zoom, grip.translated(0.0f, -px)));
+        rig.frames(1);
+    };
+    CHECK(height() == 18.0);
+    CHECK(allInView());
+    // A drag up makes the rows taller, by as much as the drag; down again brings the same height back.
+    dragUp(80.0f);
+    CHECK(height() == 36.0);
+    CHECK(keyAt(top() + 100.0f) - keyAt(top() + 100.0f + 36.0f) == 1); // the rows are as tall as it says
+    CHECK(keyAt(top() + 100.0f) - keyAt(top() + 100.0f + 360.0f) == 10);
+    CHECK(allInView());
+    rig.snapshot("play_full_tall_rows");
+    dragUp(-80.0f);
+    CHECK(height() == 18.0);
+    CHECK(allInView());
+    // It stops at both ends.
+    dragUp(-900.0f);
+    CHECK(height() == 6.0);
+    CHECK(allInView());
+    rig.snapshot("play_full_short_rows");
+    dragUp(900.0f);
+    CHECK(height() == 64.0);
+    CHECK(std::abs(keyAt((top() + bottom()) * 0.5f) - 90) <= 1); // too tall for all four: their middle is the view's
+    rig.snapshot("play_full_tallest_rows");
+    // Scrolled until the highest note is at the very top, a taller size does not push it out.
+    zoom->createAccessibilityHandler()->getValueInterface()->setValue(24.0);
+    CHECK(height() == 24.0);
+    juce::MouseWheelDetails wheel{};
+    wheel.deltaY = -120.0f * 0.5f / 256.0f; // one notch towards the lower keys: two rows at this size
+    for (int i = 0; i < 40 && keyAt(top() + 1.0f) > 97; ++i)
+        roll->mouseWheelMove(mouse(*roll, {400.0f, top() + 100.0f}), wheel);
+    const int highest = keyAt(top() + 1.0f);
+    CHECK((highest == 96 || highest == 97));
+    dragUp(40.0f);
+    CHECK(height() == 34.0);
+    CHECK(allInView());
+
+    // Alt+wheel over the rows, and Ctrl+wheel over the keys, zoom around the pointer: the key under it
+    // stays there. Ctrl+wheel over the rows zooms in time and leaves them.
+    wheel.deltaY = 120.0f * 0.5f / 256.0f;
+    const juce::Point<float> spot(500.0f, top() + 217.0f), onKeys(20.0f, top() + 217.0f);
+    const int under = keyAt(spot.y);
+    double before = height();
+    roll->mouseWheelMove(mouse(*roll, spot, juce::ModifierKeys(juce::ModifierKeys::altModifier)), wheel);
+    CHECK(height() > before);
+    CHECK(keyAt(spot.y) == under);
+    before = height();
+    roll->mouseWheelMove(mouse(*roll, onKeys, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), wheel);
+    CHECK(height() > before);
+    CHECK(keyAt(spot.y) == under);
+    before = height();
+    roll->mouseWheelMove(mouse(*roll, spot, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), wheel);
+    CHECK(height() == before);
+    // One notch is felt at every size, the wheel over the zoom key works too, and a fine wheel's small
+    // steps add up.
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    CHECK(height() == 6.0);
+    zoom->mouseWheelMove(mouse(*zoom, grip), wheel);
+    CHECK(height() == 7.0);
+    juce::MouseWheelDetails fine{};
+    fine.deltaY = wheel.deltaY / 8.0f;
+    for (int i = 0; i < 8; ++i)
+        zoom->mouseWheelMove(mouse(*zoom, grip), fine);
+    CHECK(height() == 8.0);
+
+    // The keyboard: the arrows a pixel, four with Shift, Home and End to the ends, Enter fits.
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
+    CHECK(height() == 9.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0)));
+    CHECK(height() == 13.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::downKey)));
+    CHECK(height() == 12.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::endKey)));
+    CHECK(height() == 64.0);
+    CHECK_FALSE(zoom->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey))); // Space is the transport's
+    // Fitted (Enter, or a double-click): the notes fill the view with a row to spare each way, and on
+    // rows no taller than read well.
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
+    const double fitted = std::floor(static_cast<double>(bottom() - top()) / 15.0); // 84 to 96 and a row each way
+    CHECK(height() == std::min(36.0, fitted));
+    CHECK(allInView());
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::endKey));
+    zoom->mouseDoubleClick(mouse(*zoom, grip));
+    CHECK(height() == std::min(36.0, fitted));
+
+    // The size stays with the page: the window opens again with it.
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    for (int i = 0; i < 6; ++i)
+        zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0));
+    CHECK(height() == 30.0);
+    rig.base.reset();
+    rig.base.reset(rig.processor.createEditor());
+    rig.editor = dynamic_cast<ZederiaEditor*>(rig.base.get());
+    REQUIRE(rig.editor != nullptr);
+    rig.frames(3);
+    play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+    REQUIRE(play != nullptr);
+    roll = &play->pianoRoll();
+    zoom = widgetTitled(*play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    CHECK(height() == 30.0);
+    CHECK(allInView());
+    // Nothing of it touched the clip or the undo history.
+    CHECK(rig.processor.clip(0).notes.size() == 4);
+    CHECK(rig.processor.session().history().undoLabel() == "A clip");
 }
 
 TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they go, not below the length set", "[editor][play][fullscreen]") {

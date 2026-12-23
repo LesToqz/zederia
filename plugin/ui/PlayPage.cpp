@@ -13,6 +13,7 @@
 #include <bitset>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace zui {
 
@@ -582,13 +583,122 @@ std::vector<zed::ClipNote>& noteClipboard() {
 }
 
 constexpr float kRollInset = 4.0f;
-constexpr float kKeysWidth = 64.0f, kScrollWidth = 14.0f, kOverviewHeight = 20.0f, kRulerHeight = 18.0f, kSplitHeight = 8.0f;
+constexpr float kKeysWidth = 64.0f, kScrollWidth = 18.0f, kOverviewHeight = 20.0f, kRulerHeight = 18.0f, kSplitHeight = 8.0f;
 // The page's small roll: keys long enough for a C's name on its front, clear of the black keys.
 constexpr float kCompactKeys = 52.0f;
 constexpr float kArrow = 14.0f; // the step arrows at the ends of the scroll bars
 constexpr double kMostPixelsPerBeat = 480.0;
-constexpr float kFewestRowPixels = 6.0f, kMostRowPixels = 40.0f, kLeastLane = 44.0f;
+constexpr float kFewestRowPixels = 6.0f, kMostRowPixels = 64.0f, kLeastLane = 44.0f;
+constexpr double kWheelNotch = 120.0 * 0.5 / 256.0; // the framework's deltaY for one notch of a wheel
 } // namespace
+
+// The piano roll's vertical zoom: a small key above the scroll bar, where FL Studio's piano roll has
+// its own. Drag it up or down and the keys and their rows grow or shrink; the wheel over it and the
+// arrow keys do the same, and a double-click (or Enter) fits the clip's notes to the view. The bar on
+// it is as long as the keys are tall, from a dot to nearly the whole control.
+class RowZoom final : public Widget {
+public:
+    RowZoom() {
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false); // a click leaves the keyboard with the piano roll and its selected notes
+        setTitle("Vertical zoom");
+        setHelp("Vertical zoom", "Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). "
+                                 "Double-click fits the clip's notes.");
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        family = Family::Play;
+    }
+    std::function<float()> height;           // of a row, in pixels
+    std::function<void(float)> onHeight;     // a height from the keys or a screen reader
+    std::function<void()> onPress;           // a drag starts
+    std::function<void(double)> onDrag;      // the height as a factor of the one the drag started from
+    std::function<void(float)> onWheel;      // the wheel's deltaY
+    std::function<void()> onFit;
+
+    bool hasVisibleLabel() const override { return false; } // its place and its bar say what it is, as in FL Studio
+    void draw(juce::Graphics& g) override {
+        const Theme& t = theme();
+        const auto area = getLocalBounds().toFloat().reduced(0.5f);
+        drawPanel(g, area, pressed_ ? t.sunken : isMouseOver() ? t.raised.brighter(0.12f) : t.raised);
+        g.setColour(t.textDim);
+        g.fillPath(glyphPath(Glyph::ChevronUp, area.withHeight(9.0f).withSizeKeepingCentre(7.0f, 7.0f)));
+        g.fillPath(glyphPath(Glyph::ChevronDown, area.withTop(area.getBottom() - 9.0f).withSizeKeepingCentre(7.0f, 7.0f)));
+        const float share = std::log(row() / kFewestRowPixels) / std::log(kMostRowPixels / kFewestRowPixels);
+        const float longest = area.getHeight() - 20.0f;
+        g.setColour(t.control);
+        g.fillRect(juce::Rectangle<float>(4.0f, std::round(3.0f + (longest - 3.0f) * juce::jlimit(0.0f, 1.0f, share))).withCentre(area.getCentre()));
+        drawFocus(g, getLocalBounds().toFloat());
+    }
+
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu())
+            return;
+        pressed_ = true;
+        if (onPress)
+            onPress();
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        // Twice the height for each 80 px up, half of it for each 80 px down: a drag feels the same on
+        // short rows and on tall ones.
+        if (pressed_ && onDrag)
+            onDrag(std::pow(2.0, -static_cast<double>(e.getDistanceFromDragStartY()) / 80.0));
+    }
+    void mouseUp(const juce::MouseEvent&) override {
+        pressed_ = false;
+        repaint();
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (!e.mods.isPopupMenu() && onFit)
+            onFit();
+    }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {
+        if (w.deltaY == 0.0f || !onWheel)
+            Component::mouseWheelMove(e, w);
+        else
+            onWheel(w.deltaY);
+    }
+    bool keyPressed(const juce::KeyPress& key) override {
+        const int code = key.getKeyCode();
+        const float step = key.getModifiers().isShiftDown() ? 4.0f : 1.0f;
+        if (code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey) set(row() + step);
+        else if (code == juce::KeyPress::downKey || code == juce::KeyPress::leftKey) set(row() - step);
+        else if (code == juce::KeyPress::homeKey) set(kFewestRowPixels);
+        else if (code == juce::KeyPress::endKey) set(kMostRowPixels);
+        else if (code == juce::KeyPress::returnKey) { if (onFit) onFit(); }
+        else
+            return false;
+        return true;
+    }
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override {
+        class Value final : public juce::AccessibilityValueInterface {
+        public:
+            explicit Value(RowZoom& z) : z_(z) {}
+            bool isReadOnly() const override { return false; }
+            double getCurrentValue() const override { return static_cast<double>(z_.row()); }
+            juce::String getCurrentValueAsString() const override { return numberText(getCurrentValue()) + " pixels"; }
+            void setValue(double v) override { z_.set(static_cast<float>(v)); }
+            void setValueAsString(const juce::String& s) override { z_.set(s.getFloatValue()); }
+            AccessibleValueRange getRange() const override {
+                return AccessibleValueRange({static_cast<double>(kFewestRowPixels), static_cast<double>(kMostRowPixels)}, 1.0);
+            }
+
+        private:
+            RowZoom& z_;
+        };
+        return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::slider, juce::AccessibilityActions{},
+                                                            juce::AccessibilityHandler::Interfaces{std::make_unique<Value>(*this)});
+    }
+
+private:
+    float row() const { return height ? height() : kFewestRowPixels; }
+    void set(float h) {
+        if (onHeight)
+            onHeight(juce::jlimit(kFewestRowPixels, kMostRowPixels, h));
+    }
+    bool pressed_ = false;
+};
 
 class PianoRoll final : public Widget {
 public:
@@ -603,6 +713,13 @@ public:
         snap_.setHelp("Snap", "The note value that notes snap to as they are added, moved and stretched; the grid shows it.");
         snap_.onClick = [this] { openSnapMenu(); };
         addChildComponent(snap_);
+        zoom_.height = [this] { return rowH; };
+        zoom_.onPress = [this] { zoomFrom_ = heldNotes(); };
+        zoom_.onDrag = [this](double factor) { sizeRows(zoomFrom_, static_cast<float>(static_cast<double>(zoomFrom_.height) * factor)); };
+        zoom_.onHeight = [this](float height) { sizeRows(heldNotes(), height); };
+        zoom_.onWheel = [this](float delta) { wheelRows(delta, {}); };
+        zoom_.onFit = [this] { fitRows(); };
+        addChildComponent(zoom_);
         setFull(false);
     }
     ~PianoRoll() override {
@@ -623,13 +740,14 @@ public:
     }
     // Full screen's view: the pixels a row takes, the velocity lane's height (both kept with the
     // page), the beat at the left edge, the pixels a beat takes and the key boundary at the top edge.
-    float rowH = 16.0f, laneH = 96.0f;
+    float rowH = 18.0f, laneH = 96.0f;
     double viewBeat = 0.0, pxPerBeat = 64.0, topKey = 84.0;
 
     bool full() const { return full_; }
     void setFull(bool on) {
         full_ = on;
         snap_.setVisible(on);
+        zoom_.setVisible(on);
         setHelp("Piano roll", notesHelp());
         fitPending_ = on;
         resized();
@@ -652,11 +770,11 @@ public:
             if (a.overview.contains(p))
                 text = "The whole clip: drag the window to move along it, its edges to zoom; the arrows step a bar.";
             else if (a.keys.contains(p))
-                text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel makes them taller or shorter.";
+                text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel or Ctrl+wheel makes the keys taller or shorter.";
             else if (a.lane.contains(p) || a.laneLabel.contains(p))
                 text = "Drag across notes to set how loud they play: the selected ones, when there are any.";
             else if (a.scroll.contains(p))
-                text = "Drag to scroll through the keys; the arrows move three rows.";
+                text = "Drag to scroll through the keys; the arrows step through them. The small key above makes the keys taller or shorter.";
             else if (a.split.contains(p))
                 text = "Drag to make the velocity lane taller or shorter.";
         }
@@ -671,7 +789,7 @@ public:
 
     // --- Geometry ---------------------------------------------------------------------------------------
     struct Areas {
-        juce::Rectangle<float> corner, overview, ruler, keys, grid, scroll, split, laneLabel, lane;
+        juce::Rectangle<float> corner, overview, ruler, zoom, keys, grid, scroll, split, laneLabel, lane;
     };
     Areas areas() const {
         Areas a;
@@ -686,7 +804,7 @@ public:
         }
         auto top = r.removeFromTop(kOverviewHeight + kRulerHeight);
         a.corner = top.removeFromLeft(kKeysWidth);
-        top.removeFromRight(kScrollWidth);
+        a.zoom = top.removeFromRight(kScrollWidth);
         a.overview = top.removeFromTop(kOverviewHeight);
         a.ruler = top;
         const float lane = juce::jlimit(kLeastLane, std::max(kLeastLane, (r.getHeight() - kSplitHeight) * 0.5f), laneH);
@@ -765,6 +883,7 @@ public:
         const double visible = static_cast<double>(areas().grid.getWidth()) / pxPerBeat;
         return std::max(std::max(c.lengthBeats(), 1.0) + std::max(1, c.beatsPerBar), visible);
     }
+    double rowsInView(const Areas& a) const { return static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH); }
     double clampZoom(double ppb) const {
         const auto& c = page_.clip();
         const double width = std::max(1.0, static_cast<double>(areas().grid.getWidth()));
@@ -776,8 +895,10 @@ public:
         if (!full_ || a.grid.getWidth() < 2.0f || a.grid.getHeight() < 2.0f)
             return;
         rowH = std::round(juce::jlimit(kFewestRowPixels, kMostRowPixels, rowH));
-        const double rows = static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH);
-        topKey = std::round(juce::jlimit(std::min(rows, 128.0), 128.0, topKey));
+        const double rows = rowsInView(a);
+        // The top edge on a whole pixel of a row: drawn sharp, and tall rows scroll smoothly.
+        const double px = static_cast<double>(rowH);
+        topKey = juce::jlimit(std::min(rows, 128.0), 128.0, std::round(topKey * px) / px);
         pxPerBeat = clampZoom(pxPerBeat);
         const double visible = static_cast<double>(a.grid.getWidth()) / pxPerBeat;
         viewBeat = juce::jlimit(0.0, std::max(0.0, extent(page_.clip()) - visible), viewBeat);
@@ -802,8 +923,7 @@ public:
                 high = std::max(high, n.key);
             }
         }
-        const double rows = static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH);
-        topKey = std::floor((low + high + 1) * 0.5 + rows * 0.5);
+        topKey = std::floor((low + high + 1) * 0.5 + rowsInView(a) * 0.5);
         clampView();
     }
     void zoomTime(double factor, float anchorX) {
@@ -814,15 +934,100 @@ public:
         clampView();
         repaint();
     }
-    void zoomRows(float delta, float anchorY) {
+    // What stays in place while the rows change height: a boundary between keys, `offset` pixels under
+    // the top edge; and the notes from `low` to `high` that stay in view, when there are any.
+    struct Held {
+        double key = 66.0, offset = 0.0;
+        int low = 128, high = -1;
+        float height = 18.0f; // the rows' then
+    };
+    // For the zoom key, which says nothing about where to look: the notes in view (the selected ones,
+    // when some of them are), or without any the middle of the view.
+    Held heldNotes() const {
         const auto a = areas();
-        const double offset = static_cast<double>(anchorY - a.grid.getY());
-        const double anchor = topKey - offset / static_cast<double>(rowH);
-        rowH = juce::jlimit(kFewestRowPixels, kMostRowPixels, rowH + delta);
-        topKey = anchor + offset / static_cast<double>(rowH);
+        const auto& c = page_.clip();
+        const auto m = mapFor(c);
+        Held held, chosen;
+        for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
+            const auto& n = c.notes[static_cast<std::size_t>(i)];
+            if (!noteBox(n, m).intersects(a.grid))
+                continue;
+            for (Held* h : {&held, selected.count(i) > 0 ? &chosen : nullptr})
+                if (h != nullptr) {
+                    h->low = std::min(h->low, n.key);
+                    h->high = std::max(h->high, n.key);
+                }
+        }
+        if (chosen.high >= 0)
+            held = chosen;
+        const double middle = static_cast<double>(a.grid.getHeight()) * 0.5;
+        held.key = held.high >= 0 ? (held.low + held.high + 1) * 0.5 : topKey - middle / static_cast<double>(rowH);
+        held.offset = held.high >= 0 ? (topKey - held.key) * static_cast<double>(rowH) : middle;
+        held.height = rowH;
+        return held;
+    }
+    void sizeRows(const Held& held, float height) {
+        const auto a = areas();
+        rowWheel_ = 0.0;
+        rowH = std::round(juce::jlimit(kFewestRowPixels, kMostRowPixels, height));
+        topKey = held.key + held.offset / static_cast<double>(rowH);
+        if (held.high >= 0) { // the notes stay in view while they fit, and in its middle once they do not
+            const double rows = rowsInView(a);
+            const double highest = held.low + rows, lowest = held.high + 1.0;
+            topKey = lowest <= highest ? juce::jlimit(lowest, highest, topKey) : held.key + rows * 0.5;
+        }
         clampView();
         repaint();
     }
+    // Alt+wheel (or Ctrl+wheel over the keys): about a sixth taller or shorter a notch, a pixel at
+    // least, around the pointer at `y`; without one around the notes, as the zoom key.
+    void wheelRows(float delta, std::optional<float> y) {
+        constexpr double kNotch = 1.16;
+        rowWheel_ += static_cast<double>(delta) / kWheelNotch;
+        const float height = static_cast<float>(static_cast<double>(rowH) * std::pow(kNotch, rowWheel_));
+        const float next = std::round(juce::jlimit(kFewestRowPixels, kMostRowPixels, height));
+        if (next == rowH) { // a fine wheel's small steps add up; at either end nothing is owed
+            if (height <= kFewestRowPixels || height >= kMostRowPixels)
+                rowWheel_ = 0.0;
+            return;
+        }
+        // What rounding to a whole pixel gave or took stays owed, so many small steps come to the same as
+        // one notch.
+        const double owed = rowWheel_ - std::log(static_cast<double>(next / rowH)) / std::log(kNotch);
+        if (y.has_value()) {
+            const auto a = areas();
+            Held held;
+            held.offset = static_cast<double>(juce::jlimit(0.0f, a.grid.getHeight(), *y - a.grid.getY()));
+            held.key = topKey - held.offset / static_cast<double>(rowH);
+            sizeRows(held, next);
+        } else {
+            sizeRows(heldNotes(), next);
+        }
+        rowWheel_ = owed;
+    }
+    // The clip's notes from the top of the view to its bottom, with a row to spare each way: as tall as
+    // that allows, within what reads well.
+    void fitRows() {
+        const auto a = areas();
+        const auto& c = page_.clip();
+        int low = 128, high = -1;
+        for (const auto& n : c.notes) {
+            low = std::min(low, n.key);
+            high = std::max(high, n.key);
+        }
+        if (high < 0) { // no notes: the size it opens with
+            low = 60;
+            high = 72;
+            rowH = 18.0f;
+        } else {
+            rowH = std::floor(juce::jlimit(kFewestRowPixels, 36.0f, a.grid.getHeight() / static_cast<float>(high - low + 3)));
+        }
+        topKey = (low + high + 1) * 0.5 + rowsInView(a) * 0.5;
+        clampView();
+        repaint();
+    }
+    // How many rows a notch of the wheel or an arrow of the scroll bar moves: about 54 px.
+    int rowsAStep() const { return std::max(1, juce::roundToInt(54.0f / rowH)); }
     void scrollRows(int rows) {
         topKey += rows;
         clampView();
@@ -931,6 +1136,7 @@ public:
             return;
         const auto a = areas();
         snap_.setBounds(juce::Rectangle<float>(a.corner.getX() + 6.0f, a.corner.getBottom() - 22.0f, a.corner.getWidth() - 12.0f, 20.0f).getSmallestIntegerContainer());
+        zoom_.setBounds(a.zoom.getSmallestIntegerContainer());
         // A view to fit waits for the next frame, when the page has its full-screen room.
         if (!fitPending_)
             clampView();
@@ -1344,7 +1550,7 @@ public:
     }
     juce::Rectangle<float> scrollThumb(const Areas& a) const {
         const auto track = a.scroll.reduced(0.0f, kArrow);
-        const double rows = static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH);
+        const double rows = rowsInView(a);
         const float h = std::max(16.0f, track.getHeight() * static_cast<float>(std::min(1.0, rows / 128.0)));
         const double span = std::max(1.0, 128.0 - rows);
         const float y = track.getY() + (track.getHeight() - h) * static_cast<float>(juce::jlimit(0.0, 1.0, (128.0 - topKey) / span));
@@ -1620,16 +1826,13 @@ public:
             return;
         }
         const auto a = areas();
-        if (e.mods.isCommandDown() || e.mods.isCtrlDown()) {
-            zoomTime(std::exp(static_cast<double>(w.deltaY) * 1.2), e.position.x);
+        const bool ctrl = e.mods.isCommandDown() || e.mods.isCtrlDown();
+        if (e.mods.isAltDown() || (ctrl && (a.keys.contains(e.position) || a.scroll.contains(e.position)))) {
+            wheelRows(w.deltaY, e.position.y);
             return;
         }
-        if (e.mods.isAltDown()) {
-            rowWheel_ += w.deltaY * 16.0f;
-            const float whole = std::trunc(rowWheel_);
-            rowWheel_ -= whole;
-            if (whole != 0.0f)
-                zoomRows(whole, e.position.y);
+        if (ctrl) {
+            zoomTime(std::exp(static_cast<double>(w.deltaY) * 1.2), e.position.x);
             return;
         }
         const bool sideways = std::abs(w.deltaX) > std::abs(w.deltaY);
@@ -1640,10 +1843,10 @@ public:
             repaint();
             return;
         }
-        rowWheel_ += w.deltaY * 12.0f; // about three rows a notch
-        const float whole = std::trunc(rowWheel_);
-        rowWheel_ -= whole;
-        if (whole != 0.0f)
+        scrollWheel_ += static_cast<double>(w.deltaY) / kWheelNotch * rowsAStep();
+        const double whole = std::trunc(scrollWheel_ + (scrollWheel_ > 0.0 ? 1.0e-3 : -1.0e-3));
+        scrollWheel_ -= whole;
+        if (whole != 0.0)
             scrollRows(static_cast<int>(whole));
     }
     bool keyPressed(const juce::KeyPress& key) override {
@@ -1943,16 +2146,16 @@ private:
     }
     void pressScroll(const Areas& a, juce::Point<float> p) {
         if (p.y < a.scroll.getY() + kArrow) {
-            scrollRows(3);
+            scrollRows(rowsAStep());
             return;
         }
         if (p.y > a.scroll.getBottom() - kArrow) {
-            scrollRows(-3);
+            scrollRows(-rowsAStep());
             return;
         }
         const auto thumb = scrollThumb(a);
         if (!thumb.contains(p)) { // a page that way
-            const int page = juce::jmax(1, static_cast<int>(static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH) * 0.9));
+            const int page = juce::jmax(1, static_cast<int>(rowsInView(a) * 0.9));
             scrollRows(p.y < thumb.getY() ? page : -page);
             return;
         }
@@ -1962,7 +2165,7 @@ private:
     }
     void dragScroll(const Areas& a, const juce::MouseEvent& e) {
         const auto track = a.scroll.reduced(0.0f, kArrow);
-        const double rows = static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH);
+        const double rows = rowsInView(a);
         const double travel = std::max(1.0, static_cast<double>(track.getHeight() - scrollThumb(a).getHeight()));
         topKey = dragTopKey_ - static_cast<double>(e.getDistanceFromDragStartY()) * std::max(1.0, 128.0 - rows) / travel;
         clampView();
@@ -1991,6 +2194,8 @@ private:
     Context& ctx_;
     PlayPage& page_;
     Button snap_{"1/16"};
+    RowZoom zoom_;
+    Held zoomFrom_; // where a drag of the zoom key started
     zed::Clip live_, origin_, before_;
     bool editing_ = false, full_ = false, fitPending_ = false, adding_ = false;
     int justAdded_ = -1;      // the note the last click added, for a double-click on empty space
@@ -2004,7 +2209,8 @@ private:
     juce::Point<float> selectFrom_;
     std::set<int> selectedBefore_;
     juce::Rectangle<float> marquee_;
-    float dragLane_ = 0.0f, rowWheel_ = 0.0f;
+    float dragLane_ = 0.0f;
+    double rowWheel_ = 0.0, scrollWheel_ = 0.0; // what the wheel still owes, in notches and in rows
     double dragExtent_ = 1.0, dragBeat_ = 0.0, dragZoom_ = 1.0, dragTopKey_ = 0.0;
     juce::MouseCursor::StandardCursorType cursor_ = juce::MouseCursor::NormalCursor;
 };

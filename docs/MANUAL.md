@@ -293,6 +293,11 @@ page stays in full screen for when you return.
   piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on the C
   keys, and the key you click or a note the clip plays goes down, as a key you play does there.
   **Snap** in the corner sets the note value notes snap to (1/1 to 1/32, triplets, or none).
+- **Vertical zoom**: the small key at the top right, above the scroll bar, makes the piano keys and
+  their rows taller or shorter, as the one in the same place of FL Studio's piano roll does. Drag it
+  up or down, or turn the wheel over it; the bar on it is as long as the keys are tall. Your notes
+  stay in view as the size changes (the selected ones, when there are any), and a double-click fits
+  all of the clip's notes to the view. The size stays as you leave it.
 - Note names follow the host's piano roll, so a note keeps its name when it goes there: inside FL
   Studio middle C (MIDI note 60) is **C5**, as in FL's piano roll, and a C8 here is a C8 there. In
   Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and Logic (their default) it is C3; in
@@ -308,8 +313,9 @@ page stays in full screen for when you return.
   Drag in the velocity lane to set the velocity of the notes under the pointer (only the selected
   ones when there are any).
 - The wheel scrolls the rows; Shift+wheel moves along the clip, Ctrl+wheel zooms in time, and
-  Alt+wheel makes the rows taller or shorter. While Play runs, the view follows the playhead a page
-  at a time; the keys of the notes under the playhead light up.
+  Alt+wheel (or Ctrl+wheel over the keys) makes the rows taller or shorter around the pointer. While
+  Play runs, the view follows the playhead a page at a time; the keys of the notes under the playhead
+  go down.
 
 ## 9. The LIBRARY page
 
@@ -983,6 +989,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Paste clip | Replaces this slot's clip with the one copied. |
 | Bars | The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel or double-click to type. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
+| Vertical zoom | Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). Double-click fits the clip's notes. |
 | Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 
 ### The LIBRARY page
