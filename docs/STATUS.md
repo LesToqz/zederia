@@ -826,7 +826,7 @@ Milestone 7:
   - The packaged VST3, CLAP, Standalone, `zederia-mcp` and `zederia-cli` report 1.1.2. Tests: 466 of 467 in the full run; `interface cost while animating` read 2.12 % against 2 % there and 1.6 to 1.7 % in three runs alone. Not run: `scripts/test-installer.ps1` (it needs an administrator's shell), pluginval and clap-validator (not on this machine).
 
 ## Next
-- Follow an update from the installed 1.1.1 to its end, from the VST3 plug-in in FL Studio.
+- With 1.1.3, the user follows an update to its end from the VST3 plug-in in FL Studio (decided on 2026-12-23).
 - Paste notes from FL Studio's piano roll with an installed build: the menu's blink, Zederia's window in front again afterwards, and Ctrl+V twice in a row.
 - In FL Studio with an installed build: the markers' right-click menu and typing a name (the keyboard goes back to FL after it), and an agent's `clip_player` paste of notes copied in FL's piano roll. Then whether FL takes marker events in a pasted clip.
 - Listen to the factory presets in a host and work through the rest of the host checklist (Measurements): the CLAP plug-in, a small audio buffer, automation drawn by hand, the downloaded installer with SmartScreen, an uninstall from Settings by hand.

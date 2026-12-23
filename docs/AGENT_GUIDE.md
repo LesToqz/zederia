@@ -3,7 +3,8 @@
 This guide is for AI agents that drive Zederia through `zederia-mcp`. It is also served by the
 server as the resource `zederia://guide/agent`. It explains how the instrument is built, what its
 parameters do musically, how to design sounds by measuring them, the loudness and naming
-conventions to keep, worked examples, and a cookbook of short sessions (section 13).
+conventions to keep, worked examples, and a cookbook of short sessions (section 13). Sections 14 and
+15 are for agents that work on its source: how to commit, and how in-app updates work with GitHub.
 
 Zederia is a wavetable synthesizer: three oscillators, a Sub and a Texture source, two filters
 per voice, four envelopes, eight LFOs, two random generators, eight macros, a 64-route modulation
@@ -704,3 +705,102 @@ For agents that work on Zederia's source rather than its sounds:
   changed and why.
 - Never commit straight to `master`: work on a branch.
 - Do not push, tag or publish a release unless asked.
+
+## 15. In-app updates: how Zederia is linked with GitHub
+
+Zederia updates itself from this repository's GitHub releases. There is no server of our own and no
+account: publishing a release on GitHub is what offers it to every user.
+
+**When you drive Zederia with its tools**: none of them looks for an update or starts one. That stays
+the user's click. If they ask, tell them: the icon beside the menu in the top bar looks for a newer
+version when clicked, and lights up as a download arrow when there is one. A copy that never
+shows that icon is too old to update itself: the newest installer has to be run by hand once.
+`get_status` names the version of the server (`server`, `version`), which is installed with Zederia.
+Do not download or run an installer for them.
+
+The rest of this section is for agents that work on Zederia's source. `<version>` stands for a
+release's number, three numbers with dots between them.
+
+### The way of an update
+
+```
+release on GitHub (tag v<version>, file ZederiaSetup-<version>.exe)
+   |   GitHub works out the file's size and SHA-256 ("digest")
+   v
+api.github.com/repos/LesToqz/zederia/releases/latest     asked once a day, or by a click on the icon
+   |   newer than the running version? the right file, address, size and digest?
+   v
+the icon lights up  ->  popup: What's new, Update now
+   |   Update now asks GitHub again, then downloads from github.com/LesToqz/zederia/releases/download/
+   v
+%LOCALAPPDATA%\Zederia\updates\ZederiaSetup-<version>.exe     kept only when size and SHA-256 match
+   |   Start installer: checked once more and held, so that nothing can replace it
+   v
+the installer, with Windows' administrator prompt  ->  the user closes the host and goes on
+```
+
+### What is read from GitHub
+
+One unauthenticated `GET` to the `releases/latest` address, with nothing about the user in it. Of the
+answer only these fields count:
+
+```json
+{"tag_name": "v<version>", "draft": false, "prerelease": false,
+ "assets": [{"name": "ZederiaSetup-<version>.exe", "size": <bytes>, "digest": "sha256:<64 hex digits>",
+   "browser_download_url": "https://github.com/LesToqz/zederia/releases/download/v<version>/ZederiaSetup-<version>.exe"}]}
+```
+
+The release is offered only when all of it holds: neither a draft nor a pre-release; the numbers in
+the tag are higher than `zed::kVersion`, compared one by one (1.10.0 is newer than 1.9.2); an asset has
+exactly that name and exactly that address in this repository; and it has a size and a SHA-256.
+GitHub never names a draft or a pre-release as the latest, so neither reaches anyone. An error, no
+connection or an answer that is not understood changes nothing: the daily check says nothing, and
+only a click on the icon says that it did not work. GitHub answers 60 such questions an hour from one
+internet address.
+
+`What's new` opens `https://github.com/LesToqz/zederia/releases/latest` in the browser, so the text of
+the GitHub release is what users read there.
+
+### Where it is in the code
+
+| What | Where |
+|---|---|
+| Asking, comparing, downloading, checking, starting the installer | `plugin/Updater.h`, `plugin/Updater.cpp` |
+| The icon and its popup | `TopBar::update` and `UpdatePanel` in `plugin/ui/Shell.*`; opened by `ZederiaEditor::toggleUpdate` |
+| The daily check when a window opens | the constructor of `ZederiaEditor` (`Updater::checkIfDue`) |
+| A click on the icon while nothing newer is known | `UpdatePanel::open` (`Updater::checkNow`) |
+| The switch in the preferences (the daily check only) | `plugin/ui/Palette.cpp` |
+| `update_check`, `last_update_check`, `update_found` in `%APPDATA%\Zederia\settings.json` | `plugin/Prefs.*` |
+| The running version | `project(Zederia VERSION ...)` in `CMakeLists.txt`, as `zed::kVersion` |
+| Tests, with canned answers and no network | `tests/plugin/test_updater.cpp` (tag `[updates]`) |
+
+One `Updater` with one thread serves all instances in a process and goes with the last one. The
+settings file is shared by every host and the Standalone, so what one finds the others offer too.
+Only a plug-in in a host and the Standalone have an updater: tests, `zederia-cli` and pluginval never
+use the network, and their header has no update icon.
+
+### Rules to keep when you change it
+
+- Run nothing that is not proven: a missing or wrong size or SHA-256 means the file is deleted.
+- Take the installer only from this repository's release address over HTTPS. GitHub redirects from
+  there to its file store; every step stays HTTPS, and Windows checks the certificates.
+- Never work on the audio or the message thread, and let the last instance close at once, also in the
+  middle of a download or while the installer is open.
+- Download and start nothing until the user clicks.
+- No tests on the network. A new case goes into the canned answers, and a safeguard gets a test that
+  fails without it.
+- The names are a contract with every installed copy: the repository's address, the tag `v<version>`
+  and `ZederiaSetup-<version>.exe`. Change one, and the versions out there no longer find updates.
+
+### Publishing
+
+`BUILD.md`, "Publishing a release", has the steps: version, documents, tests, installer, tag, a draft
+with the installer, publish, and a look at what the API says. Three things matter most here:
+
+- Raise the version for every release. Whoever runs a version is never offered the same one again,
+  so another installer must not go under a published number.
+- Publish only when the installer is attached. A latest release without it is offered to nobody.
+- A release reaches everyone within about a day. To take it back, mark it as a pre-release on GitHub:
+  the one before it is the latest again. Whoever has installed it keeps it until a higher version comes.
+
+As section 14 says, publish only when the user asks for it.
