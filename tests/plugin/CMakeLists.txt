@@ -13,7 +13,9 @@ target_include_directories(zederia_plugin_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/plugin
     $<TARGET_PROPERTY:Zederia,INCLUDE_DIRECTORIES>)
 target_link_libraries(zederia_plugin_tests PRIVATE Zederia zederia_core zederia_mcp_lib Catch2::Catch2)
-catch_discover_tests(zederia_plugin_tests TEST_PREFIX "plugin." TEST_SPEC "~[perf]" PROPERTIES TIMEOUT 600)
+catch_discover_tests(zederia_plugin_tests TEST_PREFIX "plugin." TEST_SPEC "~[perf]~[clipboard]" PROPERTIES TIMEOUT 600)
+# The clipboard is one for the whole computer: the tests that use it never run beside each other.
+catch_discover_tests(zederia_plugin_tests TEST_PREFIX "plugin." TEST_SPEC "[clipboard]" PROPERTIES TIMEOUT 600 RESOURCE_LOCK clipboard)
 # The interface and workshop measurements run alone: tests running beside them would be counted
 # as the interface's time.
 catch_discover_tests(zederia_plugin_tests TEST_PREFIX "plugin." TEST_SPEC "[perf]" PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)

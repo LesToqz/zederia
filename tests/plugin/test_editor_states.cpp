@@ -1060,7 +1060,7 @@ TEST_CASE("editor: the playhead marker moves with a click or a drag in the ruler
     }
 }
 
-TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen]") {
+TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen][clipboard]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {
         p.clips[0] = steps(1, 8, 140.0);
@@ -1911,7 +1911,7 @@ TEST_CASE("editor: a marker shows its flag at its place, its name as far as the 
         }
 }
 
-TEST_CASE("editor: markers go with the clip: Copy clip, Export MIDI and Import MIDI, and stay out of what a host pastes", "[editor][play][markers][host]") {
+TEST_CASE("editor: markers go with the clip: Copy clip, Export MIDI and Import MIDI, and stay out of what a host pastes", "[editor][play][markers][host][clipboard]") {
     auto clip = steps(4, 8);
     clip.markers = {{0.0, "Verse"}, {8.0, "2"}};
     MarkerRig r(true, clip);
@@ -2258,7 +2258,7 @@ TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they 
     CHECK(rig.processor.clip(1).notes[0].start == Catch::Approx(0.25));
 }
 
-TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen]") {
+TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen][clipboard]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {
         p.clips[0] = steps(1, 4); // four notes in the first beat, one bar
@@ -2430,7 +2430,7 @@ const std::vector<std::uint8_t> kFromFl = {
     0x30, 0x80, 0x4d, 0x40, 0, 0xff, 0x2f, 0};
 } // namespace
 
-TEST_CASE("editor: notes copied in FL Studio's piano roll paste into the clip player", "[editor][play][fullscreen][host][flpaste]") {
+TEST_CASE("editor: notes copied in FL Studio's piano roll paste into the clip player", "[editor][play][fullscreen][host][flpaste][clipboard]") {
     Rig rig(nullptr, false, true);
     rig.editor->showPage(ZederiaEditor::Play);
     auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
@@ -2545,7 +2545,7 @@ TEST_CASE("editor: notes copied in FL Studio's piano roll paste into the clip pl
 #endif
 
 #ifdef _WIN32
-TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
+TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host][clipboard]") {
     Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place
     REQUIRE(zui::PresetKeys::hooked());
     rig.processor.session().edit("A clip", [](zed::Patch& p) {
