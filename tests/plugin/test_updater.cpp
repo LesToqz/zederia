@@ -181,6 +181,11 @@ struct Rig {
         updater->checkIfDue();
         updater->finish();
     }
+    Updater::Status checkNow() {
+        updater->checkNow();
+        updater->finish();
+        return updater->status();
+    }
     Updater::Status download() {
         updater->download();
         updater->finish();
@@ -388,13 +393,87 @@ TEST_CASE("updates: a newer version is found once a day, kept between checks and
     CHECK(Prefs::get().lastUpdateCheck == rig.now);
 }
 
-TEST_CASE("updates: switched off, nothing is asked and nothing offered", "[updates]") {
-    Rig rig;
+TEST_CASE("updates: whoever asks is told what there is, and the daily check goes on as before", "[updates]") {
+    Rig rig("1.1.2");
     rig.check();
-    REQUIRE(rig.updater->offered() == "1.1.2");
+    CHECK(rig.updater->status().step == Step::Offer); // the daily check says nothing
+    const auto lastCheck = Prefs::get().lastUpdateCheck;
+    // Minutes after the daily check, and as often as the person likes.
+    rig.now += 5 * 60 * 1000;
+    for (std::size_t times = 2; times <= 3; ++times) {
+        CHECK(rig.checkNow().step == Step::UpToDate);
+        CHECK(rig.updater->offered().isEmpty());
+        CHECK(rig.network->asked.size() == times);
+    }
+    CHECK(Prefs::get().lastUpdateCheck == lastCheck);
+    // A newer one came out: offered from then on, also in the next session.
+    rig.network->pages[kApi].body = release("1.1.3").dump();
+    CHECK(rig.checkNow().step == Step::Offer);
+    CHECK(rig.updater->offered() == "1.1.3");
+    CHECK(rig.launched.empty());
+    CHECK(rig.filesLeft() == 0); // looking downloads nothing
+    rig.start("1.1.2");
+    CHECK(rig.updater->offered() == "1.1.3");
+    // The day's own check still comes a day after the last one.
+    rig.now += 24 * 60 * 60 * 1000;
+    rig.check();
+    CHECK(rig.network->asked == std::vector<juce::String>{kApi});
+    // Only while the answer is on its way is there nothing else to do.
+    rig.start("1.1.2");
+    rig.network->pages[kApi].body = release("1.1.3").dump();
+    rig.network->stalls = kApi;
+    rig.updater->checkNow();
+    rig.network->waitUntilStalled();
+    CHECK(rig.updater->status().step == Step::Checking);
+    rig.updater->checkNow();
+    rig.updater->download();
+    CHECK(rig.updater->status().step == Step::Checking);
+    rig.network->cancel(); // of the connection: the answer was there
+    rig.updater->finish();
+    CHECK(rig.updater->status().step == Step::Offer);
+    CHECK(rig.network->asked.size() == 1);
+    // The last window closes in the middle of it.
+    rig.updater->checkNow();
+    rig.network->waitUntilStalled();
+    const auto before = std::chrono::steady_clock::now();
+    rig.updater.reset();
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(2));
+}
+
+TEST_CASE("updates: whoever asks hears when GitHub does not answer", "[updates]") {
+    Rig rig;
+    rig.network->pages.erase(kApi); // no connection
+    auto status = rig.checkNow();
+    CHECK(status.step == Step::CheckFailed);
+    CHECK(status.problem.contains("internet connection"));
+    for (const int code : {301, 403, 404, 429, 500}) { // 403 and 429: asked too often from this address
+        INFO(code);
+        rig.network->pages[kApi] = {code, release().dump(), "https://example.com/"};
+        status = rig.checkNow();
+        CHECK(status.step == Step::CheckFailed);
+        CHECK(status.problem.contains("later"));
+    }
+    rig.network->pages[kApi] = {200, "<html>Sign in</html>", {}};
+    CHECK(rig.checkNow().step == Step::CheckFailed);
+    CHECK(rig.updater->offered().isEmpty());
+    rig.network->pages[kApi].body = release().dump();
+    CHECK(rig.checkNow().step == Step::Offer);
+    CHECK(rig.updater->offered() == "1.1.2");
+    // What is known stays known.
+    rig.network->pages.erase(kApi);
+    CHECK(rig.checkNow().step == Step::CheckFailed);
+    CHECK(rig.updater->offered() == "1.1.2");
+}
+
+TEST_CASE("updates: switched off, nothing is asked unless the person asks", "[updates]") {
+    Rig rig;
     Prefs::get().updateCheck = false;
     Prefs::get().saveUpdates();
-    CHECK(rig.updater->offered().isEmpty());
+    rig.check();
+    CHECK(rig.network->asked.empty());
+    CHECK(rig.checkNow().step == Step::Offer);
+    CHECK(rig.updater->offered() == "1.1.2"); // the one who asked gets the offer
+    CHECK_FALSE(Prefs::get().updateCheck);
     rig.now += 48 * 60 * 60 * 1000;
     rig.check();
     CHECK(rig.network->asked.size() == 1);
@@ -758,44 +837,62 @@ struct Window {
 
 } // namespace
 
-TEST_CASE("updates: the icon shows in the top bar for as long as a newer version is offered", "[updates][editor]") {
+namespace {
+
+// The icon offers a newer version, lit; or it only looks for one.
+bool offers(zui::Button& icon) {
+    CHECK(icon.isVisible());
+    CHECK(icon.getTooltip().contains("is available") == (icon.glyph == zui::Glyph::Update));
+    CHECK((icon.glyph == zui::Glyph::Update || icon.glyph == zui::Glyph::Refresh));
+    CHECK(icon.lampGlyph == (icon.glyph == zui::Glyph::Update));
+    return icon.glyph == zui::Glyph::Update && icon.toggled();
+}
+
+} // namespace
+
+TEST_CASE("updates: the icon in the top bar lights up for as long as a newer version is offered", "[updates][editor]") {
     Rig rig;
     juce::Rectangle<int> alone;
     {
         Window window(rig);
-        CHECK_FALSE(window.icon().isVisible()); // nothing is known yet
+        CHECK_FALSE(offers(window.icon())); // nothing is known yet
+        CHECK_FALSE(window.icon().toggled());
         alone = window.editor->topBar().presetWindow();
         window.settle(rig);
         CHECK(rig.network->asked == std::vector<juce::String>{kApi}); // opening the window asked
-        REQUIRE(window.icon().isVisible());
+        REQUIRE(offers(window.icon()));
         CHECK(window.icon().getTooltip() == "Zederia 1.1.2 is available");
         CHECK_FALSE(window.popup().isVisible()); // nobody asked for it
         const auto& bar = window.editor->topBar();
         CHECK(window.icon().getX() >= bar.menu.getRight());
         CHECK(window.icon().getRight() <= bar.presetWindow().getX());
-        CHECK(bar.presetWindow().getRight() == alone.getRight()); // nothing else moved
+        CHECK(bar.presetWindow() == alone); // nothing moved
         window.snapshot("icon");
     }
     {
         INFO("a new session on the same day: there from the first frame, and nothing asked");
         rig.start("1.1.1");
         Window window(rig);
-        CHECK(window.icon().isVisible());
+        CHECK(offers(window.icon()));
         window.settle(rig);
         CHECK(rig.network->asked.empty());
-        CHECK(window.icon().isVisible());
+        CHECK(offers(window.icon()));
     }
     {
         INFO("the newer version runs");
         rig.start("1.1.2");
         Window window(rig);
         window.settle(rig);
-        CHECK_FALSE(window.icon().isVisible());
+        CHECK_FALSE(offers(window.icon()));
         CHECK(window.editor->topBar().presetWindow() == alone);
         window.snapshot("none");
+        window.processor.setUpdater(nullptr); // tests and tools: no icon, and its place goes to the preset
+        window.editor->tickFrame();
+        CHECK_FALSE(window.icon().isVisible());
+        CHECK(window.editor->topBar().presetWindow().getWidth() > alone.getWidth());
     }
     {
-        INFO("no connection: as if there were no updater");
+        INFO("no connection: the daily check says nothing");
         rig.start("1.1.1");
         Prefs::get().updateFound = {};
         Prefs::get().lastUpdateCheck = 0;
@@ -803,9 +900,94 @@ TEST_CASE("updates: the icon shows in the top bar for as long as a newer version
         Window window(rig);
         window.settle(rig);
         CHECK(rig.network->asked == std::vector<juce::String>{kApi});
-        CHECK_FALSE(window.icon().isVisible());
+        CHECK_FALSE(offers(window.icon()));
+        CHECK_FALSE(window.popup().isVisible());
         CHECK_FALSE(window.editor->helpStrip().showingMessage());
     }
+}
+
+TEST_CASE("updates: a click on the icon looks for a newer version and says what it found", "[updates][editor]") {
+    Rig rig("1.1.2");
+    Window window(rig);
+    Window other(rig); // a second instance in the same host
+    window.settle(rig);
+    other.settle(rig);
+    auto& popup = window.popup();
+    rig.network->asked.clear();
+
+    // Asked at once, the daily check of a moment ago notwithstanding.
+    rig.network->stalls = kApi;
+    window.icon().onClick();
+    REQUIRE(popup.isVisible());
+    CHECK(window.icon().toggled()); // lit while its popup is open
+    CHECK_FALSE(offers(window.icon()));
+    CHECK(popup.heading() == "Checking for updates");
+    CHECK_FALSE(popup.action.isEnabled());
+    rig.network->waitUntilStalled();
+    window.snapshot("checking");
+    rig.network->stalls = {};
+    rig.network->cancel();
+    window.settle(rig);
+    CHECK(rig.network->asked == std::vector<juce::String>{kApi});
+    CHECK(popup.isVisible());
+    CHECK(popup.heading() == "You're up to date");
+    CHECK(popup.text() == "No new updates found.");
+    CHECK(popup.getDescription().contains(juce::String("Version ") + zed::kVersion));
+    CHECK(popup.news.isVisible());
+    CHECK(popup.action.text() == "Try again");
+    CHECK(popup.action.isEnabled());
+    window.snapshot("up_to_date");
+    other.editor->tickFrame();
+    CHECK_FALSE(other.popup().isVisible()); // only where it was asked
+    CHECK_FALSE(other.icon().toggled());
+
+    // Try again, now without a connection.
+    rig.network->pages.erase(kApi);
+    popup.action.onClick();
+    window.settle(rig);
+    CHECK(popup.heading() == "Could not check for updates");
+    CHECK(popup.text().contains("internet connection"));
+    window.snapshot("check_failed");
+    // Closed, the icon is as before; the next click asks again and finds a newer version.
+    window.icon().onClick();
+    CHECK_FALSE(popup.isVisible());
+    CHECK_FALSE(window.icon().toggled());
+    rig.network->pages[kApi].body = release("1.1.3").dump();
+    window.icon().onClick();
+    CHECK(popup.heading() == "Checking for updates"); // not what was there before
+    window.settle(rig);
+    CHECK(popup.isVisible());
+    CHECK(popup.heading() == "Zederia 1.1.3 is available");
+    CHECK(popup.action.text() == "Update now");
+    CHECK(offers(window.icon()));
+    other.editor->tickFrame();
+    CHECK(offers(other.icon())); // known to every window
+    CHECK_FALSE(other.popup().isVisible());
+    // The offer is there, so a click only opens it.
+    const auto asked = rig.network->asked.size();
+    window.icon().onClick();
+    window.icon().onClick();
+    window.settle(rig);
+    CHECK(rig.network->asked.size() == asked);
+    CHECK(popup.heading() == "Zederia 1.1.3 is available");
+    CHECK(rig.launched.empty());
+    CHECK(rig.filesLeft() == 0);
+}
+
+TEST_CASE("updates: a version the daily check finds takes the place of \"up to date\"", "[updates][editor]") {
+    Rig rig("1.1.2");
+    Window window(rig);
+    window.settle(rig);
+    window.icon().onClick();
+    window.settle(rig);
+    REQUIRE(window.popup().heading() == "You're up to date");
+    rig.network->pages[kApi].body = release("1.1.3").dump();
+    rig.now += 25 * 60 * 60 * 1000;
+    rig.updater->checkIfDue();
+    window.settle(rig);
+    CHECK(offers(window.icon()));
+    CHECK(window.popup().heading() == "Zederia 1.1.3 is available");
+    CHECK(window.popup().action.text() == "Update now");
 }
 
 TEST_CASE("updates: a release taken back takes its icon and popup with it", "[updates][editor]") {
@@ -818,7 +1000,7 @@ TEST_CASE("updates: a release taken back takes its icon and popup with it", "[up
     rig.now += 25 * 60 * 60 * 1000;
     rig.updater->checkIfDue();
     window.settle(rig);
-    CHECK_FALSE(window.icon().isVisible());
+    CHECK_FALSE(offers(window.icon()));
     CHECK_FALSE(window.popup().isVisible());
 }
 
@@ -826,7 +1008,7 @@ TEST_CASE("updates: the preferences switch the check off and on", "[updates][edi
     Rig rig;
     Window window(rig);
     window.settle(rig);
-    REQUIRE(window.icon().isVisible());
+    REQUIRE(offers(window.icon()));
     window.editor->showPrefs();
     auto* row = window.preference("Updates");
     REQUIRE(row != nullptr);
@@ -835,34 +1017,36 @@ TEST_CASE("updates: the preferences switch the check off and on", "[updates][edi
     window.editor->applyLayout();
     window.editor->helpStrip().show(row->helpTitle, row->helpText); // one line: it has to fit
     window.snapshot("preferences");
-    rig.network->stalls = kStore;
-    rig.updater->download();
-    rig.network->waitUntilStalled();
     row->onClick();
     CHECK(row->text() == "Off");
-    window.settle(rig); // the download under way ended with it
-    CHECK(rig.updater->status().step == Step::Offer);
-    CHECK_FALSE(window.icon().isVisible());
+    window.settle(rig);
+    CHECK(offers(window.icon())); // what is known stays known
     Prefs file;
     REQUIRE(file.load(Prefs::file()));
     CHECK_FALSE(file.updateCheck);
     // Off: days later nothing is asked, whatever opens.
-    rig.start("1.1.1");
+    rig.start("1.1.2");
     rig.now += 30 * 24 * 60 * 60 * 1000ll;
     window.processor.setUpdater(rig.updater);
     {
         Window later(rig);
         later.settle(rig);
         CHECK(rig.network->asked.empty());
-        CHECK_FALSE(later.icon().isVisible());
+        CHECK_FALSE(offers(later.icon()));
+        rig.network->pages[kApi].body = release("1.1.2").dump();
+        later.icon().onClick(); // unless the person asks
+        later.settle(rig);
+        CHECK(later.popup().heading() == "You're up to date");
+        CHECK(row->text() == "Off");
+        rig.network->asked.clear();
     }
     // On again: asked at once, as the last answer is old.
-    rig.network->pages[kApi].body = release().dump();
+    rig.network->pages[kApi].body = release("1.1.3").dump();
     row->onClick();
     CHECK(row->text() == "Checked once a day");
     window.settle(rig);
     CHECK(rig.network->asked == std::vector<juce::String>{kApi});
-    CHECK(window.icon().isVisible());
+    CHECK(offers(window.icon()));
 }
 
 TEST_CASE("updates: the popup leads from the offer to the installer, one step at a time", "[updates][editor]") {
@@ -977,7 +1161,7 @@ TEST_CASE("updates: the popup leads from the offer to the installer, one step at
     popup.action.onClick(); // Close
     CHECK_FALSE(popup.isVisible());
     window.editor->tickFrame();
-    CHECK(window.icon().isVisible()); // this session still runs the old version
+    CHECK(offers(window.icon())); // this session still runs the old version
 }
 
 TEST_CASE("updates: the popup's texts fit at every size, also the Standalone's and the longest", "[updates][editor]") {

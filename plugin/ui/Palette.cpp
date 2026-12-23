@@ -192,7 +192,7 @@ PrefsPanel::PrefsPanel(Context& ctx) : ctx_(ctx) {
            });
     addRow("Agent link", "Lets AI agents work on this instance. Switch it, and connect an agent, on the AGENT page.",
            [this] { return ctx_.processor.agentLink().enabled() ? juce::String("On (AGENT page)") : juce::String("Off (AGENT page)"); }, [](Button&) {});
-    addRow("Updates", "Asks GitHub (api.github.com) once a day for a newer version, and shows an icon in the top bar when there is one. "
+    addRow("Updates", "Asks GitHub (api.github.com) once a day for a newer version; the icon beside the menu lights up when there is one. "
                       "Sends nothing about you, and downloads nothing by itself.",
            [&p] { return p.updateCheck ? juce::String("Checked once a day") : juce::String("Off"); },
            [this, &p](Button&) {
@@ -200,12 +200,8 @@ PrefsPanel::PrefsPanel(Context& ctx) : ctx_(ctx) {
                p.loadUpdates(); // another copy of Zederia may have checked meanwhile
                p.updateCheck = on;
                p.saveUpdates();
-               if (auto* updater = ctx_.processor.updater()) {
-                   if (on)
-                       updater->checkIfDue();
-                   else
-                       updater->cancelDownload(); // its icon goes too
-               }
+               if (auto* updater = ctx_.processor.updater())
+                   updater->checkIfDue();
            });
     offlineQuality = std::make_unique<ChoiceBox>(ctx, "global.quality_offline", "Offline quality");
     offlineQuality->labelAbove = false;

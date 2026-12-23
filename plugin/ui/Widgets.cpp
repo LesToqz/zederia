@@ -1309,6 +1309,18 @@ juce::Path glyphPath(Glyph glyph, juce::Rectangle<float> b) {
         p.addTriangle(P(0.2f, 0.4f), P(0.8f, 0.4f), P(0.5f, 0.73f));
         line(0.14f, 0.9f, 0.86f, 0.9f, 0.13f);
         break;
+    case Glyph::Refresh: // two arrows chasing each other round a circle
+        for (const float from : {-1.2f, -1.2f + juce::MathConstants<float>::pi}) {
+            const float to = from + 2.0f, r = 0.37f;
+            juce::Path a;
+            a.addCentredArc(x + w * 0.5f, y + h * 0.5f, w * r, h * r, 0.0f, from, to, true);
+            juce::PathStrokeType(0.13f * w).createStrokedPath(a, a);
+            p.addPath(a);
+            const juce::Point<float> out(std::sin(to), -std::cos(to)), on(std::cos(to), std::sin(to)); // from the centre, and onwards
+            const auto at = [&](float along, float across) { return P(0.5f + out.x * (r + across) + on.x * along, 0.5f + out.y * (r + across) + on.y * along); };
+            p.addTriangle(at(-0.03f, -0.21f), at(-0.03f, 0.21f), at(0.28f, -0.05f));
+        }
+        break;
     // The drawing shapes, as the line each draws across a segment.
     case Glyph::ShapeLine: line(0.1f, 0.8f, 0.9f, 0.2f, 0.13f); break;
     case Glyph::ShapeFlat: line(0.1f, 0.5f, 0.9f, 0.5f, 0.13f); line(0.1f, 0.25f, 0.1f, 0.75f, 0.08f); line(0.9f, 0.25f, 0.9f, 0.75f, 0.08f); break;

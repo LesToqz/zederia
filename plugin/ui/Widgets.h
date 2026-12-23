@@ -345,7 +345,8 @@ enum class Glyph {
     History, Gear, Link, Trash, Help, Check,
     Expand, Collapse, Export, // full screen in and out; a file going out to another program
     Pause,
-    Update, // a newer version to download
+    Update,  // a newer version to download
+    Refresh, // looks for one
     // Drawing shapes (the workshop's tools): the silhouette each draws.
     ShapeLine, ShapeFlat, ShapeRampUp, ShapeRampDown, ShapeSine, ShapeCurve
 };

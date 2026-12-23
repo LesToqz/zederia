@@ -123,6 +123,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     prefs_->onLayout = [this] { applyLayout(); };
     history_->onClose = [this] { history_->setVisible(false); };
     update_->onClose = [this] { update_->setVisible(false); };
+    update_->onShown = [this](bool open) { topBar_->setUpdateOpen(open); };
 
     ctx_.openParamMenu = [this](ParamWidget& w) { openParamMenu(w); };
     ctx_.hoverParam = [this](ParamWidget* w) {
@@ -523,11 +524,11 @@ void ZederiaEditor::toggleUpdate() {
     const bool show = !update_->isVisible();
     const bool keyboard = topBar_->update.hasKeyboardFocus(false);
     closeOverlays();
-    update_->setVisible(show);
     if (show) {
+        update_->open();
         update_->toFront(false); // the keyboard stays where it is, but for someone who opened it with the keyboard
         if (keyboard && isShowing())
-            update_->action.grabKeyboardFocus();
+            (update_->action.isEnabled() ? update_->action : update_->news).grabKeyboardFocus();
     }
 }
 

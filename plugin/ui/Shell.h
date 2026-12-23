@@ -53,7 +53,10 @@ public:
     std::function<void(int)> onStepPreset;
 
     Button menu{"", Glyph::Menu}, prev{"", Glyph::Prev}, next{"", Glyph::Next}, save{"Save", Glyph::Save};
-    Button update{"", Glyph::Update}; // hidden unless a newer version is offered (Updater.h)
+    // Looks for a newer version, or offers the one that is known (Updater.h). Hidden in tests and
+    // tools, which have no updater.
+    Button update{"", Glyph::Refresh};
+    void setUpdateOpen(bool open); // its popup shows
     Button presetName{"Init"};
     Button history{"", Glyph::History};
     Button abA{"A"}, abB{"B"}, abCopy{"A>B"};
@@ -63,9 +66,10 @@ public:
     std::unique_ptr<Toggle> fxOff;
 
 private:
-    void showOffer(); // the update icon, when a newer version was found or is no longer offered
+    void showUpdate(); // the update icon, when a newer version was found or is no longer offered
     Context& ctx_;
     juce::String offered_;
+    bool updateOpen_ = false;
     double cpuShownAt_ = -1.0e9; // when the CPU readout last changed
 };
 
@@ -148,17 +152,21 @@ private:
     Button close{"", Glyph::Close};
 };
 
-// What the update icon opens: the newer version and the way to it, one text and one action for each
-// step of the updater (Updater.h): the download with its progress, what to save and close before the
-// installer starts, or what went wrong. The updater goes on while the popup is closed.
+// What the update icon opens: a look for a newer version when none is known, then that version and
+// the way to it, one text and one action for each step of the updater (Updater.h): the download with
+// its progress, what to save and close before the installer starts, or what went wrong. The updater
+// goes on while the popup is closed.
 class UpdatePanel final : public juce::Component {
 public:
     explicit UpdatePanel(Context& ctx);
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void visibilityChanged() override;
+    void open(); // shows it, and looks for a newer version unless one is known
     bool tick(); // follows the updater; true when something it shows changed
     static juce::Rectangle<int> neededSize(); // depends on the text size preference
     std::function<void()> onClose;
+    std::function<void(bool open)> onShown;
     Button news{"What's new", Glyph::Export}, action{"Update now"};
     const juce::String& heading() const { return heading_; }
     const juce::String& text() const { return text_; }
@@ -168,7 +176,7 @@ private:
     void act();
     Context& ctx_;
     Updater::Status status_;
-    juce::String offered_, heading_, text_;
+    juce::String offered_, heading_, text_, current_; // current_: the version that runs, where it is the point
     double changedAt_ = 0.0; // when the step last changed
     Button close{"", Glyph::Close};
 };
