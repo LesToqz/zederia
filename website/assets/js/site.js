@@ -1,6 +1,6 @@
 // Zederia's website: the tour of the pages, the client tabs, copy buttons, the preview, the latest
 // release and the repository's numbers from GitHub's API. Every page works without it: the HTML
-// already holds release 1.1.1, and everything the script folds away is shown.
+// already holds release 1.1.2, and everything the script folds away is shown.
 (() => {
   'use strict';
   const repo = 'LesToqz/zederia';
