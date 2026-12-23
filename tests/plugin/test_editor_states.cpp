@@ -149,10 +149,10 @@ juce::MouseEvent mouse(juce::Component& c, juce::Point<float> at, juce::Modifier
     return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, at, now, 1, false);
 }
 
-// A drag of the left button from `from`, now at `to`.
-juce::MouseEvent dragged(juce::Component& c, juce::Point<float> from, juce::Point<float> to) {
+// A drag from `from`, now at `to`, of the left button or with other ones.
+juce::MouseEvent dragged(juce::Component& c, juce::Point<float> from, juce::Point<float> to, int mods = juce::ModifierKeys::leftButtonModifier) {
     const auto now = juce::Time::getCurrentTime();
-    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f,
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys(mods), 1.0f, 0.0f, 0.0f,
                             0.0f, 0.0f, &c, &c, now, from, now, 1, true);
 }
 
@@ -1393,6 +1393,99 @@ TEST_CASE("editor: the piano roll's vertical zoom makes the keys taller or short
     CHECK(allInView());
     // Nothing of it touched the clip or the undo history.
     CHECK(rig.processor.clip(0).notes.size() == 4);
+    CHECK(rig.processor.session().history().undoLabel() == "A clip");
+}
+
+TEST_CASE("editor: the middle button moves the piano roll's view both ways and never edits, as in FL Studio", "[editor][play][fullscreen][pan]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 32);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    auto& roll = play.pianoRoll();
+    const auto before = rig.processor.clip(0);
+    constexpr int middle = juce::ModifierKeys::middleButtonModifier;
+    const auto hold = [&](juce::Point<float> from, std::vector<juce::Point<float>> through, int mods) {
+        roll.mouseDown(mouse(roll, from, juce::ModifierKeys(mods)));
+        for (const auto& to : through)
+            roll.mouseDrag(dragged(roll, from, to, mods));
+    };
+    // On the page the whole clip shows: a middle click does nothing there (it added a note).
+    rig.frames(2);
+    const juce::Point<float> small(300.0f, 60.0f);
+    hold(small, {small.translated(40.0f, 30.0f)}, middle);
+    roll.mouseUp(mouse(roll, small, juce::ModifierKeys(middle)));
+    roll.mouseDoubleClick(mouse(roll, small, juce::ModifierKeys(middle)));
+    CHECK(rig.processor.clip(0) == before);
+
+    play.setFullScreen(true);
+    rig.frames(3);
+    const juce::Point<float> from(700.0f, 300.0f);
+    const auto at = [&](juce::Point<float> p) { // the note's name and place there, whatever lies on it
+        const float top = p.y;
+        roll.mouseMove(mouse(roll, {p.x, top}));
+        return play.pointerText();
+    };
+    const auto start = at(from);
+    // What is under the hand stays under it, wherever the drag goes, and the hand shows.
+    hold(from, {from.translated(-120.0f, 0.0f), from.translated(-260.0f, 90.0f)}, middle);
+    CHECK(roll.getMouseCursor() == juce::MouseCursor(juce::MouseCursor::DraggingHandCursor));
+    CHECK(at(from.translated(-260.0f, 90.0f)) == start);
+    CHECK_FALSE(at(from) == start);
+    rig.snapshot("play_full_panned");
+    // Back to where it was; past the clip's start it stops, and the button's release lets go.
+    roll.mouseDrag(dragged(roll, from, from, middle));
+    CHECK(at(from) == start);
+    roll.mouseDrag(dragged(roll, from, from.translated(500.0f, 0.0f), middle));
+    CHECK(at(from) == start); // the view was at the start of the clip already
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    const auto rested = at(from);
+    roll.mouseDrag(dragged(roll, from, from.translated(-200.0f, 0.0f), middle));
+    CHECK(at(from) == rested);
+    // Three bars past the end and no further.
+    hold(from, {from.translated(-9000.0f, 0.0f)}, middle);
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    roll.mouseMove(mouse(roll, {69.0f, 300.0f}));
+    CHECK(play.pointerText().endsWith(" 6.1.1"));
+    hold(from, {from.translated(9000.0f, 0.0f)}, middle);
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    CHECK(at(from) == start);
+    // The ruler and the velocity lane take hold of the view too: the playhead and the velocities stay.
+    for (const float y : {33.0f, static_cast<float>(roll.getHeight()) - 40.0f}) {
+        hold({700.0f, y}, {{560.0f, y}}, middle);
+        CHECK_FALSE(at(from) == start);
+        roll.mouseDrag(dragged(roll, {700.0f, y}, {700.0f, y}, middle));
+        roll.mouseUp(mouse(roll, {700.0f, y}, juce::ModifierKeys(middle)));
+        CHECK(at(from) == start);
+    }
+    CHECK(play.playhead() == 0.0);
+    // Shift with the right button is the same hand; the right button alone still removes notes.
+    const int shiftRight = juce::ModifierKeys::rightButtonModifier | juce::ModifierKeys::shiftModifier;
+    hold(from, {from.translated(-150.0f, 60.0f)}, shiftRight);
+    CHECK(at(from.translated(-150.0f, 60.0f)) == start);
+    roll.mouseDrag(dragged(roll, from, from, shiftRight));
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(shiftRight)));
+    // Over the keys a drag up makes them taller around the key pressed.
+    auto* zoom = widgetTitled(play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    const auto height = [&] { return zoom->createAccessibilityHandler()->getValueInterface()->getCurrentValue(); };
+    const juce::Point<float> key(20.0f, 260.0f);
+    const auto named = [&] {
+        roll.mouseMove(mouse(roll, key));
+        return play.pointerText();
+    };
+    const auto pressed = named();
+    const double was = height();
+    hold(key, {key.translated(0.0f, -80.0f)}, middle);
+    CHECK(height() == 2.0 * was);
+    CHECK(named() == pressed);
+    for (int k = 0; k < 128; ++k) // and plays nothing
+        CHECK_FALSE(rig.processor.keyboardState().isNoteOnForChannels(0xffff, k));
+    roll.mouseUp(mouse(roll, key, juce::ModifierKeys(middle)));
+    // None of it touched the clip or the undo history.
+    CHECK(rig.processor.clip(0) == before);
     CHECK(rig.processor.session().history().undoLabel() == "A clip");
 }
 

@@ -647,11 +647,12 @@ public:
         repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        // Twice the height for each 80 px up, half of it for each 80 px down: a drag feels the same on
-        // short rows and on tall ones.
         if (pressed_ && onDrag)
-            onDrag(std::pow(2.0, -static_cast<double>(e.getDistanceFromDragStartY()) / 80.0));
+            onDrag(factor(e.getDistanceFromDragStartY()));
     }
+    // Twice the height for each 80 px up, half of it for each 80 px down: a drag feels the same on short
+    // rows and on tall ones.
+    static double factor(int dragged) { return std::pow(2.0, -static_cast<double>(dragged) / 80.0); }
     void mouseUp(const juce::MouseEvent&) override {
         pressed_ = false;
         repaint();
@@ -757,7 +758,7 @@ public:
     }
     juce::String notesHelp() const {
         return full_ ? "Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; "
-                       "Ctrl+drag selects."
+                       "Ctrl+drag selects; the middle button moves the view."
                      : "Click adds a note; drag to move, the right edge for length, the lower strip for velocity. Right-click removes; "
                        "Ctrl+drag selects.";
     }
@@ -772,7 +773,7 @@ public:
             if (a.overview.contains(p))
                 text = "The whole clip: drag the window to move along it, its edges to zoom; a double-click shows all of it, the arrows step a bar.";
             else if (a.keys.contains(p))
-                text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel or Ctrl+wheel makes the keys taller or shorter.";
+                text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel, or a middle-button drag up or down, makes the keys taller or shorter.";
             else if (a.lane.contains(p) || a.laneLabel.contains(p))
                 text = "Drag across notes to set how loud they play: the selected ones, when there are any.";
             else if (a.scroll.contains(p))
@@ -968,11 +969,13 @@ public:
     }
 
     // --- Full screen's view ----------------------------------------------------------------------------
-    // How far the view reaches: the clip and a bar after it, or the view's own width.
+    // How much the overview shows: the clip and a bar after it, and as far as the view has gone.
     double extent(const zed::Clip& c) const {
         const double visible = static_cast<double>(areas().grid.getWidth()) / pxPerBeat;
-        return std::max(std::max(c.lengthBeats(), 1.0) + std::max(1, c.beatsPerBar), visible);
+        return std::max(std::max(c.lengthBeats(), 1.0) + std::max(1, c.beatsPerBar), viewBeat + visible);
     }
+    // The last beat the view may start at: a few bars after the clip's end, to go on writing there.
+    static double lastViewBeat(const zed::Clip& c) { return std::max(c.lengthBeats(), 1.0) + 3.0 * std::max(1, c.beatsPerBar); }
     double rowsInView(const Areas& a) const { return static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH); }
     double clampZoom(double ppb) const {
         const auto& c = page_.clip();
@@ -990,8 +993,7 @@ public:
         const double px = static_cast<double>(rowH);
         topKey = juce::jlimit(std::min(rows, 128.0), 128.0, std::round(topKey * px) / px);
         pxPerBeat = clampZoom(pxPerBeat);
-        const double visible = static_cast<double>(a.grid.getWidth()) / pxPerBeat;
-        viewBeat = juce::jlimit(0.0, std::max(0.0, extent(page_.clip()) - visible), viewBeat);
+        viewBeat = juce::jlimit(0.0, lastViewBeat(page_.clip()), viewBeat);
         playX_ = playheadX(playRunning_ ? lastPosition_ : startBeat_);
     }
     // The whole clip across the view.
@@ -1059,6 +1061,15 @@ public:
         held.height = rowH;
         return held;
     }
+    // Around the pointer at `y`: the key there stays there.
+    Held heldAt(float y) const {
+        const auto a = areas();
+        Held held;
+        held.offset = static_cast<double>(juce::jlimit(0.0f, a.grid.getHeight(), y - a.grid.getY()));
+        held.key = topKey - held.offset / static_cast<double>(rowH);
+        held.height = rowH;
+        return held;
+    }
     void sizeRows(const Held& held, float height) {
         const auto a = areas();
         rowWheel_ = 0.0;
@@ -1087,15 +1098,7 @@ public:
         // What rounding to a whole pixel gave or took stays owed, so many small steps come to the same as
         // one notch.
         const double owed = rowWheel_ - std::log(static_cast<double>(next / rowH)) / std::log(kNotch);
-        if (y.has_value()) {
-            const auto a = areas();
-            Held held;
-            held.offset = static_cast<double>(juce::jlimit(0.0f, a.grid.getHeight(), *y - a.grid.getY()));
-            held.key = topKey - held.offset / static_cast<double>(rowH);
-            sizeRows(held, next);
-        } else {
-            sizeRows(heldNotes(), next);
-        }
+        sizeRows(y.has_value() ? heldAt(*y) : heldNotes(), next);
         rowWheel_ = owed;
     }
     // The clip's notes from the top of the view to its bottom, with a row to spare each way: as tall as
@@ -1718,9 +1721,32 @@ public:
             else if (!e.mods.isCtrlDown() && !e.mods.isCommandDown())
                 wanted = juce::MouseCursor::CrosshairCursor;
         }
+        showCursor(wanted);
+    }
+    void showCursor(juce::MouseCursor::StandardCursorType wanted) {
         if (wanted != cursor_) {
             cursor_ = wanted;
             setMouseCursor(wanted);
+        }
+    }
+    // The middle button (or Shift with the right one, as in FL Studio) takes hold of the view itself: over
+    // the rows, the ruler and the velocity lane a hand moves it both ways at once, and over the keys a drag
+    // up or down is the vertical zoom around the key pressed. It never edits.
+    static bool holdsView(const juce::MouseEvent& e, bool full) {
+        return e.mods.isMiddleButtonDown() || (full && e.mods.isRightButtonDown() && e.mods.isShiftDown());
+    }
+    void pressView(const Areas& a, juce::Point<float> p) {
+        if (!full_)
+            return; // the page's small roll shows the whole clip: there is nowhere to go
+        if (a.keys.contains(p)) {
+            mode_ = Mode::KeyZoom;
+            zoomFrom_ = heldAt(p.y);
+            showCursor(juce::MouseCursor::UpDownResizeCursor);
+        } else if (a.grid.contains(p) || a.ruler.contains(p) || a.lane.contains(p)) {
+            mode_ = Mode::Pan;
+            dragBeat_ = viewBeat;
+            dragTopKey_ = topKey;
+            showCursor(juce::MouseCursor::DraggingHandCursor);
         }
     }
     void mouseDown(const juce::MouseEvent& e) override {
@@ -1749,6 +1775,10 @@ public:
         grabbed_ = -1;
         const auto a = areas();
         const auto p = e.position;
+        if (holdsView(e, full_)) {
+            pressView(a, p);
+            return;
+        }
         if (full_) {
             if (a.overview.contains(p)) {
                 pressOverview(a, p);
@@ -1851,6 +1881,15 @@ public:
             repaint();
             return;
         }
+        case Mode::Pan: // what was under the hand stays under it
+            viewBeat = dragBeat_ - static_cast<double>(e.getDistanceFromDragStartX()) / pxPerBeat;
+            topKey = dragTopKey_ + static_cast<double>(e.getDistanceFromDragStartY()) / static_cast<double>(rowH);
+            clampView();
+            repaint();
+            return;
+        case Mode::KeyZoom:
+            sizeRows(zoomFrom_, static_cast<float>(static_cast<double>(zoomFrom_.height) * RowZoom::factor(e.getDistanceFromDragStartY())));
+            return;
         case Mode::Keys: pressKey(mapFor(page_.clip()).key(e.position.y), e.position.x); return;
         case Mode::Marker: placeMarker(e.position.x, e.mods, false); return;
         case Mode::Select: {
@@ -1925,7 +1964,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override {
         release();
-        lookAt(e.position);
+        mouseMove(e); // the cursor and the words for what is under the pointer now
     }
     void release() {
         const Mode was = std::exchange(mode_, Mode::None);
@@ -1954,6 +1993,8 @@ public:
                                                       : juce::String("Note velocity"));
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (e.mods.isMiddleButtonDown() || e.mods.isPopupMenu())
+            return; // those buttons move the view and remove notes
         const auto a = areas();
         if (full_ && overviewTrack(a).contains(e.position)) {
             fitTime();
@@ -2227,7 +2268,7 @@ public:
     }
 
 private:
-    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Marker };
+    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Marker, Pan, KeyZoom };
 
     // The marker at the beat under `x`, on the snap's grid unless Alt is held. A run of Play goes there
     // with it: at the press, and as a drag moves it on.

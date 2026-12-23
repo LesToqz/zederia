@@ -324,6 +324,12 @@ page stays in full screen for when you return.
   Shift; Left and Right a snap step, a bar with Shift); Delete removes them; Esc lets go of them.
   Drag in the velocity lane to set the velocity of the notes under the pointer (only the selected
   ones when there are any).
+- **The middle mouse button** (the wheel, pressed) takes hold of the view, as in FL Studio: the pointer
+  turns into a hand, and a drag moves the bars and the keys with it, both ways at once. It works over
+  the rows, the ruler and the velocity lane and never changes a note. Shift with the right button does
+  the same. Over the piano keys a middle-button drag up or down makes the keys taller or shorter
+  around the one you pressed. The view goes up to three bars past the clip's end, to write on there; a
+  double-click on the overview brings the whole clip back.
 - The wheel scrolls the rows; Shift+wheel moves along the clip, Ctrl+wheel zooms in time, and
   Alt+wheel (or Ctrl+wheel over the keys) makes the rows taller or shorter around the pointer. While
   Play runs, the view follows the playhead a page at a time; the keys of the notes under the playhead
@@ -1001,7 +1007,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Paste clip | Replaces this slot's clip with the one copied. |
 | Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
 | Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
-| Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
+| Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects; the middle button moves the view. |
 | Vertical zoom | Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). Double-click fits the clip's notes. |
 
 ### The LIBRARY page
