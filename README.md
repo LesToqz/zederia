@@ -5,14 +5,14 @@
 <h1 align="center">Zederia</h1>
 
 <p align="center">
-  <b>Download</b>: <a href="https://github.com/LesToqz/zederia/releases/download/v1.1.1/ZederiaSetup-1.1.1.exe">ZederiaSetup-1.1.1.exe</a>
+  <b>Download</b>: <a href="https://github.com/LesToqz/zederia/releases/download/v1.1.2/ZederiaSetup-1.1.2.exe">ZederiaSetup-1.1.2.exe</a>
   &nbsp;|&nbsp;
   <b>Website</b>: <a href="https://lestoqz.github.io/zederia/">lestoqz.github.io/zederia</a>
   &nbsp;|&nbsp;
   <b>User manual</b>: <a href="docs/MANUAL.md">docs/MANUAL.md</a>
 </p>
 
-<p align="center">Zederia 1.1.1 · <a href="https://github.com/LesToqz/zederia/releases/tag/v1.1.1">Release notes</a> · <a href="https://github.com/LesToqz/zederia/releases">All versions</a></p>
+<p align="center">Zederia 1.1.2 · <a href="https://github.com/LesToqz/zederia/releases/tag/v1.1.2">Release notes</a> · <a href="https://github.com/LesToqz/zederia/releases">All versions</a></p>
 
 > [!WARNING]
 > **Not code-signed.** Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
@@ -53,7 +53,7 @@ shows and how to continue.
 whenever you click the update icon in its top bar. The icon lights up when there is a newer one;
 Zederia then downloads the installer, checks it and starts it when you say so. Switch the daily
 check off with **Updates** in the preferences. Without an internet connection everything else works
-the same. Versions before 1.1.1 do not look for updates: install 1.1.1 by hand once.
+the same. Versions before 1.1.1 do not look for updates: install the newest by hand once.
 
 ## Documents
 
