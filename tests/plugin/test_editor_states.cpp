@@ -1478,6 +1478,41 @@ TEST_CASE("editor: the piano roll says which note and place are under the pointe
     }
 }
 
+TEST_CASE("editor: what the piano roll says of the pointer stays true when the notes change under it", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 0);
+        p.clips[0].notes.push_back({1.0, 1.0, 64, 0.8});
+        p.clips[0].notes.push_back({3.0, 0.5, 67, 0.8});
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const float x = 68.0f + (static_cast<float>(roll.getWidth()) - 90.0f) / 4.5f * 1.6f;
+    float y = 50.0f;
+    for (; y < static_cast<float>(roll.getHeight()); y += 2.0f) {
+        roll.mouseMove(mouse(roll, {x, y}));
+        if (play.pointerText() == zui::keyName(64) + " 1.2.1")
+            break;
+    }
+    REQUIRE(y < static_cast<float>(roll.getHeight()));
+    y += 4.0f; // well inside the row
+    // The first note goes with Delete while the pointer stays on it: the other note, now the first of the
+    // clip, is not what is under the pointer; a place to add one is. Undo brings the note back there.
+    roll.mouseDown(mouse(roll, {x, y}));
+    roll.mouseUp(mouse(roll, {x, y}));
+    CHECK(roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)));
+    REQUIRE(rig.processor.clip(0).notes.size() == 1);
+    rig.frames(1);
+    CHECK(play.pointerText() == zui::keyName(64) + " 1.2.3");
+    rig.processor.session().undo();
+    rig.frames(1);
+    CHECK(play.pointerText() == zui::keyName(64) + " 1.2.1");
+}
+
 TEST_CASE("editor: the clip slots mark the ones that hold clips, and the one that plays", "[editor][play][fullscreen]") {
     Rig rig;
     rig.processor.session().edit("Clips", [](zed::Patch& p) {

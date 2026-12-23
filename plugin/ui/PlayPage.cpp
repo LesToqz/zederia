@@ -919,6 +919,10 @@ public:
         }
         return u;
     }
+    void lookAt(juce::Point<float> p) {
+        pointer_ = p;
+        setUnder(underAt(p));
+    }
     // The key it names and the notes it lights repaint; the corner follows with the next frame.
     void setUnder(const Under& now) {
         const Under before = std::exchange(under_, now);
@@ -990,16 +994,19 @@ public:
         viewBeat = juce::jlimit(0.0, std::max(0.0, extent(page_.clip()) - visible), viewBeat);
         playX_ = playheadX(playRunning_ ? lastPosition_ : startBeat_);
     }
-    // The whole clip across the view (`zoom`), its notes in the middle of the rows.
-    void fitView(bool zoom) {
+    // The whole clip across the view.
+    void fitTime() {
+        pxPerBeat = clampZoom(static_cast<double>(areas().grid.getWidth()) / (std::max(page_.clip().lengthBeats(), 1.0) + 0.5));
+        viewBeat = 0.0;
+    }
+    // The same, its notes in the middle of the rows.
+    void fitView() {
         const auto a = areas();
         if (a.grid.getWidth() < 10.0f || a.grid.getHeight() < 10.0f)
             return;
         fitPending_ = false;
         const auto& c = page_.clip();
-        if (zoom)
-            pxPerBeat = clampZoom(static_cast<double>(a.grid.getWidth()) / (std::max(c.lengthBeats(), 1.0) + 0.5));
-        viewBeat = 0.0;
+        fitTime();
         int low = 60, high = 72;
         if (!c.notes.empty()) {
             low = 127;
@@ -1140,7 +1147,7 @@ public:
         // Full screen opens, and each clip shows, fitted to the view.
         if (full_ && (fitPending_ || newSlot)) {
             fitPending_ = true;
-            fitView(true);
+            fitView();
             all = true;
         }
         const auto& c = page_.clip();
@@ -1187,6 +1194,10 @@ public:
         // A key played on the keyboard ends with the button, also when the host kept the release.
         if (auditionKey_ >= 0 && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
             releaseKey();
+        // Notes and rows may have moved under a pointer that stays put: an undo, a Delete, the view
+        // following Play.
+        if (mode_ == Mode::None && (under_.key >= 0 || under_.level >= 0.0))
+            lookAt(pointer_);
         // The corner's words, when they change.
         if (const auto now = readout(); !(now == shownReadout_)) {
             shownReadout_ = now;
@@ -1684,7 +1695,7 @@ public:
     void mouseExit(const juce::MouseEvent&) override { setUnder({}); }
     void mouseMove(const juce::MouseEvent& e) override {
         showHelpFor(e.position);
-        setUnder(underAt(e.position));
+        lookAt(e.position);
         auto wanted = juce::MouseCursor::NormalCursor;
         const auto a = areas();
         if (a.ruler.contains(e.position))
@@ -1722,7 +1733,8 @@ public:
     }
     // The pointer while a button is down: on the note it moves or stretches, wherever that goes.
     void follow(const juce::MouseEvent& e) {
-        Under now = underAt(e.position);
+        pointer_ = e.position;
+        Under now = underAt(pointer_);
         if (editing_ && (mode_ == Mode::Move || mode_ == Mode::Length) && grabbed_ >= 0 && grabbed_ < static_cast<int>(live_.notes.size())) {
             now.key = live_.notes[static_cast<std::size_t>(grabbed_)].key;
             now.note = grabbed_;
@@ -1913,7 +1925,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override {
         release();
-        setUnder(underAt(e.position));
+        lookAt(e.position);
     }
     void release() {
         const Mode was = std::exchange(mode_, Mode::None);
@@ -1943,9 +1955,8 @@ public:
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         const auto a = areas();
-        if (full_ && overviewTrack(a).contains(e.position)) { // the whole clip across the view again
-            pxPerBeat = 0.0;
-            viewBeat = 0.0;
+        if (full_ && overviewTrack(a).contains(e.position)) {
+            fitTime();
             clampView();
             repaint();
             return;
@@ -1983,7 +1994,7 @@ public:
             return;
         }
         turnWheel(e, w);
-        setUnder(underAt(e.position)); // the rows moved under the pointer
+        lookAt(e.position); // the rows moved under the pointer
     }
     void turnWheel(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
         const auto a = areas();
@@ -2354,6 +2365,7 @@ private:
     int justAdded_ = -1;      // the note the last click added, for a double-click on empty space
     int grabbed_ = -1;        // the note a drag took hold of: the corner says where it goes
     Under under_;
+    juce::Point<float> pointer_; // where it was last seen
     Readout shownReadout_;
     double addedAt_ = 0.0;
     Mode mode_ = Mode::None;
