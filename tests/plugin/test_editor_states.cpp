@@ -1393,6 +1393,134 @@ TEST_CASE("editor: the piano roll's vertical zoom makes the keys taller or short
     CHECK(rig.processor.session().history().undoLabel() == "A clip");
 }
 
+TEST_CASE("editor: the piano roll says which note and place are under the pointer, and where the playhead stands", "[editor][play][fullscreen]") {
+    for (const bool full : {true, false}) {
+        INFO((full ? "full screen" : "on the page"));
+        Rig rig;
+        rig.processor.session().edit("A clip", [](zed::Patch& p) {
+            p.clips[0] = steps(1, 0);
+            p.clips[0].notes.push_back({1.0, 1.5, 64, 0.8});
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+        play.setFullScreen(full);
+        rig.frames(4);
+        auto& roll = play.pianoRoll();
+        const auto pageArea = rig.editor->getLocalArea(&play, play.getLocalBounds());
+        const auto repainted = [&] { // in the roll's coordinates, by the next frame; of the page alone
+            std::vector<juce::Rectangle<int>> out;
+            for (const auto& r : rig.editor->tickFrame())
+                if (pageArea.intersects(r))
+                    out.push_back(roll.getLocalArea(rig.editor, r));
+            return out;
+        };
+        const float left = full ? 68.0f : 56.0f; // where the rows start, beside the keys
+        const float beat = (static_cast<float>(roll.getWidth()) - 4.0f - (full ? 18.0f : 0.0f) - left) / (full ? 4.5f : 4.0f);
+        // With the pointer elsewhere: the playhead, at the clip's start and then where it is put.
+        CHECK(play.pointerText() == "1.1.1 Playhead");
+        CHECK(repainted().empty());
+        play.setPlayhead(2.75);
+        CHECK(play.pointerText() == "1.3.4 Playhead");
+        rig.frames(1);
+        // The note itself, found by looking down its column: its name and its start, wherever on it.
+        float y = 50.0f;
+        const float x = left + beat * 1.9f;
+        for (; y < static_cast<float>(roll.getHeight()); y += 1.0f) {
+            roll.mouseMove(mouse(roll, {x, y}));
+            if (play.pointerText() == zui::keyName(64) + " 1.2.1")
+                break;
+        }
+        REQUIRE(y < static_cast<float>(roll.getHeight()));
+        // Its words are all that changed since the frame before, and nothing once they are drawn.
+        const auto dirty = repainted();
+        REQUIRE(dirty.size() == 1);
+        CHECK(dirty[0].getRight() <= juce::roundToInt(left));
+        CHECK(dirty[0].getBottom() <= 44);
+        CHECK(repainted().empty());
+        // Beside it on the same row, where a click adds a note: on the snap's grid.
+        roll.mouseMove(mouse(roll, {left + beat * 3.3f, y + 1.0f}));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1.4.2");
+        // Moved, the note says where it goes; stretched, how long it gets.
+        roll.mouseDown(mouse(roll, {x, y + 1.0f}));
+        roll.mouseDrag(dragged(roll, {x, y + 1.0f}, {x + beat, y + 1.0f}));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1.3.1");
+        roll.mouseUp(mouse(roll, {x + beat, y + 1.0f}));
+        CHECK(rig.processor.clip(0).notes[0].start == Catch::Approx(2.0));
+        const juce::Point<float> edge(left + beat * 3.5f - 3.0f, y + 1.0f);
+        roll.mouseMove(mouse(roll, edge));
+        roll.mouseDown(mouse(roll, edge));
+        roll.mouseDrag(dragged(roll, edge, edge.translated(-beat * 0.5f, 0.0f)));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1 beat");
+        roll.mouseUp(mouse(roll, edge.translated(-beat * 0.5f, 0.0f)));
+        CHECK(rig.processor.clip(0).notes[0].length == Catch::Approx(1.0));
+        // In the velocity lane the level, which is what a press sets: the stem's head comes to the pointer.
+        const float floor = static_cast<float>(roll.getHeight()) - 4.0f, room = (full ? 96.0f : 40.0f) - 7.0f;
+        const juce::Point<float> half(left + beat * 2.2f, floor - room * 0.5f);
+        roll.mouseDown(mouse(roll, half));
+        CHECK(play.pointerText() == "64 Velocity");
+        roll.mouseUp(mouse(roll, half));
+        CHECK(rig.processor.clip(0).notes[0].velocity == Catch::Approx(0.5).margin(0.005));
+        rig.snapshot(juce::String("play_pointer_") + (full ? "full" : "page"));
+        roll.mouseExit(mouse(roll, half));
+        CHECK(play.pointerText() == "1.3.4 Playhead");
+        // While the clip plays the corner counts along.
+        play.setPlayhead(0.0);
+        play.togglePlay();
+        rig.frames(2);
+        CHECK(play.pointerText() == "1.1.1 Playing");
+        rig.frames(60); // 1.3 beats at 120
+        CHECK(play.pointerText().startsWith("1.2."));
+        CHECK(play.pointerText().endsWith("Playing"));
+        play.stopPlay();
+        rig.frames(2);
+        CHECK(play.pointerText() == "1.1.1 Playhead");
+    }
+}
+
+TEST_CASE("editor: a double-click on the overview shows the whole clip again", "[editor][play][fullscreen][zoom]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(8, 128);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    // The place at the right end of the rows tells how far the view reaches.
+    const juce::Point<float> rightEnd(static_cast<float>(roll.getWidth()) - 30.0f, 60.0f);
+    const auto barAt = [&] {
+        roll.mouseMove(mouse(roll, rightEnd));
+        return play.pointerText().fromFirstOccurrenceOf(" ", false, false).getIntValue();
+    };
+    const int whole = barAt();
+    CHECK(whole >= 8);
+    juce::MouseWheelDetails in{};
+    in.deltaY = 0.5f;
+    for (int i = 0; i < 4; ++i)
+        roll.mouseWheelMove(mouse(roll, {80.0f, 60.0f}, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), in);
+    CHECK(barAt() <= 2);
+    const juce::Point<float> overview(200.0f, 14.0f);
+    roll.mouseDown(mouse(roll, overview));
+    roll.mouseUp(mouse(roll, overview));
+    roll.mouseDoubleClick(mouse(roll, overview));
+    CHECK(barAt() >= 8);
+    // Two quick clicks on an arrow at its end step two bars and leave the zoom alone.
+    for (int i = 0; i < 4; ++i)
+        roll.mouseWheelMove(mouse(roll, {80.0f, 60.0f}, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), in);
+    const int before = barAt();
+    const juce::Point<float> arrow(static_cast<float>(roll.getWidth()) - 4.0f - 18.0f - 6.0f, 14.0f);
+    for (int i = 0; i < 2; ++i) {
+        roll.mouseDown(mouse(roll, arrow));
+        roll.mouseUp(mouse(roll, arrow));
+    }
+    roll.mouseDoubleClick(mouse(roll, arrow));
+    CHECK(barAt() == before + 2);
+    CHECK(rig.processor.clip(0).notes.size() == 128);
+}
+
 TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they go, not below the length set", "[editor][play][fullscreen]") {
     Rig rig;
     rig.processor.session().edit("Clips", [](zed::Patch& p) {

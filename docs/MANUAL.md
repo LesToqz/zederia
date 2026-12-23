@@ -287,12 +287,19 @@ page stays in full screen for when you return.
   a click anywhere else, so Ctrl+Z there is Zederia's undo and not the host's; Space stays the
   host's, except that it stops the clip while the clip plays.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
-  its edges to zoom, click the arrows to step a bar), a ruler with the bars, a keyboard beside the
-  rows that plays the key you click, a scroll bar for the keys, and a velocity lane under a
-  splitter you can drag. The keyboard is Zederia's own, the one under the dock, on its side (the
-  piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on the C
-  keys, and the key you click or a note the clip plays goes down, as a key you play does there.
-  **Snap** in the corner sets the note value notes snap to (1/1 to 1/32, triplets, or none).
+  its edges to zoom, double-click it to see all of the clip again, click the arrows to step a bar),
+  a ruler with the bars and, where they have room, the beats (2.3 is the third beat of bar 2), a
+  keyboard beside the rows that plays the key you click, a scroll bar for the keys, and a velocity
+  lane under a splitter you can drag. The keyboard is Zederia's own, the one under the dock, on its
+  side (the piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on
+  the C keys, and the key you click or a note the clip plays goes down, as a key you play does there.
+  Louder notes are brighter, and on tall rows each note shows its velocity along its foot.
+- **The corner** over the keys says the note and the place under the pointer, as bar, beat and
+  sixteenth (1.2.3), and the key beside that row shows its name. While you move a note it says where
+  the note goes, while you stretch one how long it gets, and in the velocity lane the level (1 to
+  127). With the pointer elsewhere it shows where the playhead stands, counting along while the clip
+  plays.
+- **Snap** sets the note value notes snap to (1/1 to 1/32, triplets, or none).
 - **Vertical zoom**: the small key at the top right, above the scroll bar, makes the piano keys and
   their rows taller or shorter, as the one in the same place of FL Studio's piano roll does. Drag it
   up or down, or turn the wheel over it; the bar on it is as long as the keys are tall. Your notes
@@ -984,13 +991,13 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
 | BPM | The clip's own tempo: Play uses it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, wheel or double-click to type. |
 | Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
+| Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 | Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
 | Copy clip | Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
 | Paste clip | Replaces this slot's clip with the one copied. |
 | Bars | The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel or double-click to type. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
 | Vertical zoom | Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). Double-click fits the clip's notes. |
-| Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 
 ### The LIBRARY page
 

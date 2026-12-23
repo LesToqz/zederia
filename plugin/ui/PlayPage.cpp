@@ -583,13 +583,20 @@ std::vector<zed::ClipNote>& noteClipboard() {
 }
 
 constexpr float kRollInset = 4.0f;
-constexpr float kKeysWidth = 64.0f, kScrollWidth = 18.0f, kOverviewHeight = 20.0f, kRulerHeight = 18.0f, kSplitHeight = 8.0f;
+constexpr float kKeysWidth = 64.0f, kScrollWidth = 18.0f, kOverviewHeight = 20.0f, kRulerHeight = 20.0f, kSplitHeight = 8.0f;
 // The page's small roll: keys long enough for a C's name on its front, clear of the black keys.
-constexpr float kCompactKeys = 52.0f;
+constexpr float kCompactKeys = 52.0f, kCompactRuler = 17.0f, kCompactLane = 40.0f;
 constexpr float kArrow = 14.0f; // the step arrows at the ends of the scroll bars
 constexpr double kMostPixelsPerBeat = 480.0;
 constexpr float kFewestRowPixels = 6.0f, kMostRowPixels = 64.0f, kLeastLane = 44.0f;
 constexpr double kWheelNotch = 120.0 * 0.5 / 256.0; // the framework's deltaY for one notch of a wheel
+
+// A place in a clip as its ruler counts: bar, beat and sixteenth, each from 1 ("2.3.1").
+juce::String placeText(double beat, int beatsPerBar) {
+    const auto sixteenths = static_cast<int>(std::floor(std::max(0.0, beat) * 4.0 + 1.0e-6));
+    const int bar = std::max(1, beatsPerBar) * 4;
+    return juce::String(sixteenths / bar + 1) + "." + juce::String(sixteenths % bar / 4 + 1) + "." + juce::String(sixteenths % 4 + 1);
+}
 } // namespace
 
 // The piano roll's vertical zoom: a small key above the scroll bar, where FL Studio's piano roll has
@@ -708,11 +715,6 @@ public:
         setTitle("Piano roll");
         family = Family::Play;
         setOpaque(true);
-        snap_.textSize = kTextSmall;
-        snap_.setTitle("Snap");
-        snap_.setHelp("Snap", "The note value that notes snap to as they are added, moved and stretched; the grid shows it.");
-        snap_.onClick = [this] { openSnapMenu(); };
-        addChildComponent(snap_);
         zoom_.height = [this] { return rowH; };
         zoom_.onPress = [this] { zoomFrom_ = heldNotes(); };
         zoom_.onDrag = [this](double factor) { sizeRows(zoomFrom_, static_cast<float>(static_cast<double>(zoomFrom_.height) * factor)); };
@@ -728,6 +730,7 @@ public:
     }
 
     double grid = 0.25; // the snap, in quarter notes (a sixteenth); 0: none
+    std::function<void()> onGrid; // the snap was set: the button that names it follows
     std::set<int> selected;
     // The playhead marker, as in FL Studio: where Play starts, in beats. The yellow line shows it while
     // nothing plays; a click or a drag in the ruler moves it (and a run of Play with it).
@@ -746,7 +749,6 @@ public:
     bool full() const { return full_; }
     void setFull(bool on) {
         full_ = on;
-        snap_.setVisible(on);
         zoom_.setVisible(on);
         setHelp("Piano roll", notesHelp());
         fitPending_ = on;
@@ -768,7 +770,7 @@ public:
                          : "Click or drag to place the playhead: Play starts and Ctrl+V pastes there.";
         } else if (full_) {
             if (a.overview.contains(p))
-                text = "The whole clip: drag the window to move along it, its edges to zoom; the arrows step a bar.";
+                text = "The whole clip: drag the window to move along it, its edges to zoom; a double-click shows all of it, the arrows step a bar.";
             else if (a.keys.contains(p))
                 text = "Click a key to hear it. The wheel scrolls the rows; Alt+wheel or Ctrl+wheel makes the keys taller or shorter.";
             else if (a.lane.contains(p) || a.laneLabel.contains(p))
@@ -783,8 +785,16 @@ public:
     }
     void setGrid(double beats) {
         grid = std::max(0.0, beats);
-        snap_.setText(snapName(grid));
+        if (onGrid)
+            onGrid();
         repaint();
+    }
+    void openSnapMenu(juce::Component& button) {
+        juce::PopupMenu menu;
+        menu.addSectionHeader("Snap");
+        for (const auto& s : kSnaps)
+            menu.addItem(s.name, true, std::abs(s.beats - grid) < 1.0e-9, [this, beats = s.beats] { setGrid(beats); });
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&button));
     }
 
     // --- Geometry ---------------------------------------------------------------------------------------
@@ -795,11 +805,13 @@ public:
         Areas a;
         auto r = getLocalBounds().toFloat().reduced(kRollInset);
         if (!full_) {
-            a.grid = r.withTrimmedLeft(kCompactKeys + 2.0f).withTrimmedTop(17.0f).withTrimmedBottom(46.0f);
-            auto lower = r.withTrimmedLeft(kCompactKeys + 2.0f);
-            a.lane = lower.removeFromBottom(40.0f).withTrimmedBottom(14.0f);
-            a.ruler = a.grid.withY(a.grid.getY() - 17.0f).withHeight(16.0f);
-            a.keys = {r.getX(), a.grid.getY(), kCompactKeys, a.grid.getHeight()};
+            a.ruler = r.removeFromTop(kCompactRuler);
+            a.corner = a.ruler.removeFromLeft(kCompactKeys);
+            a.lane = r.removeFromBottom(kCompactLane);
+            a.laneLabel = a.lane.removeFromLeft(kCompactKeys);
+            r.removeFromBottom(4.0f);
+            a.keys = r.removeFromLeft(kCompactKeys);
+            a.grid = r;
             return a;
         }
         auto top = r.removeFromTop(kOverviewHeight + kRulerHeight);
@@ -826,7 +838,10 @@ public:
         float x(double b) const { return grid.getX() + static_cast<float>((b - beat0) * pxPerBeat); }
         double beat(float px) const { return beat0 + static_cast<double>(px - grid.getX()) / pxPerBeat; }
         float y(int k) const { return grid.getY() + static_cast<float>((topKey - static_cast<double>(k) - 1.0) * static_cast<double>(rowH)); }
-        int key(float py) const { return static_cast<int>(std::floor(topKey - static_cast<double>(py - grid.getY()) / static_cast<double>(rowH))); }
+        // The key whose row `py` is in, a row's first pixel included.
+        int key(float py) const { return static_cast<int>(std::ceil(topKey - static_cast<double>(py - grid.getY()) / static_cast<double>(rowH) - 1.0e-9)) - 1; }
+        // A row from its top to its bottom, on whole pixels (the small roll's rows are not whole ones).
+        juce::Range<float> row(int k) const { return {std::round(y(k)), std::round(y(k - 1))}; }
     };
     // Full screen: the view. On the page: the clip fitted, its keys and its whole length.
     Map mapFor(const zed::Clip& c) const {
@@ -856,11 +871,16 @@ public:
         if (high - low < 24)
             high = low + 24;
     }
+    // A note fills its row but for the line under it, and ends a pixel early: notes a semitone apart and
+    // notes that follow each other stay apart.
     static juce::Rectangle<float> noteBox(const zed::ClipNote& n, const Map& m) {
-        const float x0 = m.x(n.start), x1 = m.x(n.start + n.length);
-        const float inset = std::min(1.0f, m.rowH * 0.17f);
-        return {x0, m.y(n.key) + inset, std::max(3.0f, x1 - x0 - 1.0f), juce::jmax(1.0f, m.rowH - 2.0f * inset)};
+        const float x0 = std::round(m.x(n.start)), x1 = std::round(m.x(n.start + n.length));
+        const auto row = m.row(n.key);
+        return {x0, row.getStart(), std::max(3.0f, x1 - x0 - 1.0f), std::max(1.0f, row.getLength() - 1.0f)};
     }
+    // The velocity lane's scale: a stem's head stands from the lane's floor to just under its top.
+    static float laneRoom(const Areas& a) { return a.lane.getHeight() - 7.0f; }
+    static double levelAt(const Areas& a, float y) { return juce::jlimit(0.01, 1.0, static_cast<double>((a.lane.getBottom() - y) / laneRoom(a))); }
     const zed::Clip& shownClip() const { return editing_ ? live_ : page_.clip(); }
     int noteAt(juce::Point<float> p, bool& edge) const {
         const auto& c = shownClip();
@@ -875,6 +895,72 @@ public:
             }
         }
         return -1;
+    }
+
+    // --- What is under the pointer -----------------------------------------------------------------------
+    // A key (over the rows or the keyboard), a place in the clip, a note and whether its right edge, a
+    // level in the velocity lane.
+    struct Under {
+        int key = -1, note = -1;
+        double beat = -1.0, level = -1.0;
+        bool edge = false;
+    };
+    Under underAt(juce::Point<float> p) const {
+        Under u;
+        const auto a = areas();
+        const auto m = mapFor(shownClip());
+        if (a.grid.contains(p) || a.keys.contains(p))
+            u.key = juce::jlimit(0, 127, m.key(p.y));
+        if (a.grid.contains(p)) {
+            u.note = noteAt(p, u.edge);
+            u.beat = std::max(0.0, m.beat(p.x));
+        } else if (a.lane.contains(p)) {
+            u.level = levelAt(a, p.y);
+        }
+        return u;
+    }
+    // The key it names and the notes it lights repaint; the corner follows with the next frame.
+    void setUnder(const Under& now) {
+        const Under before = std::exchange(under_, now);
+        if (now.key != before.key)
+            for (const int k : {before.key, now.key})
+                if (k >= 0)
+                    repaint(keyArea(k));
+        if (now.note != before.note || now.edge != before.edge) {
+            const auto& c = shownClip();
+            const auto a = areas();
+            const auto m = mapFor(c);
+            for (const int i : {before.note, now.note})
+                if (i >= 0 && i < static_cast<int>(c.notes.size())) {
+                    const auto box = noteBox(c.notes[static_cast<std::size_t>(i)], m).expanded(1.0f);
+                    repaint(box.getIntersection(a.grid).getSmallestIntegerContainer());
+                    repaint(box.withY(a.lane.getY()).withHeight(a.lane.getHeight()).expanded(6.0f, 0.0f).getIntersection(a.lane).getSmallestIntegerContainer());
+                }
+        }
+    }
+    // The corner's two lines, the second one smaller; in the lamp's colour while the clip plays.
+    struct Readout {
+        juce::String top, bottom;
+        bool lamp = false;
+        bool operator==(const Readout&) const = default;
+    };
+    Readout readout() const {
+        const auto& c = shownClip();
+        const auto place = [&c](double beat) { return placeText(beat, c.beatsPerBar); };
+        const auto noted = [&c](int i) { return i >= 0 && i < static_cast<int>(c.notes.size()); };
+        if (editing_ && (mode_ == Mode::Move || mode_ == Mode::Length) && noted(grabbed_)) {
+            const auto& n = c.notes[static_cast<std::size_t>(grabbed_)];
+            return {keyName(n.key), mode_ == Mode::Move ? place(n.start) : numberText(n.length) + (n.length == 1.0 ? " beat" : " beats")};
+        }
+        if (under_.level >= 0.0)
+            return {juce::String(juce::roundToInt(under_.level * 127.0)), "Velocity"};
+        if (noted(under_.note))
+            return {keyName(c.notes[static_cast<std::size_t>(under_.note)].key), place(c.notes[static_cast<std::size_t>(under_.note)].start)};
+        if (under_.key >= 0) // where a click adds a note
+            return {keyName(under_.key), under_.beat < 0.0 ? "Note " + juce::String(under_.key)
+                                                           : place(grid > 0.0 ? std::floor(under_.beat / grid + 1.0e-6) * grid : under_.beat)};
+        const bool playing = playRunning_ && lastPosition_ >= 0.0;
+        return {place(playing ? lastPosition_ : startBeat_), playing ? "Playing" : "Playhead", playing};
     }
 
     // --- Full screen's view ----------------------------------------------------------------------------
@@ -1101,6 +1187,11 @@ public:
         // A key played on the keyboard ends with the button, also when the host kept the release.
         if (auditionKey_ >= 0 && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
             releaseKey();
+        // The corner's words, when they change.
+        if (const auto now = readout(); !(now == shownReadout_)) {
+            shownReadout_ = now;
+            dirty_.add(areas().corner.getSmallestIntegerContainer());
+        }
         if (all) {
             dirty_.clear();
             dirty_.add(getLocalBounds());
@@ -1135,20 +1226,39 @@ public:
         if (!full_)
             return;
         const auto a = areas();
-        snap_.setBounds(juce::Rectangle<float>(a.corner.getX() + 6.0f, a.corner.getBottom() - 22.0f, a.corner.getWidth() - 12.0f, 20.0f).getSmallestIntegerContainer());
         zoom_.setBounds(a.zoom.getSmallestIntegerContainer());
         // A view to fit waits for the next frame, when the page has its full-screen room.
         if (!fitPending_)
             clampView();
     }
     void draw(juce::Graphics& g) override {
+        // The page's small roll and full screen are drawn alike; full screen adds the parts that move
+        // and size its view.
         const auto& c = shownClip();
         const auto a = areas();
         const auto m = mapFor(c);
-        if (full_)
-            drawFull(g, a, c, m);
-        else
-            drawCompact(g, a, c, m);
+        const auto dirty = g.getClipBounds().toFloat();
+        const double length = std::max(c.lengthBeats(), 1.0 / 16.0);
+        const int beatsPerBar = juce::jmax(1, c.beatsPerBar);
+        drawWell(g, getLocalBounds().toFloat());
+        if (dirty.intersects(a.corner))
+            drawCorner(g, a);
+        if (dirty.intersects(a.ruler))
+            drawRuler(g, a, m, length, beatsPerBar);
+        if (dirty.intersects(a.keys))
+            drawKeys(g, a, m);
+        if (dirty.intersects(a.grid))
+            drawRows(g, a, c, m, length, beatsPerBar);
+        if (dirty.intersects(a.lane) || dirty.intersects(a.laneLabel))
+            drawLane(g, a, c, m, length, beatsPerBar);
+        if (full_) {
+            if (dirty.intersects(a.overview))
+                drawOverview(g, a, c, length);
+            if (dirty.intersects(a.scroll))
+                drawScroll(g, a);
+            if (dirty.intersects(a.split))
+                drawSplit(g, a);
+        }
         if (!marquee_.isEmpty()) {
             const Theme& t = theme();
             g.setColour(t.focus.withAlpha(0.12f));
@@ -1189,80 +1299,6 @@ public:
         }
     }
 
-    void drawCompact(juce::Graphics& g, const Areas& a, const zed::Clip& c, const Map& m) {
-        const Theme& t = theme();
-        drawWell(g, getLocalBounds().toFloat());
-        const auto area = a.grid;
-        int low = 0, high = 0;
-        range(c, low, high);
-        const double beats = std::max(1.0, c.lengthBeats());
-        const float rowPx = m.rowH;
-        const auto vel = a.lane;
-        for (int k = low; k <= high; ++k) { // keyboard lanes
-            const float y = m.y(k);
-            if (isBlackKey(k)) {
-                g.setColour(t.sunken);
-                g.fillRect(area.getX(), y, area.getWidth(), rowPx);
-            }
-            if (((k % 12) + 12) % 12 == 0) {
-                g.setColour(t.lineStrong);
-                g.drawHorizontalLine(juce::roundToInt(y + rowPx), area.getX(), area.getRight());
-            }
-        }
-        drawKeys(g, a, m); // beside the lanes, the keyboard of the full screen in small
-        const auto ruler = a.ruler;
-        g.setColour(t.sunken);
-        g.fillRect(ruler);
-        const int beatsPerBar = juce::jmax(1, c.beatsPerBar);
-        const float beatWidth = area.getWidth() / static_cast<float>(beats);
-        // Print positions against the clip's own meter. As clips get longer the ruler drops
-        // subdivisions, then beats, then intermediate bars to keep numbers apart.
-        const int barStride = juce::jmax(1, static_cast<int>(std::ceil(42.0f / (beatWidth * static_cast<float>(beatsPerBar)))));
-        const double sub = grid > 0.0 ? grid : 0.25;
-        const double increment = beatWidth * sub >= 14.0 ? sub : beatWidth >= 10.0f ? 1.0 : static_cast<double>(beatsPerBar * barStride);
-        for (double b = 0.0; b < beats - 1e-9; b += increment) {
-            const float x = m.x(b);
-            const int beat = juce::roundToInt(b);
-            const bool whole = std::abs(b - beat) < 1e-6;
-            const bool downbeat = whole && beat % beatsPerBar == 0;
-            g.setColour(downbeat ? t.lineStrong : whole ? t.displayGrid.brighter(0.2f) : t.displayGrid);
-            g.drawVerticalLine(juce::roundToInt(x), whole ? ruler.getY() : area.getY(), vel.getBottom());
-            const bool label = (downbeat && beat / beatsPerBar % barStride == 0) || (whole && beatWidth >= 42.0f);
-            if (label && area.getRight() - x >= 40.0f) {
-                const auto position = juce::String(beat / beatsPerBar + 1) + "." + juce::String(beat % beatsPerBar + 1);
-                const auto box = juce::Rectangle<float>(x + 4.0f, ruler.getY(), juce::jmin(70.0f, area.getRight() - x - 4.0f), ruler.getHeight());
-                drawText(g, position, box, kTextSmall, downbeat ? t.text : t.textDim, juce::Justification::centredLeft, downbeat);
-            }
-        }
-        g.setColour(t.lineStrong);
-        g.drawHorizontalLine(juce::roundToInt(vel.getBottom()), area.getX(), area.getRight());
-        drawText(g, "Vel", {4.0f, vel.getCentreY() - 8.0f, 30.0f, 16.0f}, kTextSmall, t.textDim);
-        const auto dirty = g.getClipBounds().toFloat();
-        for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
-            const auto& n = c.notes[static_cast<std::size_t>(i)];
-            const auto box = noteBox(n, m);
-            if (box.getX() > dirty.getRight() + 4.0f || box.getRight() < dirty.getX() - 4.0f)
-                continue; // neither the note nor its velocity mark is being painted
-            const bool sel = selected.count(i) > 0;
-            const auto ink = sel ? t.focus : t.control;
-            g.setColour(ink.withAlpha(0.38f + 0.55f * static_cast<float>(n.velocity)));
-            g.fillRect(box);
-            g.setColour(ink);
-            g.fillRect(box.withWidth(juce::jmin(2.0f, box.getWidth()))); // MIDI onset
-            if (sel)
-                g.drawRect(box, 1.0f);
-            const float x = box.getX();
-            const float v = vel.getHeight() * static_cast<float>(n.velocity);
-            g.fillRect(x, vel.getBottom() - v, 1.0f, v);
-            const float handleY = juce::jlimit(vel.getY(), vel.getBottom() - 3.0f, vel.getBottom() - v - 1.5f);
-            g.fillRect(x, handleY, 3.0f, 3.0f);
-        }
-        const auto info = getLocalBounds().toFloat().reduced(8.0f, 3.0f).removeFromBottom(14.0f);
-        drawText(g, juce::String(static_cast<int>(c.notes.size())) + " notes, " + juce::String(c.bars, 2) + " bars" + (c.name.empty() ? "" : "  " + str(c.name)),
-                 info, kTextSmall, t.textDim, juce::Justification::centredRight);
-        if (c.notes.empty())
-            drawEmptyHint(g, area);
-    }
     void drawEmptyHint(juce::Graphics& g, juce::Rectangle<float> area) {
         const Theme& t = theme();
         const juce::String hint = "Click to add a note, or drop a MIDI file here.";
@@ -1272,33 +1308,40 @@ public:
         drawText(g, hint, caption.reduced(4.0f, 0.0f), kTextBody, t.textDim, juce::Justification::centred);
     }
 
-    void drawFull(juce::Graphics& g, const Areas& a, const zed::Clip& c, const Map& m) {
+    // The grid's inks: the white keys' rows a step lighter than the black keys', so the keyboard's
+    // pattern runs on across the rows, and lines that stand back from bars to beats to steps.
+    struct Inks {
+        juce::Colour white, black, seam, octave, bar, beat, step;
+    };
+    static Inks inks() {
         const Theme& t = theme();
-        const auto dirty = g.getClipBounds().toFloat();
-        drawWell(g, getLocalBounds().toFloat());
-        const double length = std::max(c.lengthBeats(), 1.0 / 16.0);
-        const int beatsPerBar = juce::jmax(1, c.beatsPerBar);
-        if (dirty.intersects(a.corner))
-            drawText(g, "Snap", a.corner.reduced(6.0f, 2.0f).withHeight(13.0f), kTextSmall, t.textDim);
-        if (dirty.intersects(a.overview))
-            drawOverview(g, a, c, length);
-        if (dirty.intersects(a.ruler))
-            drawRuler(g, a, m, length, beatsPerBar);
-        if (dirty.intersects(a.keys))
-            drawKeys(g, a, m);
-        if (dirty.intersects(a.grid))
-            drawRows(g, a, c, m, length, beatsPerBar);
-        if (dirty.intersects(a.lane) || dirty.intersects(a.laneLabel))
-            drawLane(g, a, c, m, length, beatsPerBar);
-        if (dirty.intersects(a.scroll))
-            drawScroll(g, a);
-        if (dirty.intersects(a.split)) {
-            g.setColour(t.panel.darker(0.25f));
-            g.fillRect(a.split);
-            g.setColour(mode_ == Mode::Split ? t.text : t.lineStrong);
-            for (int i = -2; i <= 2; ++i)
-                g.fillEllipse(a.split.getCentreX() + static_cast<float>(i) * 6.0f - 1.5f, a.split.getCentreY() - 1.5f, 3.0f, 3.0f);
+        return {t.display.interpolatedWith(t.raised, 0.45f), t.display.interpolatedWith(t.raised, 0.06f), t.display.withAlpha(0.6f), t.lineStrong.withAlpha(0.65f),
+                t.lineStrong, t.displayGrid.interpolatedWith(t.lineStrong, 0.32f), t.displayGrid};
+    }
+    // Two lines on the glass over the keys: the note and the place under the pointer (or of the note
+    // being moved, or the length it is stretched to), a level in the velocity lane, and otherwise where
+    // the playhead stands. The small roll has room for the first line.
+    void drawCorner(juce::Graphics& g, const Areas& a) const {
+        const Theme& t = theme();
+        const auto r = readout();
+        auto box = a.corner.withTrimmedLeft(5.0f).withTrimmedRight(4.0f);
+        const auto ink = r.lamp ? t.lamp : t.displayLine;
+        if (!full_) {
+            drawText(g, r.top, box, kTextSmall, ink, juce::Justification::centredLeft, true);
+            return;
         }
+        box.reduce(0.0f, 2.0f);
+        const auto top = box.removeFromTop(std::round(box.getHeight() * 0.54f));
+        drawText(g, r.top, top, fittingSize(r.top, top.getWidth(), kTextTitle, true), ink, juce::Justification::centredLeft, true);
+        drawText(g, r.bottom, box, kTextSmall, t.textDim);
+    }
+    void drawSplit(juce::Graphics& g, const Areas& a) const {
+        const Theme& t = theme();
+        g.setColour(t.panel.darker(0.25f));
+        g.fillRect(a.split);
+        g.setColour(mode_ == Mode::Split ? t.text : t.lineStrong);
+        for (int i = -2; i <= 2; ++i)
+            g.fillEllipse(a.split.getCentreX() + static_cast<float>(i) * 6.0f - 1.5f, a.split.getCentreY() - 1.5f, 3.0f, 3.0f);
     }
     void drawOverview(juce::Graphics& g, const Areas& a, const zed::Clip& c, double length) {
         const Theme& t = theme();
@@ -1347,35 +1390,42 @@ public:
         g.setColour(t.sunken);
         g.fillRect(r);
         const auto dirty = g.getClipBounds().toFloat();
-        // Bar numbers at least as far apart as the widest needs.
-        const float barPx = static_cast<float>(m.pxPerBeat) * static_cast<float>(beatsPerBar);
+        // The clip's own stretch: a raised strip, as long as the clip is.
+        const float start = std::max(r.getX(), std::round(m.x(0.0))), end = std::round(m.x(length)), stop = std::min(r.getRight(), end);
+        if (stop > start) {
+            g.setColour(t.raised);
+            g.fillRect(start, r.getY(), stop - start, r.getHeight());
+            g.setColour(t.text.withAlpha(0.09f));
+            g.fillRect(start, r.getY(), stop - start, 1.0f);
+        }
+        // Bar numbers at least as far apart as the widest needs; the beats between them ("2.3") where
+        // there is room for those too.
+        const float beatPx = static_cast<float>(m.pxPerBeat), barPx = beatPx * static_cast<float>(beatsPerBar);
+        const bool beats = beatPx >= textWidth("88.8", kTextSmall) + 14.0f;
         const float need = textWidth("888", kTextSmall, true) + 10.0f;
         int stride = 1;
         while (barPx * static_cast<float>(stride) < need && stride < 4096)
             stride *= 2;
-        const float labelWidth = barPx * static_cast<float>(stride) - 8.0f;
+        const float room = (beats ? beatPx : barPx * static_cast<float>(stride)) - 8.0f;
         // From a label left of the area being painted: its text may reach into it.
-        eachLine(m, m.beat(dirty.getX() - labelWidth - 8.0f), m.beat(dirty.getRight()), beatsPerBar, [&](float x, double b, int kind) {
-            if (kind == 2) {
-                g.setColour(t.lineStrong);
-                g.fillRect(x, r.getY(), 1.0f, r.getHeight());
-                const int bar = static_cast<int>(std::llround(b / beatsPerBar));
-                if (bar % stride == 0)
-                    drawText(g, juce::String(bar + 1), {x + 4.0f, r.getY(), labelWidth, r.getHeight()}, kTextSmall, b < length ? t.text : t.textFaint,
-                             juce::Justification::centredLeft, true);
-            } else {
-                const float h = kind == 1 ? 6.0f : 3.0f;
-                g.setColour(kind == 1 ? t.displayGrid.brighter(0.5f) : t.displayGrid.brighter(0.2f));
-                g.fillRect(x, r.getBottom() - h, 1.0f, h);
-            }
+        eachLine(m, m.beat(dirty.getX() - room - 8.0f), m.beat(dirty.getRight()), beatsPerBar, [&](float x, double b, int kind) {
+            const float h = kind == 2 ? r.getHeight() : kind == 1 ? std::round(r.getHeight() * (beats ? 0.6f : 0.4f)) : 4.0f;
+            g.setColour(kind == 2 ? t.lineStrong : t.lineStrong.withAlpha(kind == 1 ? 0.8f : 0.45f));
+            g.fillRect(x, r.getBottom() - h, 1.0f, h);
+            const int bar = static_cast<int>(std::floor(b / beatsPerBar + 1.0e-6));
+            if (kind == 0 || (kind == 1 && !beats) || (kind == 2 && bar % stride != 0))
+                return;
+            const juce::String text = kind == 2 ? juce::String(bar + 1) : juce::String(bar + 1) + "." + juce::String(juce::roundToInt(b) % beatsPerBar + 1);
+            const auto box = juce::Rectangle<float>(x + 5.0f, r.getY(), std::min(room, r.getRight() - x - 6.0f), r.getHeight());
+            if (textWidth(text, kTextSmall, kind == 2) <= box.getWidth()) // none cut off at the right end
+                drawText(g, text, box, kTextSmall, b >= length ? t.textFaint : kind == 2 ? t.text : t.textDim, juce::Justification::centredLeft, kind == 2);
         });
         // The clip's end, flagged.
-        const float end = std::round(m.x(length));
-        if (end >= r.getX() && end <= r.getRight()) {
-            g.setColour(t.textFaint);
+        if (end > r.getX() && end <= r.getRight()) {
+            g.setColour(t.textDim);
             g.fillRect(end, r.getY(), 1.0f, r.getHeight());
             juce::Path flag;
-            flag.addTriangle(end, r.getY(), end - 6.0f, r.getY(), end, r.getY() + 6.0f);
+            flag.addTriangle(end, r.getY(), end - 7.0f, r.getY(), end, r.getY() + 7.0f);
             g.fillPath(flag);
         }
         g.setColour(t.bg);
@@ -1417,19 +1467,35 @@ public:
             g.addTransform(onItsSide(m.y(k) + m.rowH));
             drawBlackKey(g, juce::Rectangle<float>(0.5f, 0.0f, std::max(1.0f, m.rowH - 1.0f), blackLength), down(k));
         }
-        // Each C's name near its front, on the face, so it travels with the key: level with its row,
-        // or on rows too short for that (the page's small roll) in the middle of its face, which
-        // reaches half a row up into C sharp's.
+        // Each C's name near its front, on the face, so it travels with the key: level with its row, and
+        // larger on tall rows. On rows too short for the letters (the page's small roll) it stands on a
+        // plate of its own in the middle of the key's face, clear of the seams beside it.
+        const auto front = [&](int k) { return a.keys.getRight() - (down(k) ? kWhiteLipDown : kWhiteLip) - 3.0f; };
+        const float size = juce::jlimit(kTextSmall, kTextTitle, m.rowH * 0.42f);
         if (m.rowH * 12.0f >= 16.0f) {
             for (int k = bottom; k <= top; ++k) {
                 if (k % 12 != 0)
                     continue;
-                const float h = std::max(m.rowH, 14.0f);
-                const float middle = m.y(k) + m.rowH * (m.rowH >= 12.0f ? 0.5f : 0.25f);
-                const float front = a.keys.getRight() - (down(k) ? kWhiteLipDown : kWhiteLip) - 3.0f;
-                drawText(g, keyName(k), {a.keys.getX() + blackLength * 0.5f, middle - h * 0.5f, front - a.keys.getX() - blackLength * 0.5f, h},
-                         kTextSmall, kKeyLegend, juce::Justification::centredRight);
+                const bool level = m.rowH >= 12.0f;
+                const float h = level ? m.rowH : 12.0f, middle = m.y(k) + m.rowH * (level ? 0.5f : 0.25f);
+                auto box = juce::Rectangle<float>(a.keys.getX(), middle - h * 0.5f, front(k) - a.keys.getX(), h).withTrimmedLeft(blackLength * 0.5f);
+                if (!level) {
+                    box.setRight(box.getRight() + 2.0f);
+                    g.setColour(keyIvory());
+                    g.fillRect(box.withLeft(std::max(a.keys.getX() + blackLength + 1.0f, box.getRight() - textWidth(keyName(k), kTextSmall) - 2.0f)).reduced(0.0f, 1.0f));
+                }
+                drawText(g, keyName(k), box, size, kKeyLegend, juce::Justification::centredRight);
             }
+        }
+        // The key under the pointer says its name too: which row a note goes to, however far right.
+        if (const int k = under_.key; k >= bottom && k <= top && k % 12 != 0 && m.rowH >= 11.0f) {
+            const float middle = m.y(k) + m.rowH * 0.5f, h = std::max(m.rowH, 13.0f);
+            if (isBlackKey(k))
+                drawText(g, keyName(k), {a.keys.getX() + 6.0f, middle - h * 0.5f, blackLength - (down(k) ? kBlackNoseDown : kBlackNose) - 9.0f, h}, kTextSmall,
+                         keyIvory(), juce::Justification::centredRight);
+            else
+                drawText(g, keyName(k), {a.keys.getX() + blackLength * 0.5f, middle - h * 0.5f, front(k) - a.keys.getX() - blackLength * 0.5f, h}, size,
+                         kKeyLegend, juce::Justification::centredRight);
         }
         // The fallboard's shadow over the keys' rear.
         g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.45f), a.keys.getX(), 0.0f, juce::Colours::transparentBlack,
@@ -1440,95 +1506,148 @@ public:
     }
     void drawRows(juce::Graphics& g, const Areas& a, const zed::Clip& c, const Map& m, double length, int beatsPerBar) {
         const Theme& t = theme();
+        const auto ink = inks();
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(a.grid.getSmallestIntegerContainer());
-        const auto dirty = g.getClipBounds().toFloat();
+        const auto dirty = g.getClipBounds().toFloat().getIntersection(a.grid);
+        g.setColour(ink.white);
+        g.fillRect(dirty);
         const int top = juce::jlimit(0, 127, m.key(dirty.getY())), bottom = juce::jlimit(0, 127, m.key(dirty.getBottom() - 0.01f));
         for (int k = bottom; k <= top; ++k) {
-            const float y = m.y(k);
+            const auto row = m.row(k);
             if (isBlackKey(k)) {
-                g.setColour(t.sunken);
-                g.fillRect(a.grid.getX(), y, a.grid.getWidth(), m.rowH);
+                g.setColour(ink.black);
+                g.fillRect(dirty.getX(), row.getStart(), dirty.getWidth(), row.getLength());
             }
-            const int pc = ((k % 12) + 12) % 12;
-            if (pc == 0 || pc == 5) { // under C a stronger line: the octaves read at a glance
-                g.setColour(pc == 0 ? t.lineStrong.withAlpha(0.75f) : t.displayGrid);
-                g.fillRect(a.grid.getX(), y + m.rowH - 1.0f, a.grid.getWidth(), 1.0f);
+            // Under C a stronger line: the octaves read at a glance. Under F, where two white keys meet,
+            // and on rows with room for it under every other, a seam.
+            const int pc = k % 12;
+            if (pc == 0 || pc == 5 || m.rowH >= 10.0f) {
+                g.setColour(pc == 0 ? ink.octave : ink.seam);
+                g.fillRect(dirty.getX(), row.getEnd() - 1.0f, dirty.getWidth(), 1.0f);
             }
         }
+        // Every second bar a shade darker.
+        const double bar = static_cast<double>(beatsPerBar);
+        if (bar * m.pxPerBeat >= 24.0)
+            for (int i = static_cast<int>(std::floor(std::max(0.0, m.beat(dirty.getX())) / bar)); i * bar < std::min(length, m.beat(dirty.getRight())); ++i)
+                if (i % 2 == 1) {
+                    const float x0 = std::round(m.x(i * bar)), x1 = std::round(m.x(std::min(length, (i + 1) * bar)));
+                    g.setColour(juce::Colours::black.withAlpha(0.13f));
+                    g.fillRect(x0, a.grid.getY(), x1 - x0, a.grid.getHeight());
+                }
         eachLine(m, m.beat(dirty.getX()), m.beat(dirty.getRight()), beatsPerBar, [&](float x, double, int kind) {
-            g.setColour(kind == 2 ? t.lineStrong : kind == 1 ? t.displayGrid.brighter(0.35f) : t.displayGrid);
+            g.setColour(kind == 2 ? ink.bar : kind == 1 ? ink.beat : ink.step);
             g.fillRect(x, a.grid.getY(), 1.0f, a.grid.getHeight());
         });
         // After the clip's end nothing plays: shaded.
-        const float end = std::max(a.grid.getX(), m.x(length));
+        const float end = std::max(a.grid.getX(), std::round(m.x(length)));
         if (end < a.grid.getRight()) {
-            g.setColour(t.bg.withAlpha(0.55f));
+            g.setColour(t.bg.withAlpha(0.6f));
             g.fillRect(juce::Rectangle<float>(end, a.grid.getY(), a.grid.getRight() - end, a.grid.getHeight()));
             g.setColour(t.textFaint.withAlpha(0.7f));
-            g.fillRect(std::round(end), a.grid.getY(), 1.0f, a.grid.getHeight());
+            g.fillRect(end, a.grid.getY(), 1.0f, a.grid.getHeight());
         }
-        for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
-            const auto& n = c.notes[static_cast<std::size_t>(i)];
-            const auto box = noteBox(n, m);
-            if (!box.intersects(dirty))
-                continue;
-            const bool sel = selected.count(i) > 0;
-            const auto ink = sel ? t.focus : t.control;
-            const float alpha = 0.38f + 0.55f * static_cast<float>(n.velocity);
-            g.setColour(ink.withAlpha(alpha));
-            g.fillRect(box);
-            g.setColour(ink);
-            g.fillRect(box.withWidth(juce::jmin(2.0f, box.getWidth()))); // MIDI onset
-            if (sel)
-                g.drawRect(box, 1.0f);
-            // Its name, where it fits.
-            if (box.getHeight() >= 11.0f) {
-                const auto& name = keyName(n.key);
-                const auto room = box.reduced(4.0f, 0.0f);
-                if (textWidth(name, kTextSmall) <= room.getWidth()) {
-                    const auto fill = t.display.interpolatedWith(ink, alpha);
-                    drawText(g, name, room, kTextSmall, fill.getPerceivedBrightness() > 0.55f ? t.bg : t.text);
-                }
+        for (const bool chosen : {false, true}) // the selected notes over the others
+            for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
+                if ((selected.count(i) > 0) != chosen)
+                    continue;
+                const auto& n = c.notes[static_cast<std::size_t>(i)];
+                const auto box = noteBox(n, m);
+                if (box.intersects(dirty))
+                    drawNote(g, n, box, chosen, i == under_.note, i == under_.note && under_.edge);
             }
-        }
         if (c.notes.empty())
             drawEmptyHint(g, a.grid);
     }
+    // A note: a small raised key, solid, so that the grid does not show through it, and brighter the
+    // louder it is. It says its name where that fits, and on tall rows it shows its velocity along its
+    // foot, as FL Studio's notes do. The one under the pointer is lit a little, with a grip where a drag
+    // stretches it.
+    static void drawNote(juce::Graphics& g, const zed::ClipNote& n, juce::Rectangle<float> box, bool chosen, bool over, bool edge) {
+        const Theme& t = theme();
+        const float level = static_cast<float>(juce::jlimit(0.0, 1.0, n.velocity));
+        const auto ink = chosen ? t.focus : t.control;
+        auto face = t.display.interpolatedWith(ink, 0.42f + 0.54f * level);
+        if (over)
+            face = face.brighter(0.14f);
+        if (box.getHeight() < 8.0f || box.getWidth() < 5.0f) { // too small for edges: its start in full ink
+            g.setColour(face);
+            g.fillRect(box);
+            g.setColour(ink);
+            g.fillRect(box.withWidth(std::min(2.0f, box.getWidth())));
+            return;
+        }
+        drawPanel(g, box, face);
+        const auto words = contrastRatio(face, t.bg) >= contrastRatio(face, t.text) ? t.bg : t.text;
+        const bool tall = box.getHeight() >= 25.0f;
+        const auto room = box.withTrimmedLeft(box.getWidth() < 40.0f ? 3.0f : 5.0f).withTrimmedRight(2.0f);
+        const auto& name = keyName(n.key);
+        // Where it fits at the size the layout is made for: enlarged text gives back what has no room.
+        if (box.getHeight() >= 11.0f && textWidth(name, kTextSmall / textScale()) <= room.getWidth()) {
+            const float size = fittingSize(name, room.getWidth(), juce::jlimit(kTextSmall, kTextTitle, box.getHeight() * 0.36f));
+            drawText(g, name, tall ? room.withTrimmedTop(3.0f).withHeight(std::round(size * textScale()) + 3.0f) : room, size, words);
+        }
+        if (tall && box.getWidth() >= 14.0f) {
+            const float h = juce::jlimit(3.0f, 6.0f, std::round(box.getHeight() * 0.1f));
+            const auto track = juce::Rectangle<float>(box.getX() + 4.0f, box.getBottom() - h - 4.0f, box.getWidth() - 8.0f, h);
+            g.setColour(t.bg.withAlpha(0.2f));
+            g.fillRect(track);
+            g.setColour(t.bg.withAlpha(0.6f));
+            g.fillRect(track.withWidth(std::max(1.0f, std::round(track.getWidth() * level))));
+        }
+        if (edge && box.getWidth() >= 12.0f) {
+            g.setColour(words.withAlpha(0.55f));
+            for (const float x : {3.0f, 5.0f})
+                g.fillRect(box.getRight() - x, box.getCentreY() - box.getHeight() * 0.22f, 1.0f, box.getHeight() * 0.44f);
+        }
+    }
     void drawLane(juce::Graphics& g, const Areas& a, const zed::Clip& c, const Map& m, double length, int beatsPerBar) {
         const Theme& t = theme();
-        drawText(g, "Velocity", a.laneLabel.reduced(8.0f, 4.0f).withHeight(16.0f), kTextSmall, t.textDim);
+        const auto ink = inks();
+        drawText(g, "Velocity", a.laneLabel.withTrimmedLeft(5.0f).withTrimmedTop(full_ ? 5.0f : 3.0f).withHeight(16.0f), kTextSmall, t.textDim);
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(a.lane.getSmallestIntegerContainer());
         const auto dirty = g.getClipBounds().toFloat();
-        for (const float f : {0.25f, 0.5f, 0.75f}) {
-            g.setColour(t.displayGrid);
-            g.fillRect(a.lane.getX(), std::round(a.lane.getBottom() - a.lane.getHeight() * f), a.lane.getWidth(), 1.0f);
-        }
+        const float floor = a.lane.getBottom(), room = laneRoom(a);
+        g.setColour(ink.black);
+        g.fillRect(a.lane);
+        g.setColour(ink.step.withAlpha(0.8f));
+        for (const float f : {0.5f, 1.0f})
+            g.fillRect(a.lane.getX(), std::round(floor - room * f), a.lane.getWidth(), 1.0f);
         eachLine(m, m.beat(dirty.getX()), m.beat(dirty.getRight()), beatsPerBar, [&](float x, double, int kind) {
             if (kind == 0)
                 return;
-            g.setColour(kind == 2 ? t.lineStrong.withAlpha(0.7f) : t.displayGrid);
+            g.setColour(kind == 2 ? ink.bar.withAlpha(0.7f) : ink.step);
             g.fillRect(x, a.lane.getY(), 1.0f, a.lane.getHeight());
         });
-        const float end = std::max(a.lane.getX(), m.x(length));
+        const float end = std::max(a.lane.getX(), std::round(m.x(length)));
         if (end < a.lane.getRight()) {
-            g.setColour(t.bg.withAlpha(0.55f));
+            g.setColour(t.bg.withAlpha(0.6f));
             g.fillRect(juce::Rectangle<float>(end, a.lane.getY(), a.lane.getRight() - end, a.lane.getHeight()));
         }
-        // A stem for each note, as tall as it is loud, with a head to drag.
-        const float room = a.lane.getHeight() - 7.0f;
-        for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
-            const auto& n = c.notes[static_cast<std::size_t>(i)];
-            const float x = std::round(m.x(n.start));
-            if (x < dirty.getX() - 4.0f || x > dirty.getRight() + 4.0f)
-                continue;
-            const bool sel = selected.count(i) > 0;
-            const float h = room * static_cast<float>(n.velocity);
-            g.setColour((sel ? t.focus : t.control).withAlpha(sel ? 1.0f : 0.8f));
-            g.fillRect(x, a.lane.getBottom() - h, sel ? 2.0f : 1.0f, h);
-            g.fillEllipse(x - 2.5f, a.lane.getBottom() - h - 2.5f, 5.0f, 5.0f);
-        }
+        // A stem for each note, as tall as it is loud, with a head to drag and a line as long as the note
+        // lasts, so notes that start together can be told apart.
+        const float stem = full_ ? 3.0f : 2.0f, head = full_ ? 4.0f : 3.0f;
+        for (const bool chosen : {false, true})
+            for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
+                if ((selected.count(i) > 0) != chosen)
+                    continue;
+                const auto& n = c.notes[static_cast<std::size_t>(i)];
+                const float x = std::round(m.x(n.start)), last = std::max(x + stem + 3.0f, std::round(m.x(n.start + n.length)) - 1.0f);
+                if (last < dirty.getX() - 2.0f || x > dirty.getRight() + 2.0f)
+                    continue;
+                const float y = std::round(floor - room * static_cast<float>(n.velocity));
+                const auto mark = chosen ? t.focus : t.control;
+                g.setColour(mark.withAlpha(chosen ? 0.6f : 0.34f));
+                g.fillRect(x, y, last - x, 1.0f);
+                g.setColour(mark.withAlpha(chosen ? 0.9f : 0.62f));
+                g.fillRect(x, y, stem, floor - y);
+                g.setColour(i == under_.note ? mark.brighter(0.4f) : mark);
+                g.fillRect(x, y - 1.0f, stem + 3.0f, head);
+            }
+        g.setColour(ink.bar.withAlpha(0.6f));
+        g.fillRect(a.lane.getX(), floor - 1.0f, a.lane.getWidth(), 1.0f);
     }
     void drawScroll(juce::Graphics& g, const Areas& a) {
         const Theme& t = theme();
@@ -1538,7 +1657,11 @@ public:
         g.setColour(t.textDim);
         g.fillPath(glyphPath(Glyph::ChevronUp, s.withHeight(kArrow).withSizeKeepingCentre(8.0f, 8.0f)));
         g.fillPath(glyphPath(Glyph::ChevronDown, s.withTrimmedTop(s.getHeight() - kArrow).withSizeKeepingCentre(8.0f, 8.0f)));
-        drawPanel(g, scrollThumb(a).reduced(2.0f, 0.0f), mode_ == Mode::Scroll ? t.lineStrong : t.raised.brighter(0.2f));
+        const auto thumb = scrollThumb(a).reduced(3.0f, 0.0f);
+        drawPanel(g, thumb, mode_ == Mode::Scroll ? t.lineStrong : t.raised.brighter(0.2f));
+        g.setColour(t.textDim.withAlpha(0.7f)); // a grip
+        for (const float y : {-3.0f, 0.0f, 3.0f})
+            g.fillRect(juce::Rectangle<float>(6.0f, 1.0f).withCentre(thumb.getCentre().translated(0.0f, y)));
     }
     juce::Rectangle<float> overviewTrack(const Areas& a) const { return a.overview.reduced(kArrow, 2.0f); }
     juce::Rectangle<float> overviewWindow(const Areas& a, double ext) const {
@@ -1558,8 +1681,10 @@ public:
     }
 
     // --- The pointer and the keys -------------------------------------------------------------------------
+    void mouseExit(const juce::MouseEvent&) override { setUnder({}); }
     void mouseMove(const juce::MouseEvent& e) override {
         showHelpFor(e.position);
+        setUnder(underAt(e.position));
         auto wanted = juce::MouseCursor::NormalCursor;
         const auto a = areas();
         if (a.ruler.contains(e.position))
@@ -1588,9 +1713,28 @@ public:
         }
     }
     void mouseDown(const juce::MouseEvent& e) override {
+        press(e);
+        follow(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        drag(e);
+        follow(e);
+    }
+    // The pointer while a button is down: on the note it moves or stretches, wherever that goes.
+    void follow(const juce::MouseEvent& e) {
+        Under now = underAt(e.position);
+        if (editing_ && (mode_ == Mode::Move || mode_ == Mode::Length) && grabbed_ >= 0 && grabbed_ < static_cast<int>(live_.notes.size())) {
+            now.key = live_.notes[static_cast<std::size_t>(grabbed_)].key;
+            now.note = grabbed_;
+            now.edge = mode_ == Mode::Length;
+        }
+        setUnder(now);
+    }
+    void press(const juce::MouseEvent& e) {
         grabKeyboardFocus();
         mode_ = Mode::None;
         adding_ = false;
+        grabbed_ = -1;
         const auto a = areas();
         const auto p = e.position;
         if (full_) {
@@ -1624,14 +1768,14 @@ public:
                 beginEdit();
                 selected.clear();
                 mode_ = Mode::Erase;
-                mouseDrag(e);
+                drag(e);
             }
             return;
         }
         if (a.lane.contains(p)) {
             beginEdit();
             mode_ = Mode::Velocity;
-            mouseDrag(e);
+            drag(e);
             return;
         }
         if (!a.grid.contains(p))
@@ -1662,6 +1806,7 @@ public:
             fitLength(live_, notesEnd(before_)); // a note drawn after the end makes the clip longer
             origin_ = live_;
             justAdded_ = static_cast<int>(live_.notes.size()) - 1;
+            grabbed_ = justAdded_;
             addedAt_ = juce::Time::getMillisecondCounterHiRes();
             selected = {justAdded_}; // the new note alone: a drag places it, not the others
             adding_ = true;
@@ -1676,10 +1821,11 @@ public:
             selected.insert(i);
         }
         beginEdit();
+        grabbed_ = i;
         mode_ = edge ? Mode::Length : Mode::Move;
         repaint();
     }
-    void mouseDrag(const juce::MouseEvent& e) override {
+    void drag(const juce::MouseEvent& e) {
         const auto a = areas();
         switch (mode_) {
         case Mode::Window:
@@ -1739,7 +1885,7 @@ public:
         if (mode_ == Mode::Velocity) {
             // Paints the notes under the pointer (the selected ones only, when there are any).
             const double beat = m.beat(e.position.x);
-            const double v = juce::jlimit(0.01, 1.0, static_cast<double>((a.lane.getBottom() - e.position.y) / a.lane.getHeight()));
+            const double v = levelAt(a, e.position.y);
             for (int i = 0; i < static_cast<int>(live_.notes.size()); ++i) {
                 auto& n = live_.notes[static_cast<std::size_t>(i)];
                 if ((selected.empty() || selected.count(i) > 0) && beat >= n.start && beat < n.start + std::max(n.length, shortest))
@@ -1765,7 +1911,11 @@ public:
         ctx_.processor.setClipLive(page_.clipSlot(), live_);
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override {
+    void mouseUp(const juce::MouseEvent& e) override {
+        release();
+        setUnder(underAt(e.position));
+    }
+    void release() {
         const Mode was = std::exchange(mode_, Mode::None);
         if (was == Mode::Keys) {
             releaseKey();
@@ -1793,6 +1943,13 @@ public:
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         const auto a = areas();
+        if (full_ && overviewTrack(a).contains(e.position)) { // the whole clip across the view again
+            pxPerBeat = 0.0;
+            viewBeat = 0.0;
+            clampView();
+            repaint();
+            return;
+        }
         if (!a.grid.contains(e.position))
             return;
         bool edge = false;
@@ -1825,6 +1982,10 @@ public:
             Widget::mouseWheelMove(e, w);
             return;
         }
+        turnWheel(e, w);
+        setUnder(underAt(e.position)); // the rows moved under the pointer
+    }
+    void turnWheel(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
         const auto a = areas();
         const bool ctrl = e.mods.isCommandDown() || e.mods.isCtrlDown();
         if (e.mods.isAltDown() || (ctrl && (a.keys.contains(e.position) || a.scroll.contains(e.position)))) {
@@ -2092,13 +2253,6 @@ private:
         ctx_.session.commit("Move notes", "nudge notes " + juce::String(page_.clipSlot()));
         repaint();
     }
-    void openSnapMenu() {
-        juce::PopupMenu menu;
-        menu.addSectionHeader("Snap");
-        for (const auto& s : kSnaps)
-            menu.addItem(s.name, true, std::abs(s.beats - grid) < 1.0e-9, [this, beats = s.beats] { setGrid(beats); });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&snap_));
-    }
     void pressOverview(const Areas& a, juce::Point<float> p) {
         if (p.x < a.overview.getX() + kArrow) {
             stepBars(-1);
@@ -2193,12 +2347,14 @@ private:
 
     Context& ctx_;
     PlayPage& page_;
-    Button snap_{"1/16"};
     RowZoom zoom_;
     Held zoomFrom_; // where a drag of the zoom key started
     zed::Clip live_, origin_, before_;
     bool editing_ = false, full_ = false, fitPending_ = false, adding_ = false;
     int justAdded_ = -1;      // the note the last click added, for a double-click on empty space
+    int grabbed_ = -1;        // the note a drag took hold of: the corner says where it goes
+    Under under_;
+    Readout shownReadout_;
     double addedAt_ = 0.0;
     Mode mode_ = Mode::None;
     int shownSlot_ = -1, playX_ = -1, auditionKey_ = -1;
@@ -2381,6 +2537,11 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&quantize));
     };
     clearClip.onClick = [this] { roll_->commitClip({}, "Clear clip " + juce::String(clipSlot() + 1)); };
+    snapButton_ = &parts_.add<Button>(*clips_, "Snap 1/16", Glyph::ChevronDown);
+    snapButton_->textSize = kTextSmall + 0.5f;
+    snapButton_->setTitle("Snap");
+    snapButton_->setHelp("Snap", "The note value that notes snap to as they are added, moved and stretched; the grid shows it.");
+    snapButton_->onClick = [this] { roll_->openSnapMenu(*snapButton_); };
     dragButton_ = &drag;
     clipInfo_ = &parts_.add<Caption>(*clips_, "", kTextSmall, true);
     loop_ = &play(parts_.add<Toggle>(*clips_, ctx, "clip.loop", "Loop"));
@@ -2457,12 +2618,11 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
         juce::String error;
         if (ctx_.session.pasteModule("clip" + juce::String(clipSlot() + 1), error)) {
             roll_->selected.clear();
-            seenSlot_ = -1;
         } else if (ctx_.notify) {
             ctx_.notify(error.isNotEmpty() ? error : juce::String("Copy a clip first."));
         }
     };
-    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_};
+    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_, snapButton_};
     for (auto* c : fullOnly_)
         c->setVisible(false);
     for (Button* b : {playButton_, stopButton_}) {
@@ -2473,15 +2633,13 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
 
     roll_ = std::make_unique<PianoRoll>(ctx, *this);
     clips_->addAndMakeVisible(*roll_);
+    roll_->onGrid = [this] { snapButton_->setText(roll_->grid > 0.0 ? "Snap " + snapName(roll_->grid) : juce::String("Snap off")); };
     auto ticker = std::make_unique<Ticker>([this] {
-        bool changed = false;
-        const int slot = clipSlot();
-        if (slot != seenSlot_) {
+        const int slot = clipSlot(), generation = ctx_.processor.stateGeneration();
+        if (slot != seenSlot_ || generation != seenGeneration_) {
             seenSlot_ = slot;
-            clipTabs_->repaint();
-            const auto& c = clip();
-            clipInfo_->setText(c.empty() ? juce::String("This slot is empty.") : str(c.name.empty() ? "Clip" : c.name) + ", " + juce::String(c.bars, 2) + " bars" + (c.key.empty() ? "" : ", " + str(c.key)));
-            changed = true;
+            seenGeneration_ = generation;
+            clipInfo_->setText(clipLine());
         }
         // Play shows Pause while the clip plays.
         auto& engine = ctx_.processor.engine();
@@ -2493,7 +2651,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             playButton_->setToggled(state == 1);
             playButton_->repaint();
         }
-        return changed;
+        return false;
     });
     ticker->setBounds(0, 0, 1, 1);
     addAndMakeVisible(*ticker);
@@ -2522,6 +2680,19 @@ const zed::Clip& PlayPage::clip() const {
     return clipCache_;
 }
 
+// The clip in a line: its name, how long it is, its key and its notes.
+juce::String PlayPage::clipLine() const {
+    const auto& c = clip();
+    if (c.empty())
+        return "This slot is empty.";
+    juce::StringArray parts(c.name.empty() ? "Clip " + juce::String(clipSlot() + 1) : str(c.name));
+    parts.add(numberText(c.bars) + (c.bars == 1.0 ? " bar" : " bars"));
+    if (!c.key.empty())
+        parts.add(str(c.key));
+    parts.add(juce::String(static_cast<int>(c.notes.size())) + (c.notes.size() == 1 ? " note" : " notes"));
+    return parts.joinIntoString(", ");
+}
+
 // As FL Studio's Space: Play starts from the playhead marker, and pressed while the clip plays it stops
 // it, the marker staying where playing began.
 void PlayPage::togglePlay() {
@@ -2548,6 +2719,11 @@ void PlayPage::stopPlay() {
 
 double PlayPage::playhead() const { return roll_->startBeat(); }
 void PlayPage::setPlayhead(double beat) { roll_->setStartBeat(beat); }
+
+juce::String PlayPage::pointerText() const {
+    const auto r = roll_->readout();
+    return r.top + " " + r.bottom;
+}
 
 bool PlayPage::copyNotes(juce::String& message, bool cut) {
     const int count = roll_->copyNotes(cut);
@@ -2648,6 +2824,7 @@ void PlayPage::layoutClips(juce::Rectangle<int> body) {
     at(midiOut_, 768, 65, 160, 22);
     at(clipInfo_, 768, 96, 340, 24);
     at(quantizeButton_, 944, 0, 160, 24);
+    at(snapButton_, 944, 32, 160, 24);
     at(midiThru_, 944, 65, 160, 22);
     // Notes between places: the clipboard the piano rolls share.
     at(copyNotesButton_, 1120, 0, 160, 24);
@@ -2813,7 +2990,6 @@ bool PlayPage::importClipFile(const juce::File& file, juce::String& error) {
         return problem.empty();
     });
     error = str(problem);
-    seenSlot_ = -1;
     roll_->repaint();
     return ok;
 }
@@ -2884,7 +3060,6 @@ void PlayPage::filesDropped(const juce::StringArray& files, int, int) {
 }
 
 void PlayPage::structureChanged() {
-    seenSlot_ = -1;
     if (lane_ != nullptr)
         lane_->repaint();
     if (roll_ != nullptr)

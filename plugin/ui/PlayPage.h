@@ -2,9 +2,9 @@
 // scale lock and strum, and the clip player with a piano-roll view, MIDI file import and export.
 //
 // The clip player opens to full screen: it then covers the page, the modulation dock and the
-// keyboard, with a large piano roll that scrolls and zooms (an overview of the clip, a ruler, a
-// keyboard beside the rows, a velocity lane) and the clip's tempo, length, Play and Stop, copying
-// to the host and between slots.
+// keyboard, with a large piano roll that scrolls and zooms both ways (an overview of the clip, a
+// ruler, a keyboard beside the rows with its vertical zoom, a velocity lane) and the clip's tempo,
+// length, Play and Stop, copying to the host and between slots.
 #pragma once
 
 #include "Shell.h"
@@ -42,6 +42,9 @@ public:
     // The playhead marker, in beats of the clip: where Play starts and pasted notes go.
     double playhead() const;
     void setPlayhead(double beat);
+    // What the corner of the piano roll says: the note and the place under the pointer ("G#5 1.2.3"),
+    // or where the playhead stands.
+    juce::String pointerText() const;
 
     // Copy notes and Paste notes (and Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the piano roll): the selected
     // notes, or all of them, to a clipboard every piano roll in the process shares; pasted at the
@@ -81,6 +84,7 @@ public:
 
 private:
     void layoutClips(juce::Rectangle<int> body);
+    juce::String clipLine() const; // the chosen clip in a line, beside its controls
     // The chosen clip on the clipboard at once as Zederia's text, a Standard MIDI File and its MIDI
     // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
     bool putClipOnClipboard();
@@ -110,14 +114,14 @@ private:
     Button *fullButton_ = nullptr, *playButton_ = nullptr, *stopButton_ = nullptr;
     Button *importButton_ = nullptr, *exportButton_ = nullptr, *quantizeButton_ = nullptr, *clearButton_ = nullptr;
     Button *copyHostButton_ = nullptr, *copyClipButton_ = nullptr, *pasteClipButton_ = nullptr;
-    Button *copyNotesButton_ = nullptr, *pasteNotesButton_ = nullptr;
+    Button *copyNotesButton_ = nullptr, *pasteNotesButton_ = nullptr, *snapButton_ = nullptr;
     Toggle *loop_ = nullptr, *midiOut_ = nullptr, *midiThru_ = nullptr, *sync_ = nullptr;
     ClipNumber *tempo_ = nullptr, *bars_ = nullptr;
     std::vector<juce::Component*> fullOnly_; // parts that show in full screen only
     std::unique_ptr<juce::Component> ticker_;
     mutable zed::Clip clipCache_;
     mutable int cacheSlot_ = -1, cacheGeneration_ = -1;
-    int seenSlot_ = -1, seenPlay_ = -1;
+    int seenSlot_ = -1, seenGeneration_ = -1, seenPlay_ = -1;
     juce::Component* dragButton_ = nullptr;
     bool draggingOut_ = false;
     bool full_ = false;
