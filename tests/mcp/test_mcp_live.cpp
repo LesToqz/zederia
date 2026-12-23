@@ -185,7 +185,7 @@ TEST_CASE("mcp: the real program answers each request while its input stays open
         server.send({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}, {"params", {{"_meta", Rig::meta()}}}});
         r = server.receive();
         REQUIRE(r.is_object());
-        CHECK(r["result"]["tools"].size() == 26);
+        CHECK(r["result"]["tools"].size() == kTools);
     }
     {
         ServerProcess server(root);
@@ -200,7 +200,7 @@ TEST_CASE("mcp: the real program answers each request while its input stays open
         r = server.receive();
         REQUIRE(r.is_object());
         CHECK(r["id"] == 1);
-        CHECK(r["result"]["tools"].size() == 26);
+        CHECK(r["result"]["tools"].size() == kTools);
     }
 }
 #endif

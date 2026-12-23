@@ -112,7 +112,7 @@ TEST_CASE("mcp: stdio carries both generations, rejects junk and honours cancell
     CHECK(parseErrors == 1);
     CHECK(invalid == 1);
     CHECK(byId(out, "d")["result"]["resultType"] == "complete");
-    CHECK(byId(out, 2)["result"]["tools"].size() == 26);
+    CHECK(byId(out, 2)["result"]["tools"].size() == kTools);
     CHECK(byId(out, 3)["result"]["protocolVersion"] == "2025-06-18");
     CHECK(byId(out, 4)["result"] == J::object());
     CHECK(byId(out, 5)["result"]["structuredContent"]["scale"]["name"] == "D dorian");
@@ -237,7 +237,7 @@ TEST_CASE("mcp: HTTP refuses requests without the token, from other origins or h
     local.emplace("Origin", "http://localhost:3000");
     r = c.Post("/mcp", local, body, "application/json");
     CHECK(r->status == 200);
-    CHECK(J::parse(r->body)["result"]["tools"].size() == 26);
+    CHECK(J::parse(r->body)["result"]["tools"].size() == kTools);
     // GET offers no stream.
     CHECK(c.Get("/mcp", headers)->status == 405);
     CHECK(c.Get("/mcp", noToken)->status == 401);
@@ -344,7 +344,7 @@ TEST_CASE("mcp: HTTP handshake sessions (2025-11-25)", "[mcp][transport][http][l
     CHECK(c.Post("/mcp", withSession, R"({"jsonrpc":"2.0","method":"notifications/initialized"})", "application/json")->status == 202);
     r = c.Post("/mcp", withSession, list, "application/json");
     REQUIRE(r->status == 200);
-    CHECK(J::parse(r->body)["result"]["tools"].size() == 26);
+    CHECK(J::parse(r->body)["result"]["tools"].size() == kTools);
     auto other = auth;
     other.emplace("Mcp-Session-Id", "0000000000000000000000000000000000");
     CHECK(c.Post("/mcp", other, list, "application/json")->status == 404);

@@ -64,7 +64,7 @@ working material. `get_patch` returns it (`form: "diff"` gives only what differs
 - **Errors apply nothing.** Every error has a JSON pointer such as `/patch/filter1/cutoff_hz` and
   a fix. Use `dry_run: true` to check content and see what it would change.
 - **`apply_patch` merges by default.** Objects merge field by field. Lists (`mod`, the `fx` lanes,
-  `macros`, a clip's notes) replace the whole list. `mode: "replace"` makes the document you give
+  `macros`, a clip's notes and markers) replace the whole list. `mode: "replace"` makes the document you give
   the whole patch.
 - `set_params` takes registry ids (`filter1.cutoff`, `osc2.unison.detune`, `lfo3.rate`). Values can
   be text with units: `"1.8k"`, `"-6 dB"`, `"250 ms"`, `"+7 st"`, `"A3"` for a frequency, or `"1/8"`
@@ -360,6 +360,26 @@ Things to know about the measurements:
   - a length that is not a whole number of bars.
 
   Errors stop the write; read and act on the warnings.
+- **Markers** name places in a clip. The user sees them as tags under the piano roll's ruler and
+  adds, names and moves them there, so they are also how the two of you talk about a clip: "the part
+  from Chorus on". They change nothing that plays.
+  - `write_clip` takes `markers`, such as `[{"bar": 5, "text": "Chorus"}, {"beat": 8.5}]`: the start of
+    a `bar` (from 1) or a `beat` (from 0). One without a text gets its number: 1 for the first, 2 for
+    the second. `get_clip` returns them, with their `place` as the ruler counts it (`5.1.1`).
+  - `edit_markers` changes them and leaves the notes alone:
+
+    ```json
+    edit_markers {"target": "live:3f9a1c2e5b7d9011", "slot": 1, "operations": [
+      {"op": "rename", "marker": "2", "text": "Chorus"},
+      {"op": "move", "marker": "Chorus", "bar": 9},
+      {"op": "add", "bar": 13, "text": "Outro"}]}
+    ```
+
+    `marker` is what it says now; where several say the same, `at` (its beat) picks one. `remove` and
+    `clear` take one or all away. One call is one undo step.
+  - A clip written again without `markers` keeps the ones it has, the user's included
+    (`markers_kept` says how many); `"markers": []` removes them.
+  - The `.mid` files of `render_audio` and `export_pack` have them as MIDI markers.
 - Note names in every tool are scientific: C4 is MIDI note 60 (middle C), as the analysis gives
   them. Zederia's own piano roll names notes as its host does, so a user reads other names there:
   in FL Studio middle C is C5, in Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and
@@ -433,7 +453,7 @@ Things to know about the measurements:
   - 120 s of audio per render plus at most 30 s of tail;
   - 10 minutes (and 400 MB) per file for `analyze_audio` and `compare_audio`;
   - 256 files per pack;
-  - 2048 notes per clip;
+  - 2048 notes and 128 markers per clip;
   - 16 sessions;
   - 16 MB per request.
 

@@ -89,6 +89,18 @@ J patchSchema() {
         }
         (*node)["properties"][parts.back()] = leaf;
     }
+    // The clip player's clips: lists, like the routes and the racks below, not parameters.
+    root["properties"]["clip"]["properties"]["clips"] = J::parse(R"json({"type":"array","maxItems":8,"description":"the clip slots, in order; {} is an empty one",
+        "items":{"type":"object","properties":{
+            "name":{"type":"string"},"bars":{"type":"number","minimum":0.25,"maximum":256},
+            "min_bars":{"type":"number","minimum":0,"maximum":256,"description":"the length set for the clip: the piano roll does not shorten it further"},
+            "beats_per_bar":{"type":"integer","minimum":1,"maximum":16},"tempo":{"type":"number","minimum":20,"maximum":999},
+            "key":{"type":"string"},"root":{"type":"integer","minimum":0,"maximum":127},
+            "notes":{"type":"array","maxItems":4096,"items":{"type":"object","properties":{
+                "start":{"type":"number","minimum":0,"maximum":4096,"description":"in beats"},"length":{"type":"number","maximum":1024},
+                "key":{"type":"integer","minimum":0,"maximum":127},"velocity":{"type":"number","minimum":0,"maximum":1}}}},
+            "markers":{"type":"array","maxItems":128,"description":"named tags under the piano roll's ruler; they change nothing that plays","items":{"type":"object","properties":{
+                "beat":{"type":"number","minimum":0,"maximum":4096},"text":{"type":"string","description":"its number when omitted"}}}}}}})json");
     J effects = J::array();
     for (const auto& e : zed::Registry::get().effectTypes())
         effects.push_back(e.id);

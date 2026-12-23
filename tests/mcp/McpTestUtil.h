@@ -50,6 +50,9 @@ inline fs::path freshRoot(const std::string& tag) {
     return root;
 }
 
+// How many tools the catalogue has: the clients' tests see all of them.
+inline constexpr std::size_t kTools = 27;
+
 struct Rig {
     fs::path root;
     zmcp::Bridge bridge;

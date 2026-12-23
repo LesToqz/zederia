@@ -4,6 +4,7 @@
 
 #include "zederia/link/JsonLimits.h"
 #include "zederia/link/Link.h"
+#include "zederia/midi/MidiFile.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -26,7 +27,8 @@ TEST_CASE("mcp: the catalogue: order, names, annotations and schemas the validat
                                            "apply_patch", "set_params", "set_modulation", "set_shape", "history", "create_wavetable",
                                            "edit_wavetable", "list_wavetables", "list_presets", "load_preset", "save_preset", "tag_presets",
                                            "render_audio", "analyze_audio", "compare_audio", "audition", "theory", "write_clip",
-                                           "get_clip", "export_pack"};
+                                           "get_clip", "edit_markers", "export_pack"};
+    REQUIRE(plan.size() == kTools);
     const J list = rig.server.toolList();
     REQUIRE(list.size() == plan.size());
     const std::regex name("^[A-Za-z0-9_.-]{1,128}$");
@@ -53,7 +55,7 @@ TEST_CASE("mcp: the catalogue: order, names, annotations and schemas the validat
     std::map<std::string, bool> destructive;
     for (const auto& t : list)
         destructive[t["name"]] = t["annotations"]["destructiveHint"];
-    for (const char* undoable : {"apply_patch", "set_params", "set_modulation", "set_shape", "history", "load_preset"})
+    for (const char* undoable : {"apply_patch", "set_params", "set_modulation", "set_shape", "history", "load_preset", "edit_markers"})
         CHECK_FALSE(destructive[undoable]);
     for (const char* lasting : {"close_session", "tag_presets", "edit_wavetable"})
         CHECK(destructive[lasting]);
@@ -143,7 +145,7 @@ TEST_CASE("mcp: handshake sessions in revisions 2025-06-18 and 2025-11-25", "[mc
         CHECK(rig.send({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}).is_null());
         const J tools = rig.send({{"jsonrpc", "2.0"}, {"id", 3}, {"method", "tools/list"}, {"params", {{"_meta", {{"progressToken", 0}}}}}});
         REQUIRE(tools.contains("result"));
-        CHECK(tools["result"]["tools"].size() == 26);
+        CHECK(tools["result"]["tools"].size() == kTools);
         CHECK_FALSE(tools["result"].contains("resultType")); // that belongs to 2026-07-28
         CHECK_FALSE(tools["result"].contains("ttlMs"));
         CHECK(rig.send({{"jsonrpc", "2.0"}, {"id", 4}, {"method", "ping"}})["result"] == J::object());
@@ -477,6 +479,150 @@ TEST_CASE("mcp: long renders report progress and stop when cancelled", "[mcp][ca
         reply = nullptr;
     }
     CHECK(reply.is_null());
+}
+
+TEST_CASE("mcp: markers name places in a clip, stay when its notes are rewritten, and are edited on their own", "[mcp][tools][markers]") {
+    Rig rig("markers");
+    const std::string t = rig.ok("open_session", J::object())["target"];
+    const J notes = {{{"start", 0}, {"length", 1}, {"key", 60}}, {{"start", 30}, {"length", 2}, {"key", 67}}};
+    const auto json = [](const char* text) { return J::parse(text); };
+    const auto inSlot = [&](int slot) { return rig.ok("get_clip", {{"target", t}, {"slot", slot}})["clip"]; };
+    const auto edit = [&](J operations) { return rig.ok("edit_markers", {{"target", t}, {"slot", 2}, {"operations", std::move(operations)}}); };
+    const auto texts = [](const J& markers) {
+        std::string out;
+        for (const auto& m : markers)
+            out += (out.empty() ? "" : "|") + m["text"].get<std::string>() + "@" + m["place"].get<std::string>();
+        return out;
+    };
+
+    // Written with the clip, by beat or by bar and in any order; one without a text gets its number.
+    const J song = {{"name", "song"}, {"bars", 8}, {"tempo", 120}, {"notes", notes}, {"target", t}, {"slot", 2}};
+    J args = song;
+    args["markers"] = json(R"([{"bar": 5, "text": "Chorus"}, {"beat": 0}, {"beat": 8.5}])");
+    const J written = rig.ok("write_clip", args);
+    const std::string id = written["clip_id"];
+    CHECK(written["markers"] == json(R"([{"beat": 0.0, "place": "1.1.1", "text": "1"}, {"beat": 8.5, "place": "3.1.3", "text": "2"},
+                                         {"beat": 16.0, "place": "5.1.1", "text": "Chorus"}])"));
+    CHECK(written["issues"].empty());
+    CHECK_FALSE(written.contains("markers_kept"));
+    CHECK(inSlot(2)["markers"] == written["markers"]);
+    CHECK(rig.ok("get_clip", {{"clip_id", id}})["clip"]["markers"] == written["markers"]);
+    CHECK(inSlot(1)["markers"] == J::array());
+
+    // The notes written again without a word about markers: the user's tags stay, and the result says so.
+    const J again = rig.ok("write_clip", song);
+    CHECK(again["markers_kept"] == 3);
+    CHECK(texts(inSlot(2)["markers"]) == "1@1.1.1|2@3.1.3|Chorus@5.1.1");
+    args = song;
+    args["clip_id"] = id;
+    args["bars"] = 4;
+    args["notes"] = J::array({notes[0]});
+    const J shorter = rig.ok("write_clip", args); // the stored clip's stay as well; one stands at its end now
+    CHECK(shorter["markers_kept"] == 3);
+    CHECK(shorter["issues"].empty());
+    args["bars"] = 3;
+    const J cut = rig.ok("write_clip", args);
+    REQUIRE(cut["issues"].size() == 1);
+    CHECK(cut["issues"][0]["code"] == "marker_past_end");
+    CHECK(cut["issues"][0]["path"] == "/markers/2");
+    args["markers"] = J::array(); // none, said outright
+    CHECK(rig.ok("write_clip", args)["markers"].empty());
+    CHECK(inSlot(2)["markers"].empty());
+    CHECK(rig.ok("get_clip", {{"clip_id", id}})["clip"]["markers"].empty());
+
+    // Edited on their own: in order, one undo step, the notes untouched.
+    const J before = inSlot(2)["notes"];
+    J r = edit(json(R"([{"op": "add", "beat": 0}, {"op": "add", "bar": 2}, {"op": "add", "bar": 3, "text": "Drop"}])"));
+    CHECK(r["changed"] == true);
+    CHECK(texts(r["markers"]) == "1@1.1.1|2@2.1.1|Drop@3.1.1");
+    // By what it says, a number as text or not; by where it is; a new place by beat or bar.
+    r = edit(json(R"([{"op": "rename", "marker": 2, "text": "Verse"}, {"op": "rename", "at": 0, "text": "Intro"},
+                      {"op": "move", "marker": "Drop", "beat": 6.25}, {"op": "add", "beat": 9}])"));
+    CHECK(texts(r["markers"]) == "Intro@1.1.1|Verse@2.1.1|Drop@2.3.2|4@3.2.1");
+    CHECK(rig.ok("history", {{"target", t}, {"action", "list"}})["steps"].back()["label"] == "Tests: Edit markers");
+    rig.ok("history", {{"target", t}, {"action", "undo"}});
+    CHECK(texts(inSlot(2)["markers"]) == "1@1.1.1|2@2.1.1|Drop@3.1.1");
+    r = edit(json(R"([{"op": "remove", "marker": "2"}])"));
+    CHECK(texts(r["markers"]) == "1@1.1.1|Drop@3.1.1");
+    CHECK(rig.ok("history", {{"target", t}, {"action", "list"}})["steps"].back()["label"] == "Tests: Delete marker");
+    r = edit(json(R"([{"op": "add", "bar": 2, "text": "Bridge"}])"));
+    CHECK(rig.ok("history", {{"target", t}, {"action", "list"}})["steps"].back()["label"] == "Tests: Add marker Bridge");
+    r = edit(json(R"([{"op": "rename", "marker": "Bridge", "text": ""}])")); // an empty text: its number
+    CHECK(texts(r["markers"]) == "1@1.1.1|2@2.1.1|Drop@3.1.1");
+    r = edit(json(R"([{"op": "rename", "marker": "2", "text": "2"}])"));
+    CHECK(r["changed"] == false);
+    // Two at one place: allowed, and said.
+    r = edit(json(R"([{"op": "move", "marker": "2", "bar": 3}, {"op": "rename", "marker": "2", "text": "Drop"}])"));
+    REQUIRE(r["issues"].size() == 1);
+    CHECK(r["issues"][0]["code"] == "marker_same_place");
+    CHECK(inSlot(2)["notes"] == before);
+    CHECK(inSlot(2)["bars"] == 3.0);
+
+    // What an agent gets wrong: each says where and what to use instead, and nothing of the call is applied.
+    const auto wrong = [&](J operations) { return rig.error("edit_markers", {{"target", t}, {"slot", 2}, {"operations", std::move(operations)}}); };
+    J e = wrong(json(R"([{"op": "clear"}, {"op": "remove", "marker": "Drop"}])"));
+    CHECK(anyPath(e, "/operations/1/marker"));
+    CHECK(anyText(e, "no markers"));
+    e = wrong(json(R"([{"op": "rename", "marker": "Chorus", "text": "x"}])"));
+    CHECK(anyPath(e, "/operations/0/marker"));
+    CHECK(anyText(e, "\\\"Drop\\\" at beat 8")); // the ones there are
+    e = wrong(json(R"([{"op": "remove", "marker": "Drop"}])"));
+    CHECK(anyText(e, "2 markers say"));
+    e = wrong(json(R"([{"op": "remove", "at": 3}])"));
+    CHECK(anyPath(e, "/operations/0/at"));
+    e = wrong(json(R"([{"op": "remove"}])"));
+    CHECK(anyPath(e, "/operations/0"));
+    e = wrong(json(R"([{"op": "rename", "marker": "1"}])"));
+    CHECK(anyPath(e, "/operations/0/text"));
+    e = wrong(json(R"([{"op": "add", "text": "nowhere"}])"));
+    CHECK(anyText(e, "no place"));
+    e = wrong(json(R"([{"op": "add", "beat": 4, "bar": 2}])"));
+    CHECK(anyText(e, "both"));
+    e = wrong(json(R"([{"op": "add", "beat": -1}])"));
+    CHECK(anyPath(e, "/operations/0/beat"));
+    e = wrong(json(R"([{"op": "delete", "marker": "1"}])"));
+    CHECK(anyPath(e, "/operations/0/op"));
+    CHECK(texts(inSlot(2)["markers"]) == "1@1.1.1|Drop@3.1.1|Drop@3.1.1");
+    e = rig.error("edit_markers", {{"operations", json(R"([{"op": "clear"}])")}});
+    CHECK(anyText(e, "which clip"));
+    e = rig.error("edit_markers", {{"clip_id", id}, {"slot", 2}, {"operations", json(R"([{"op": "clear"}])")}});
+    CHECK(anyPath(e, "/slot"));
+    e = rig.error("edit_markers", {{"clip_id", "clip:00000000"}, {"operations", json(R"([{"op": "clear"}])")}});
+    CHECK(anyPath(e, "/clip_id"));
+    J many = J::array();
+    for (int i = 0; i < 129; ++i)
+        many.push_back({{"op", "add"}, {"beat", i * 0.05}});
+    e = wrong(many);
+    CHECK(anyText(e, "128"));
+    args = song;
+    args["markers"] = json(R"([{"text": "nowhere"}])");
+    e = rig.error("write_clip", args);
+    CHECK(anyPath(e, "/markers/0"));
+
+    // A stored clip: its file changes, and a loop rendered from it has them in its MIDI file.
+    r = rig.ok("edit_markers", {{"clip_id", id}, {"operations", json(R"([{"op": "add", "bar": 1, "text": "A"}, {"op": "add", "bar": 2, "text": "B"}])")}});
+    CHECK(r["clip_id"] == id);
+    CHECK(texts(rig.ok("get_clip", {{"clip_id", id}})["clip"]["markers"]) == "A@1.1.1|B@2.1.1");
+    const J loop = rig.ok("render_audio", {{"target", t}, {"clip", id}, {"tail", "cut"}});
+    std::ifstream file(fs::path(loop["midi_file"].get<std::string>()), std::ios::binary);
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    zed::Clip read;
+    std::string error;
+    REQUIRE(zed::midi::clipFromFile({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}, read, error));
+    CHECK(read.markers == std::vector<zed::ClipMarker>{{0.0, "A"}, {4.0, "B"}});
+
+    // They are in the patch document and its schema too.
+    const J clips = rig.ok("get_patch", {{"target", t}})["patch"]["clip"]["clips"];
+    CHECK(clips[1]["markers"].size() == 3);
+    rig.ok("apply_patch", {{"target", t}, {"patch", json(R"({"clip": {"clips": [{"markers": [{"beat": 4, "text": "From a patch"}]}]}})")}});
+    CHECK(texts(inSlot(1)["markers"]) == "From a patch@2.1.1");
+    const J schema = J::parse(rig.send(rig.modern("resources/read", {{"uri", "zederia://schema/patch"}}))["result"]["contents"][0]["text"].get<std::string>());
+    const J& ofClip = schema["properties"]["clip"]["properties"];
+    CHECK(ofClip["clips"]["items"]["properties"]["markers"]["items"]["properties"].contains("beat"));
+    CHECK(ofClip.contains("loop")); // beside the clip player's parameters
+    CHECK(zmcp::unknownKeywords(ofClip["clips"]).empty());
+    const J whole = rig.ok("get_patch", {{"target", t}, {"form", "full"}})["patch"];
+    CHECK(zmcp::validate(ofClip["clips"], whole["clip"]["clips"]).empty());
 }
 
 // Fixes from the audit before milestone 7 (2026-11-22, docs/STATUS.md).
