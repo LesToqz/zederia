@@ -4,6 +4,7 @@
 #include "FileClipboard.h"
 #include "HostPianoRoll.h"
 
+#include "zederia/midi/MidiFile.h"
 #include "zederia/params/ValueText.h"
 
 #include <nlohmann/json.hpp>
@@ -577,9 +578,32 @@ void afterDelay(int ms, std::function<void()> work) {
 // The notes that Copy notes, Ctrl+C and Ctrl+X took, from the first one's start (beat 0): one
 // clipboard for every piano roll in the process, so notes go between slots and between the
 // Zederias in one host.
-std::vector<zed::ClipNote>& noteClipboard() {
-    static std::vector<zed::ClipNote> notes;
-    return notes;
+//
+// Notes come from outside as well: a Standard MIDI File any program put on the system clipboard, and in
+// FL Studio what its own piano roll copied last, which FL keeps to itself until it is asked
+// (ui/HostPianoRoll.h). A paste takes the latest copy, wherever it was made.
+struct NoteClipboard {
+    std::vector<zed::ClipNote> notes;
+    std::uint32_t sequence = 0; // the system clipboard's when they were copied: a later one is a later copy
+    // Ctrl+C or Ctrl+X in FL Studio's piano roll since: its window, and the system clipboard's sequence then.
+    void* hostRoll = nullptr;
+    bool hostCut = false;
+    std::uint32_t hostSequence = 0;
+
+    enum class Latest { Nothing, Notes, System, HostRoll, HostCut };
+    Latest latest() const {
+        const bool midi = midiWaiting();
+        const auto now = clipboardSequence();
+        if (hostRoll != nullptr && !(midi && now != hostSequence))
+            return hostCut ? Latest::HostCut : Latest::HostRoll;
+        if (midi && now != sequence)
+            return Latest::System;
+        return notes.empty() ? Latest::Nothing : Latest::Notes;
+    }
+};
+NoteClipboard& noteClipboard() {
+    static NoteClipboard board;
+    return board;
 }
 
 constexpr float kRollInset = 4.0f;
@@ -2097,7 +2121,7 @@ public:
             if (letter('c') || letter('x'))
                 return act ? say(copyNotes(letter('x')), letter('x') ? "Cut" : "Copied") : !c.notes.empty();
             if (letter('v'))
-                return act ? say(pasteNotes(), "Pasted") : !noteClipboard().empty();
+                return act ? page_.pasteAtPlayhead() : noteClipboard().latest() != NoteClipboard::Latest::Nothing;
             if (letter('b'))
                 return act ? say(duplicateNotes(), "Duplicated") : !c.notes.empty();
             return false;
@@ -2154,12 +2178,14 @@ public:
         for (const int i : which)
             first = std::min(first, c.notes[static_cast<std::size_t>(i)].start);
         auto& board = noteClipboard();
-        board.clear();
+        board.notes.clear();
         for (const int i : which) {
             auto n = c.notes[static_cast<std::size_t>(i)];
             n.start -= first;
-            board.push_back(n);
+            board.notes.push_back(n);
         }
+        board.sequence = clipboardSequence();
+        board.hostRoll = nullptr;
         if (cut) {
             std::vector<zed::ClipNote> kept;
             for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
@@ -2169,12 +2195,11 @@ public:
             selected.clear();
             commitClip(c, "Cut notes");
         }
-        return static_cast<int>(board.size());
+        return static_cast<int>(board.notes.size());
     }
-    // The note clipboard at the playhead (the first note on the yellow line, as FL Studio pastes), the
-    // pasted notes selected. How many; 0 when nothing was copied or the clip has no room.
-    int pasteNotes() {
-        const auto& board = noteClipboard();
+    // `board`'s notes at the playhead, their beat 0 on the yellow line, and selected. How many; 0 when
+    // there are none or the clip has no room.
+    int pasteNotes(const std::vector<zed::ClipNote>& board) {
         auto c = page_.clip();
         if (board.empty() || c.notes.size() + board.size() > static_cast<std::size_t>(zed::kMaxClipNotes))
             return 0;
@@ -2659,24 +2684,20 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     for (Button* b : {copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_})
         b->textSize = kTextSmall + 0.5f;
     copyNotesButton_->setHelp("Copy notes", "Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them).");
-    pasteNotesButton_->setHelp("Paste notes", "Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection.");
+    pasteNotesButton_->setHelp("Paste notes", "Pastes the notes copied last at the playhead, the yellow line (Ctrl+V): Zederia's, or those of FL Studio's piano roll "
+                                               "after Ctrl+C there. Ctrl+B duplicates the selection.");
     copyNotesButton_->onClick = [this] {
         juce::String message;
         copyNotes(message);
         if (ctx_.notify)
             ctx_.notify(message);
     };
-    pasteNotesButton_->onClick = [this] {
-        juce::String message;
-        pasteNotes(message);
-        if (ctx_.notify)
-            ctx_.notify(message);
-    };
+    pasteNotesButton_->onClick = [this] { pasteAtPlayhead(); };
     copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI "
                                             "file to paste into a host or a folder.");
     copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste beside it puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
                                           "Studio's piano roll.");
-    pasteClipButton_->setHelp("Paste clip", "Replaces this slot's clip with the one copied.");
+    pasteClipButton_->setHelp("Paste clip", "Replaces this slot's clip with the one copied, or with the notes of FL Studio's piano roll after Ctrl+C there.");
     copyHostButton_->onClick = [this] {
         juce::String message;
         copyClipForHost(message);
@@ -2690,12 +2711,10 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(message);
     };
     pasteClipButton_->onClick = [this] {
-        juce::String error;
-        if (ctx_.session.pasteModule("clip" + juce::String(clipSlot() + 1), error)) {
-            roll_->selected.clear();
-        } else if (ctx_.notify) {
-            ctx_.notify(error.isNotEmpty() ? error : juce::String("Copy a clip first."));
-        }
+        juce::String message;
+        pasteClip(message);
+        if (ctx_.notify && message.isNotEmpty())
+            ctx_.notify(message);
     };
     // Under a group's name a button says only what it does; its own name stays whole for screen readers.
     for (Button* b : {copyClipButton_, copyNotesButton_})
@@ -2820,6 +2839,10 @@ juce::String PlayPage::pointerText() const {
     return r.top + " " + r.bottom;
 }
 
+namespace {
+const char* const kCutInHost = "FL Studio keeps notes it cut to itself: undo the cut there, press Ctrl+C, then paste here.";
+} // namespace
+
 bool PlayPage::copyNotes(juce::String& message, bool cut) {
     const int count = roll_->copyNotes(cut);
     message = count > 0 ? roll_->said(count, cut ? "Cut" : "Copied") + " Paste (Ctrl+V) puts them at the playhead." : roll_->said(0, "Copied");
@@ -2827,9 +2850,113 @@ bool PlayPage::copyNotes(juce::String& message, bool cut) {
 }
 
 bool PlayPage::pasteNotes(juce::String& message) {
-    const int count = roll_->pasteNotes();
+    using Latest = NoteClipboard::Latest;
+    switch (noteClipboard().latest()) {
+    case Latest::HostCut: message = kCutInHost; return false;
+    case Latest::HostRoll: return fetchHostNotes([](PlayPage& page) { page.pasteAtPlayhead(); }, message);
+    case Latest::System: {
+        std::vector<zed::ClipNote> notes;
+        zed::midi::FileInfo info;
+        std::string error;
+        if (!zed::midi::readNotes(midiOnClipboard(), notes, info, error) || notes.empty()) {
+            message = "The clipboard's MIDI data has no notes.";
+            return false;
+        }
+        // They keep their place in the bar: whole empty bars before them go, as FL Studio pastes.
+        const double bar = static_cast<double>(std::max(1, info.beatsPerBar)), before = std::floor(notes.front().start / bar + 1.0e-6) * bar;
+        for (auto& n : notes)
+            n.start -= before;
+        const int count = roll_->pasteNotes(notes);
+        message = count > 0 ? roll_->said(count, "Pasted") : juce::String("The clip has no room for these notes.");
+        return count > 0;
+    }
+    case Latest::Notes:
+    case Latest::Nothing: break;
+    }
+    const int count = roll_->pasteNotes(noteClipboard().notes);
     message = roll_->said(count, "Pasted");
     return count > 0;
+}
+
+bool PlayPage::pasteAtPlayhead() {
+    juce::String message;
+    const bool pasted = pasteNotes(message);
+    if (ctx_.notify)
+        ctx_.notify(message);
+    return pasted;
+}
+
+bool PlayPage::pasteClip(juce::String& message) {
+    using Latest = NoteClipboard::Latest;
+    const auto latest = noteClipboard().latest();
+    if (latest == Latest::HostCut) {
+        message = kCutInHost;
+        return false;
+    }
+    if (latest == Latest::HostRoll)
+        return fetchHostNotes(
+            [](PlayPage& page) {
+                juce::String said;
+                page.pasteClip(said);
+                if (page.ctx_.notify && said.isNotEmpty())
+                    page.ctx_.notify(said);
+            },
+            message);
+    const int slot = clipSlot();
+    const juce::String number(slot + 1);
+    juce::String error;
+    if (ctx_.session.pasteModule("clip" + number, error)) {
+        roll_->selected.clear();
+        return true;
+    }
+    if (!midiWaiting()) {
+        message = error.isNotEmpty() ? error : juce::String("Copy a clip first.");
+        return false;
+    }
+    const auto midi = midiOnClipboard();
+    std::string problem;
+    const bool ok = ctx_.session.perform("Paste MIDI into clip " + number, [&] {
+        problem = ctx_.processor.importClip(slot, midi);
+        return problem.empty();
+    });
+    message = ok ? "Pasted " + juce::String(static_cast<int>(clip().notes.size())) + " notes as clip " + number + "." : str(problem);
+    if (ok)
+        roll_->selected.clear();
+    roll_->repaint();
+    return ok;
+}
+
+void PlayPage::hostCopied(char key, void* focus) {
+    if (key != 'C' && key != 'X')
+        return;
+    if (void* roll = pianoroll::containing(focus)) {
+        auto& board = noteClipboard();
+        board.hostRoll = roll;
+        board.hostCut = key == 'X';
+        board.hostSequence = clipboardSequence();
+    }
+}
+
+// FL Studio's notes, copied there with Ctrl+C, brought to the system clipboard, and then `paste`.
+bool PlayPage::fetchHostNotes(std::function<void(PlayPage&)> paste, juce::String& message) {
+    const auto arrived = [safe = juce::Component::SafePointer<PlayPage>(this), paste = std::move(paste)](bool copied) {
+        if (copied)
+            noteClipboard().hostRoll = nullptr; // they are on the system clipboard now, for the next paste too
+        if (safe == nullptr)
+            return;
+        if (auto* peer = safe->getPeer())
+            pianoroll::toFront(pianoroll::pluginFrame(peer->getNativeHandle()));
+        if (copied)
+            paste(*safe);
+        else if (safe->ctx_.notify)
+            safe->ctx_.notify("FL Studio did not hand over its notes: choose File > Copy to MIDI clipboard in its piano roll's menu, then paste.");
+    };
+    if (!pianoroll::copyAllNotes(noteClipboard().hostRoll, arrived)) {
+        message = "Open FL Studio's piano roll with the notes to copy, then paste again.";
+        return false;
+    }
+    message = "Taking the notes from FL Studio's piano roll.";
+    return true;
 }
 
 bool PlayPage::rollKey(int keyCode, bool ctrl, bool shift, bool repeat) {
@@ -2972,6 +3099,7 @@ bool PlayPage::putClipOnClipboard() {
     });
     if (!copied)
         return false;
+    noteClipboard().hostRoll = nullptr; // this is the latest copy
     hostCopy_ = {sequence, std::move(midi), file, slot, static_cast<int>(clip().notes.size())};
     return true;
 }

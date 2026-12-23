@@ -1016,6 +1016,7 @@ void ZederiaEditor::altTapped() {
 }
 
 bool ZederiaEditor::hostClipboardKey(char key, void* focus) {
+    PlayPage::hostCopied(key, focus);
     auto* play = pageMade(Play) ? dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()) : nullptr;
     return play != nullptr && play->hostClipboardKey(key, focus);
 }

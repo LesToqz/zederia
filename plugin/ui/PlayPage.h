@@ -50,9 +50,18 @@ public:
 
     // Copy notes and Paste notes (and Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the piano roll): the selected
     // notes, or all of them, to a clipboard every piano roll in the process shares; pasted at the
-    // playhead. `message` says what happened.
+    // playhead. `message` says what happened. A paste takes the latest copy, wherever it was made: here,
+    // as a Standard MIDI File on the system clipboard, or with Ctrl+C in FL Studio's piano roll, whose notes
+    // are then asked of FL and come a moment later (ui/HostPianoRoll.h).
     bool copyNotes(juce::String& message, bool cut = false);
     bool pasteNotes(juce::String& message);
+    bool pasteAtPlayhead(); // the same, saying in the help strip what happened
+    // Paste clip: the chosen slot's clip replaced by the latest copy: a clip, or the notes of a MIDI file or
+    // of FL Studio's piano roll. `message` is empty when the paste shows by itself.
+    bool pasteClip(juce::String& message);
+    // Ctrl+C or Ctrl+X in the host's window `focus`, whichever page shows (ui/HostKeys.h): in FL Studio's
+    // piano roll it is the latest copy from then on.
+    static void hostCopied(char key, void* focus);
     // An editing key for the piano roll, from the keyboard hook inside a host (ui/HostKeys.h), as a
     // juce::KeyPress code: true when the roll takes it, and then it acts on it asynchronously (a held
     // arrow again with each repeat).
@@ -92,6 +101,7 @@ private:
     bool putClipOnClipboard();
     void pasteInto(void* pianoRoll, int waitedMs);
     void dropWhenShown(int attempt);
+    bool fetchHostNotes(std::function<void(PlayPage&)> paste, juce::String& message);
     bool dropCopy(void* pianoRoll);
     bool dropping_ = false; // a drop on FL Studio's piano roll is under way (FL runs its message loop in it)
 

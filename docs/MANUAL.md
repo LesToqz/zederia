@@ -291,6 +291,18 @@ page stays in full screen for when you return.
   roll's keys (these, undo and redo, Delete, Escape and the arrows) work from a click in it until
   a click anywhere else, so Ctrl+Z there is Zederia's undo and not the host's; Space stays the
   host's, except that it stops the clip while the clip plays.
+- **From FL Studio's piano roll into a clip**: with Zederia's window open, press **Ctrl+C** in FL
+  Studio's piano roll, then click in Zederia's and press **Ctrl+V**, or use **Paste** under Notes. The
+  notes come in at the playhead, each in the place it had in its bar, and selected. **Paste** under
+  Clip instead replaces the slot's clip with them, with their tempo and the channel's name. FL keeps
+  what it copies to itself, so Zederia has FL choose **File > Copy to MIDI clipboard** in its piano
+  roll's menu when you paste: the menu shows for a moment. Three things follow from that:
+  - All notes of the channel come, also when only some are selected in FL.
+  - They come as they are when you paste, so leave FL's piano roll open on them until then.
+  - Notes cut with Ctrl+X do not come: use Ctrl+C.
+
+  Any other program that puts a Standard MIDI File on the clipboard works too, and so does choosing
+  that menu item yourself, also for the Standalone.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, double-click it to see all of the clip again, click the arrows to step a bar),
   a ruler with the bars and, where they have room, the beats (2.3 is the third beat of bar 2), a
@@ -447,6 +459,8 @@ same on another computer.
 | Space while the clip plays | Stop the clip; the host does not get it, so its transport does not start |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y in the clip player's piano roll | Undo, redo; inside a host too, from a click in the piano roll (Zederia's undo, not the host's) |
+| Ctrl+C in FL Studio's piano roll, then Ctrl+V in the clip player's | Paste FL Studio's notes at the playhead (with Zederia's window open) |
+| Middle mouse button and drag in the clip player's piano roll | Move the view; over the piano keys, make them taller or shorter |
 | Ctrl+V in FL Studio's piano roll | Paste the clip that Copy, under Clip, copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
@@ -1004,9 +1018,9 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Bars | The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel or double-click to type. |
 | Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
 | Copy clip | Copies this slot's clip: Paste beside it puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
-| Paste clip | Replaces this slot's clip with the one copied. |
+| Paste clip | Replaces this slot's clip with the one copied, or with the notes of FL Studio's piano roll after Ctrl+C there. |
 | Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
-| Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
+| Paste notes | Pastes the notes copied last at the playhead, the yellow line (Ctrl+V): Zederia's, or those of FL Studio's piano roll after Ctrl+C there. Ctrl+B duplicates the selection. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects; the middle button moves the view. |
 | Vertical zoom | Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). Double-click fits the clip's notes. |
 

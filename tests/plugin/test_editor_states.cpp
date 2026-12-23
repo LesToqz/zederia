@@ -1951,6 +1951,131 @@ TEST_CASE("editor: the clip player and the host's transport play one at a time",
 }
 
 #ifdef _WIN32
+namespace {
+// What FL Studio 2026 puts on the clipboard for three notes in bar 2 (File > Copy to MIDI clipboard): B6, G#6
+// and F6 as FL names them, a beat apart, half a beat long, at 130 BPM.
+const std::vector<std::uint8_t> kFromFl = {
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0, 0x60, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 0x13, 0, 0xff, 0x51, 3, 7, 0x0a, 0xe2, 0, 0xff,
+    0x58, 4, 4, 2, 0x18, 8, 0, 0xff, 0x2f, 0, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 0x2b, 0, 0xff, 3, 0x0a, 0x38, 0x30, 0x38, 0x20, 0x4b, 0x69, 0x63,
+    0x6b, 0x20, 0x31, 0x83, 0x48, 0x90, 0x53, 0x64, 0x30, 0x80, 0x53, 0x40, 0x30, 0x90, 0x50, 0x64, 0x30, 0x80, 0x50, 0x40, 0x30, 0x90, 0x4d, 0x64,
+    0x30, 0x80, 0x4d, 0x40, 0, 0xff, 0x2f, 0};
+} // namespace
+
+TEST_CASE("editor: notes copied in FL Studio's piano roll paste into the clip player", "[editor][play][fullscreen][host][flpaste]") {
+    Rig rig(nullptr, false, true);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    fl.midi = kFromFl;
+    juce::SystemClipboard::copyTextToClipboard("nothing to paste");
+    const auto settle = [] {
+        for (int i = 0; i < 12; ++i)
+            ztest::pumpMessages();
+    };
+    const auto empty = [&] {
+        rig.processor.session().edit("Empty", [](zed::Patch& p) {
+            p.clips[0] = {};
+            return true;
+        });
+        rig.frames(1);
+    };
+    const auto fromFl = [&](double at) { // the three notes, from beat `at`
+        const auto notes = rig.processor.clip(0).notes;
+        REQUIRE(notes.size() == 3);
+        const int keys[] = {83, 80, 77};
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(notes[i].key == keys[i]);
+            CHECK(notes[i].start == Catch::Approx(at + 0.75 + static_cast<double>(i)));
+            CHECK(notes[i].length == Catch::Approx(0.5));
+            CHECK(notes[i].velocity == Catch::Approx(100.0 / 127.0));
+        }
+    };
+    juce::String message;
+    // Ctrl+C in FL's piano roll (the keyboard hook tells the editor), Ctrl+V in Zederia's: Zederia has FL
+    // choose Copy to MIDI clipboard, and the notes come to the playhead, in the place they had in their bar.
+    CHECK_FALSE(rig.editor->hostClipboardKey('C', fl.scroller)); // FL gets its Ctrl+C as always
+    CHECK(fl.menuOpened == 0);                                   // and nothing happens until a paste
+    CHECK(play.rollKey('V', true, false, false));
+    settle();
+    CHECK(fl.menuOpened == 1);
+    CHECK(fl.menuKeys == std::vector<int>{VK_DOWN, VK_RIGHT, VK_UP, VK_UP, VK_RETURN});
+    CHECK(fl.chosen == 6);
+    CHECK(fl.openMenus() == 0);
+    fromFl(0.0);
+    CHECK(rig.processor.session().history().undoLabel() == "Paste notes"); // one step to undo
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(0).notes.empty());
+    // Again at bar 3: from the clipboard now, without FL's menu.
+    play.setPlayhead(8.0);
+    REQUIRE(play.pasteNotes(message));
+    CHECK(message.contains("Pasted 3 notes"));
+    CHECK(fl.menuOpened == 1);
+    fromFl(8.0);
+    // Notes copied in Zederia after that are the latest copy; and FL's again after another Ctrl+C there.
+    play.setPlayhead(0.0);
+    REQUIRE(play.copyNotes(message));
+    empty();
+    REQUIRE(play.pasteNotes(message));
+    CHECK(rig.processor.clip(0).notes[0].start == Catch::Approx(0.0)); // Zederia's own start on the playhead
+    CHECK(fl.menuOpened == 1);
+    empty();
+    rig.editor->hostClipboardKey('C', fl.roll);
+    // Paste clip takes FL's notes as a whole clip, with their tempo and name.
+    auto* paste = dynamic_cast<zui::Button*>(widgetTitled(play, "Paste clip"));
+    REQUIRE(paste != nullptr);
+    paste->onClick();
+    settle();
+    CHECK(fl.menuOpened == 2);
+    fromFl(4.0); // bar 2, where they are in FL
+    CHECK(rig.processor.clip(0).bars == 2.0);
+    CHECK(rig.processor.clip(0).tempo == Catch::Approx(130.0).margin(0.01));
+    CHECK(rig.processor.clip(0).name == "808 Kick 1");
+
+    // A menu of another shape (another version of FL): Zederia closes it and chooses nothing.
+    empty();
+    const auto before = rig.processor.clip(0);
+    fl.menuKeys.clear();
+    fl.chosen = -1;
+    fl.fileMenuHeight = 247; // an item more
+    rig.editor->hostClipboardKey('C', fl.roll);
+    CHECK(play.pasteNotes(message));
+    settle();
+    CHECK(fl.chosen == -1);
+    CHECK(fl.openMenus() == 0);
+    CHECK(fl.menuKeys == std::vector<int>{VK_DOWN, VK_RIGHT, VK_ESCAPE, VK_ESCAPE});
+    CHECK(rig.processor.clip(0) == before);
+    CHECK(rig.editor->helpStrip().showingMessage());
+    fl.fileMenuHeight = 222;
+    // Choosing the item by hand then works: the clipboard has a later copy, and FL is not asked.
+    REQUIRE(zui::copyClipToClipboard("", kFromFl, {}) != 0);
+    const int opened = fl.menuOpened;
+    REQUIRE(play.pasteNotes(message));
+    CHECK(fl.menuOpened == opened);
+    fromFl(0.0);
+    // The piano roll closed since the copy, and notes cut there: Zederia says what to do.
+    empty();
+    juce::SystemClipboard::copyTextToClipboard("nothing to paste");
+    rig.editor->hostClipboardKey('C', fl.roll);
+    ShowWindow(fl.roll, SW_HIDE);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("Open FL Studio's piano roll"));
+    ShowWindow(fl.roll, SW_SHOWNA);
+    rig.editor->hostClipboardKey('X', fl.roll);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("cut"));
+    // Ctrl+C elsewhere in FL is no copy of notes.
+    rig.editor->hostClipboardKey('C', fl.playlist);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("cut"));
+    CHECK(rig.processor.clip(0).notes.empty());
+    CHECK(fl.menuOpened == opened);
+}
+#endif
+
+#ifdef _WIN32
 TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
     Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place
     REQUIRE(zui::PresetKeys::hooked());

@@ -20,6 +20,8 @@
 
 #include "FileClipboard.h"
 
+#include <juce_events/juce_events.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -243,6 +245,151 @@ POINT dropPoint(HWND roll) {
     return at;
 }
 
+// --- Its menu -----------------------------------------------------------------------------------------
+
+BOOL CALLBACK findCaption(HWND window, LPARAM found) {
+    if (IsWindowVisible(window) == 0 || classOf(window) != "TNewCaption")
+        return TRUE;
+    *reinterpret_cast<HWND*>(found) = window;
+    return FALSE;
+}
+
+BOOL CALLBACK collectMenus(HWND window, LPARAM into) {
+    if (ownProcess(window) && IsWindowVisible(window) != 0 && classOf(window) == "TQuickPopupMenuWindow")
+        reinterpret_cast<std::vector<HWND>*>(into)->push_back(window);
+    return TRUE;
+}
+
+// FL's open menus, the one opened last first.
+std::vector<HWND> openMenus() {
+    std::vector<HWND> menus;
+    EnumWindows(collectMenus, reinterpret_cast<LPARAM>(&menus));
+    return menus;
+}
+
+bool modifierDown() {
+    for (const int key : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})
+        if (GetAsyncKeyState(key) < 0)
+            return true;
+    return false;
+}
+
+int heightOf(HWND window) {
+    RECT r{};
+    GetWindowRect(window, &r);
+    return static_cast<int>(r.bottom - r.top);
+}
+
+void press(HWND window, WPARAM key) {
+    const auto scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC)) << 16;
+    const LPARAM extended = key == VK_DOWN || key == VK_UP || key == VK_RIGHT ? LPARAM{1} << 24 : 0;
+    PostMessageW(window, WM_KEYDOWN, key, scan | extended | 1);
+    PostMessageW(window, WM_KEYUP, key, scan | extended | 1 | (LPARAM{3} << 30));
+}
+
+// The menu's steps, each once the one before shows on the screen. It only posts messages and looks, so it
+// never runs FL's code inside its own timer.
+class MenuCopy final : private juce::Timer {
+public:
+    static MenuCopy& get() {
+        static MenuCopy copy;
+        return copy;
+    }
+    bool start(HWND roll, std::function<void(bool)> done) {
+        if (step_ != Step::Idle || !openMenus().empty())
+            return false;
+        roll_ = roll;
+        done_ = std::move(done);
+        go(Step::KeysUp);
+        startTimer(15);
+        return true;
+    }
+
+private:
+    enum class Step { Idle, KeysUp, Menu, FileMenu, Copied, Closing };
+
+    void go(Step step) {
+        step_ = step;
+        since_ = juce::Time::getMillisecondCounter();
+    }
+    bool longerThan(std::uint32_t ms) const { return juce::Time::getMillisecondCounter() - since_ > ms; }
+
+    void timerCallback() override {
+        const auto menus = openMenus();
+        switch (step_) {
+        case Step::KeysUp: { // the Ctrl of the Ctrl+V that asked for it would change what the keys mean
+            if (modifierDown())
+                return longerThan(3000) ? finish(false) : void();
+            HWND caption = nullptr;
+            if (IsWindow(roll_) != 0)
+                EnumChildWindows(roll_, findCaption, reinterpret_cast<LPARAM>(&caption));
+            if (caption == nullptr || !menus.empty())
+                return finish(false);
+            // The menu's button is the square at the start of the title bar.
+            const LPARAM at = MAKELPARAM(heightOf(caption) / 2, heightOf(caption) / 2);
+            PostMessageW(caption, WM_LBUTTONDOWN, MK_LBUTTON, at);
+            PostMessageW(caption, WM_LBUTTONUP, 0, at);
+            return go(Step::Menu);
+        }
+        case Step::Menu:
+            if (menus.empty())
+                return longerThan(1500) ? finish(false) : void();
+            press(menus.front(), VK_DOWN); // File, the first of its items
+            press(menus.front(), VK_RIGHT);
+            return go(Step::FileMenu);
+        case Step::FileMenu: {
+            if (menus.size() < 2)
+                return longerThan(1000) ? close() : void();
+            // As tall as the menus of FL Studio 2026 are to each other (8 items and 2 lines to 16 and 4):
+            // another menu, or an item more in one, and its place is no longer known.
+            const double share = static_cast<double>(heightOf(menus.front())) / std::max(1, heightOf(menus.back()));
+            if (menus.size() > 2 || std::abs(share - 222.0 / 440.0) > 0.015)
+                return close();
+            sequence_ = clipboardSequence();
+            press(menus.front(), VK_UP); // from the first item round to the last, Export as score sheet
+            press(menus.front(), VK_UP); // Copy to MIDI clipboard
+            press(menus.front(), VK_RETURN);
+            return go(Step::Copied);
+        }
+        case Step::Copied:
+            if (clipboardSequence() != sequence_ && midiWaiting())
+                return finish(true);
+            return longerThan(1500) ? close() : void();
+        case Step::Closing: // Escape closes the last one opened
+            if (menus.empty() || longerThan(1000))
+                return finish(false);
+            if (menus.size() < closing_) {
+                closing_ = menus.size();
+                press(menus.front(), VK_ESCAPE);
+            }
+            return;
+        case Step::Idle: return;
+        }
+    }
+    void close() {
+        const auto menus = openMenus();
+        if (menus.empty())
+            return finish(false);
+        closing_ = menus.size();
+        press(menus.front(), VK_ESCAPE);
+        go(Step::Closing);
+    }
+    void finish(bool copied) {
+        stopTimer();
+        step_ = Step::Idle;
+        juce::MessageManager::callAsync([done = std::exchange(done_, nullptr), copied] {
+            if (done != nullptr)
+                done(copied);
+        });
+    }
+
+    Step step_ = Step::Idle;
+    HWND roll_ = nullptr;
+    std::function<void(bool)> done_;
+    std::uint32_t since_ = 0, sequence_ = 0;
+    std::size_t closing_ = 0;
+};
+
 } // namespace
 
 void* open() {
@@ -305,8 +452,22 @@ bool showSelectedChannel(void* frame) {
     return PostMessageW(window, WM_KEYDOWN, VK_F7, scan | 1) != 0 && PostMessageW(window, WM_KEYUP, VK_F7, scan | 1 | (LPARAM{3} << 30)) != 0;
 }
 
+bool copyAllNotes(void* pianoRoll, std::function<void(bool)> done) {
+    const auto roll = static_cast<HWND>(pianoRoll);
+    if (roll == nullptr || IsWindow(roll) == 0 || GetWindowThreadProcessId(roll, nullptr) != GetCurrentThreadId() || !showing(roll))
+        return false;
+    return MenuCopy::get().start(roll, std::move(done));
+}
+
+void toFront(void* window) {
+    if (const auto w = static_cast<HWND>(window); w != nullptr && IsWindow(w) != 0)
+        SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 #else
 
+bool copyAllNotes(void*, std::function<void(bool)>) { return false; }
+void toFront(void*) {}
 void* open() { return nullptr; }
 void* containing(void*) { return nullptr; }
 bool drop(void*, const juce::File&) { return false; }

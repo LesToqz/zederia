@@ -113,6 +113,8 @@ std::uint32_t copyClipToClipboard(const juce::String& text, const std::vector<st
 
 std::uint32_t clipboardSequence() { return static_cast<std::uint32_t>(GetClipboardSequenceNumber()); }
 
+bool midiWaiting() { return IsClipboardFormatAvailable(midiFormat()) != 0; }
+
 juce::StringArray filesOnClipboard() {
     juce::StringArray out;
     if (!openClipboard())
@@ -158,6 +160,7 @@ std::uint32_t clipboardSequence() { return 0; }
 std::vector<std::uint8_t> fileListBytes(const juce::StringArray&) { return {}; }
 juce::StringArray filesOnClipboard() { return {}; }
 std::vector<std::uint8_t> midiOnClipboard() { return {}; }
+bool midiWaiting() { return false; }
 
 #endif
 

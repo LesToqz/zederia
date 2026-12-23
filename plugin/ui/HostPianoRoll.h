@@ -9,6 +9,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <functional>
+
 namespace zui::pianoroll {
 
 // FL Studio's piano roll when it is open in this process (its native window), or null.
@@ -29,6 +31,19 @@ void* pluginFrame(void* nativeWindow);
 // frame): FL opens the piano roll on that channel, or turns the open one to it. The piano roll does not
 // follow the channel rack by itself, but a click in a plug-in's window selects the plug-in's channel.
 bool showSelectedChannel(void* pluginFrame);
+
+// Has FL Studio put the notes its piano roll shows on the system clipboard, as a Standard MIDI File: all
+// notes of the channel, whichever are selected. FL keeps what its Ctrl+C copies to itself, and the one way
+// out is its piano roll's menu, File > Copy to MIDI clipboard, so the menu opens for a moment and that
+// item is chosen in it, by messages to FL's windows (the mouse and the keyboard are left alone). The item
+// is found by its place, which is the same in every language of FL Studio, and only while the menus have
+// the shape known; else the menu closes and nothing is chosen. `done` comes later from the message loop,
+// once: true when the notes are on the clipboard. Does nothing (false) while one is under way.
+bool copyAllNotes(void* pianoRoll, std::function<void(bool copied)> done);
+
+// Brings a window of FL's to the front of its others, without giving it the keyboard: the click that opens
+// the piano roll's menu brings the piano roll in front of the plug-in.
+void toFront(void* window);
 
 // What makes a window FL Studio's piano roll: its class and the start of its title.
 bool isPianoRoll(const juce::String& windowClass, const juce::String& title);
