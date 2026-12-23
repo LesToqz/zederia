@@ -224,9 +224,9 @@ What turns the keys you play into other notes.
   that it holds a clip, and lights while that clip plays; the line under the slots names the clip,
   its length, its key and how many notes it has. Import a clip from the factory, your Clips folder or
   any MIDI file (or drop one on the page), export it as a MIDI file, drag it from the page into your
-  host's arrangement, or put it there with **Copy to DAW**. The clip plays only from **Play** and **Stop** in
-  the card's header, as FL Studio's Space plays a pattern: the host's transport and notes never
-  start it, and your keys play the sound as usual. Play starts from the playhead (the yellow
+  host's arrangement, or put it there with **Copy to DAW**. The clip plays only from **Play** and
+  **Stop** in the card's header, as FL Studio's Space plays a pattern: the host's transport and notes
+  never start it, and your keys play the sound as usual. Play starts from the playhead (the yellow
   line), and pressed again (it shows **Pause** while the clip plays) stops the clip, the playhead
   going back to where it started. Stop does the same, and pressed again with nothing playing puts
   the playhead back at the clip's start. A click or a drag in the piano roll's ruler moves the
