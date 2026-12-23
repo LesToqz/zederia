@@ -3,8 +3,8 @@
 //
 // The clip player opens to full screen: it then covers the page, the modulation dock and the
 // keyboard, with a large piano roll that scrolls and zooms both ways (an overview of the clip, a
-// ruler, a keyboard beside the rows with its vertical zoom, a velocity lane) and the clip's tempo,
-// length, Play and Stop, copying to the host and between slots.
+// ruler with the clip's markers under it, a keyboard beside the rows with its vertical zoom, a
+// velocity lane) and the clip's tempo, length, Play and Stop, copying to the host and between slots.
 #pragma once
 
 #include "Shell.h"
@@ -72,10 +72,15 @@ public:
     // The clip in the chosen slot as the document holds it, read again only when it changed.
     const zed::Clip& clip() const;
     juce::Component& pianoRoll();
+    // The menu a right click opens on a marker, or on an empty place in the ruler or in the strip of markers
+    // under it (public for the tests).
+    juce::PopupMenu markerMenu(juce::Point<float> inPianoRoll);
     juce::Component& stepLane();
     juce::Component& clipCard();
     bool importClipFile(const juce::File& file, juce::String& error);
-    bool exportClipFile(const juce::File& file);
+    // The clip as a MIDI file: Export MIDI with its markers (as MIDI's own marker events), Drag to host
+    // without, as Copy to DAW: a host's piano roll takes the notes.
+    bool exportClipFile(const juce::File& file, bool markers = true);
     // Copy clip: the clip on the system clipboard, for Paste clip (another slot, another Zederia)
     // and for hosts. `message` says what happened.
     bool copyClip(juce::String& message);

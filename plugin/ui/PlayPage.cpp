@@ -6,6 +6,7 @@
 
 #include "zederia/midi/MidiFile.h"
 #include "zederia/params/ValueText.h"
+#include "zederia/patch/ClipMarkers.h"
 
 #include <nlohmann/json.hpp>
 
@@ -559,7 +560,8 @@ private:
 // The clip in the chosen slot. On the page it shows the whole clip, fitted to its room. In full screen
 // it is an editor that scrolls and zooms: across the top an overview of the clip with the view's window
 // in it and a ruler; beside the rows a keyboard that plays the key clicked; a scroll bar for the keys;
-// under a splitter a velocity lane. While the clip plays, a playhead runs over it.
+// under a splitter a velocity lane. While the clip plays, a playhead runs over it. Under the ruler, on the
+// page too, lie the clip's markers: tags that name places in it.
 //
 // It paints only what is asked for: while a clip plays, a frame repaints a strip around the playhead
 // (and the keys that start or stop sounding), and each part checks the area being painted first.
@@ -610,6 +612,10 @@ constexpr float kRollInset = 4.0f;
 constexpr float kKeysWidth = 64.0f, kScrollWidth = 18.0f, kOverviewHeight = 20.0f, kRulerHeight = 20.0f, kSplitHeight = 8.0f;
 // The page's small roll: keys long enough for a C's name on its front, clear of the black keys.
 constexpr float kCompactKeys = 52.0f, kCompactRuler = 17.0f, kCompactLane = 40.0f;
+// The strip of markers under the ruler. A marker's flag points down at its place, so half of it lies before
+// that: at the clip's start it reaches that far into the column of the keys.
+constexpr float kMarkerStrip = 20.0f, kCompactMarkers = 16.0f, kHalfFlag = 5.0f;
+constexpr float kWidestTag = 200.0f, kCompactTag = 120.0f;
 constexpr float kArrow = 14.0f; // the step arrows at the ends of the scroll bars
 constexpr double kMostPixelsPerBeat = 480.0;
 constexpr float kFewestRowPixels = 6.0f, kMostRowPixels = 64.0f, kLeastLane = 44.0f;
@@ -621,7 +627,80 @@ juce::String placeText(double beat, int beatsPerBar) {
     const int bar = std::max(1, beatsPerBar) * 4;
     return juce::String(sixteenths / bar + 1) + "." + juce::String(sixteenths % bar / 4 + 1) + "." + juce::String(sixteenths % 4 + 1);
 }
+
+// A marker's flag: a small plate with a point below, on the middle of `box`.
+juce::Path flagPath(juce::Rectangle<float> box) {
+    juce::Path path;
+    const float shoulder = box.getBottom() - box.getWidth() * 0.5f;
+    path.startNewSubPath(box.getTopLeft());
+    path.lineTo(box.getTopRight());
+    path.lineTo(box.getRight(), shoulder);
+    path.lineTo(box.getCentreX(), box.getBottom());
+    path.lineTo(box.getX(), shoulder);
+    path.closeSubPath();
+    return path;
+}
+
+// As much of a text as `width` holds, with an ellipsis where that is not all of it; nothing where not even
+// a letter fits.
+juce::String cutToFit(const juce::String& text, float size, float width) {
+    if (textWidth(text, size) <= width)
+        return text;
+    const auto cut = [&text](int letters) { return text.substring(0, letters).trimEnd() + juce::String::charToString(0x2026); };
+    int fits = 0, most = text.length() - 1;
+    while (fits < most) {
+        const int letters = (fits + most + 1) / 2;
+        if (textWidth(cut(letters), size) <= width)
+            fits = letters;
+        else
+            most = letters - 1;
+    }
+    return fits > 0 ? cut(fits) : juce::String();
+}
+
+// What a marker's name takes: as many bytes as a marker holds, on one line.
+class MarkerTextFilter final : public juce::TextEditor::InputFilter {
+public:
+    juce::String filterNewText(juce::TextEditor& editor, const juce::String& typed) override {
+        auto room = static_cast<int>(zed::kMaxMarkerText) - static_cast<int>(editor.getText().getNumBytesAsUTF8()) +
+                    static_cast<int>(editor.getHighlightedText().getNumBytesAsUTF8());
+        juce::String out;
+        for (auto p = typed.getCharPointer(); !p.isEmpty();) {
+            const auto letter = juce::String::charToString(p.getAndAdvance());
+            room -= static_cast<int>(letter.getNumBytesAsUTF8());
+            if (room < 0)
+                break;
+            out += letter;
+        }
+        return out.replaceCharacters("\r\n\t", "   ");
+    }
+};
 } // namespace
+
+// The key at the start of the strip of markers: it adds one at the playhead. Flat on the glass, as the
+// lane's name below is; on the page, where the keys are narrower, a small flag stands for the word.
+class MarkerKey final : public Button {
+public:
+    MarkerKey() : Button("Marker", Glyph::Plus) {
+        setMouseClickGrabsKeyboardFocus(false); // a click leaves the keyboard with the piano roll
+        setTitle("Add marker");
+        family = Family::Play;
+    }
+    bool word = true;
+
+    void draw(juce::Graphics& g) override {
+        const Theme& t = theme();
+        const auto area = getLocalBounds().toFloat();
+        const auto ink = isMouseOver() ? t.text : t.textDim;
+        g.setColour(ink);
+        g.fillPath(glyphPath(Glyph::Plus, area.withTrimmedLeft(5.0f).withWidth(8.0f).withSizeKeepingCentre(8.0f, 8.0f)));
+        if (word)
+            drawText(g, text(), area.withTrimmedLeft(17.0f), kTextSmall, ink);
+        else
+            g.fillPath(flagPath(area.withTrimmedLeft(17.0f).withWidth(kHalfFlag * 2.0f + 1.0f).withSizeKeepingCentre(kHalfFlag * 2.0f + 1.0f, 11.0f)));
+        drawFocus(g, area);
+    }
+};
 
 // The piano roll's vertical zoom: a small key above the scroll bar, where FL Studio's piano roll has
 // its own. Drag it up or down and the keys and their rows grow or shrink; the wheel over it and the
@@ -747,6 +826,15 @@ public:
         zoom_.onWheel = [this](float delta) { wheelRows(delta, {}); };
         zoom_.onFit = [this] { fitRows(); };
         addChildComponent(zoom_);
+        // Inside a host Ctrl+T is the host's.
+        addMarker_.setHelp("Add marker", juce::String("Adds a marker at the playhead") + (ctx.processor.insideHost() ? "" : " (Ctrl+T)") +
+                                             ": a numbered tag for a place in the clip. Double-click a tag to type its name.");
+        addMarker_.onClick = [this] {
+            if (!addMarker_.hasKeyboardFocus(false))
+                grabKeyboardFocus(); // the keys work on the new marker next
+            addMarkerAtPlayhead();
+        };
+        addAndMakeVisible(addMarker_);
         setFull(false);
     }
     ~PianoRoll() override {
@@ -774,7 +862,9 @@ public:
     bool full() const { return full_; }
     void setFull(bool on) {
         full_ = on;
+        endNaming(true);
         zoom_.setVisible(on);
+        addMarker_.word = on;
         setHelp("Piano roll", notesHelp());
         fitPending_ = on;
         resized();
@@ -793,6 +883,8 @@ public:
         if (a.ruler.contains(p)) {
             text = full_ ? "Click or drag to place the playhead: Play starts and Ctrl+V pastes there. Ctrl+wheel zooms in time; the wheel here moves along."
                          : "Click or drag to place the playhead: Play starts and Ctrl+V pastes there.";
+        } else if (a.markers.contains(p) || tagAt(p) >= 0) {
+            text = "Click to add a marker, a numbered tag. Drag a marker to move it, double-click it to type its name, right-click it for more.";
         } else if (full_) {
             if (a.overview.contains(p))
                 text = "The whole clip: drag the window to move along it, its edges to zoom; a double-click shows all of it, the arrows step a bar.";
@@ -824,7 +916,7 @@ public:
 
     // --- Geometry ---------------------------------------------------------------------------------------
     struct Areas {
-        juce::Rectangle<float> corner, overview, ruler, zoom, keys, grid, scroll, split, laneLabel, lane;
+        juce::Rectangle<float> corner, overview, ruler, zoom, addMarker, markers, keys, grid, scroll, split, laneLabel, lane;
     };
     Areas areas() const {
         Areas a;
@@ -832,6 +924,8 @@ public:
         if (!full_) {
             a.ruler = r.removeFromTop(kCompactRuler);
             a.corner = a.ruler.removeFromLeft(kCompactKeys);
+            a.markers = r.removeFromTop(kCompactMarkers);
+            a.addMarker = a.markers.removeFromLeft(kCompactKeys);
             a.lane = r.removeFromBottom(kCompactLane);
             a.laneLabel = a.lane.removeFromLeft(kCompactKeys);
             r.removeFromBottom(4.0f);
@@ -844,6 +938,9 @@ public:
         a.zoom = top.removeFromRight(kScrollWidth);
         a.overview = top.removeFromTop(kOverviewHeight);
         a.ruler = top;
+        a.markers = r.removeFromTop(kMarkerStrip);
+        a.addMarker = a.markers.removeFromLeft(kKeysWidth);
+        a.markers.removeFromRight(kScrollWidth);
         const float lane = juce::jlimit(kLeastLane, std::max(kLeastLane, (r.getHeight() - kSplitHeight) * 0.5f), laneH);
         auto bottom = r.removeFromBottom(lane);
         a.split = r.removeFromBottom(kSplitHeight);
@@ -924,10 +1021,10 @@ public:
 
     // --- What is under the pointer -----------------------------------------------------------------------
     // A key (over the rows or the keyboard), a place in the clip, a note and whether its right edge, a
-    // level in the velocity lane.
+    // level in the velocity lane; a marker, or the place where a click adds one.
     struct Under {
-        int key = -1, note = -1;
-        double beat = -1.0, level = -1.0;
+        int key = -1, note = -1, marker = -1;
+        double beat = -1.0, level = -1.0, newMarker = -1.0;
         bool edge = false;
     };
     Under underAt(juce::Point<float> p) const {
@@ -941,6 +1038,8 @@ public:
             u.beat = std::max(0.0, m.beat(p.x));
         } else if (a.lane.contains(p)) {
             u.level = levelAt(a, p.y);
+        } else if (u.marker = markerToGrab(p); u.marker < 0 && a.markers.contains(p) && hasRoomForMarker(shownClip())) {
+            u.newMarker = markerBeat(p.x, juce::ModifierKeys::currentModifiers.isAltDown());
         }
         return u;
     }
@@ -966,6 +1065,8 @@ public:
                     repaint(box.withY(a.lane.getY()).withHeight(a.lane.getHeight()).expanded(6.0f, 0.0f).getIntersection(a.lane).getSmallestIntegerContainer());
                 }
         }
+        if (now.marker != before.marker || now.newMarker != before.newMarker)
+            repaint(markerArea(areas()).getSmallestIntegerContainer());
     }
     // The corner's two lines, the second one smaller; in the lamp's colour while the clip plays.
     struct Readout {
@@ -981,6 +1082,10 @@ public:
             const auto& n = c.notes[static_cast<std::size_t>(grabbed_)];
             return {keyName(n.key), mode_ == Mode::Move ? place(n.start) : numberText(n.length) + (n.length == 1.0 ? " beat" : " beats")};
         }
+        if (mode_ == Mode::Marker && marker_.has_value())
+            return {place(marker_->beat), "Marker"};
+        if (under_.newMarker >= 0.0 || (under_.marker >= 0 && under_.marker < static_cast<int>(c.markers.size())))
+            return {place(under_.newMarker >= 0.0 ? under_.newMarker : c.markers[static_cast<std::size_t>(under_.marker)].beat), "Marker"};
         if (under_.level >= 0.0)
             return {juce::String(juce::roundToInt(under_.level * 127.0)), "Velocity"};
         if (noted(under_.note))
@@ -998,8 +1103,12 @@ public:
         const double visible = static_cast<double>(areas().grid.getWidth()) / pxPerBeat;
         return std::max(std::max(c.lengthBeats(), 1.0) + std::max(1, c.beatsPerBar), viewBeat + visible);
     }
-    // The last beat the view may start at: a few bars after the clip's end, to go on writing there.
-    static double lastViewBeat(const zed::Clip& c) { return std::max(c.lengthBeats(), 1.0) + 3.0 * std::max(1, c.beatsPerBar); }
+    // The last beat the view may start at: a few bars after the clip's end, to go on writing there, or
+    // after its last marker, which may stand further on.
+    static double lastViewBeat(const zed::Clip& c) {
+        const double end = std::max(c.lengthBeats(), c.markers.empty() ? 1.0 : std::max(1.0, c.markers.back().beat));
+        return end + 3.0 * std::max(1, c.beatsPerBar);
+    }
     double rowsInView(const Areas& a) const { return static_cast<double>(a.grid.getHeight()) / static_cast<double>(rowH); }
     double clampZoom(double ppb) const {
         const auto& c = page_.clip();
@@ -1167,7 +1276,9 @@ public:
         const bool newSlot = slot != shownSlot_;
         if (newSlot) {
             shownSlot_ = slot;
+            endNaming(false);
             selected.clear();
+            marker_.reset();
             startBeat_ = 0.0; // another clip plays from its start
             all = true;
         }
@@ -1223,8 +1334,10 @@ public:
             releaseKey();
         // Notes and rows may have moved under a pointer that stays put: an undo, a Delete, the view
         // following Play.
-        if (mode_ == Mode::None && (under_.key >= 0 || under_.level >= 0.0))
+        if (mode_ == Mode::None && (under_.key >= 0 || under_.level >= 0.0 || under_.marker >= 0 || under_.newMarker >= 0.0))
             lookAt(pointer_);
+        if (naming_ != nullptr)
+            placeNaming(); // on its marker, wherever the view goes
         // The corner's words, when they change.
         if (const auto now = readout(); !(now == shownReadout_)) {
             shownReadout_ = now;
@@ -1261,9 +1374,11 @@ public:
 
     // --- Painting -------------------------------------------------------------------------------------
     void resized() override {
+        const auto a = areas();
+        // Clear of the flag of a marker at the clip's start.
+        addMarker_.setBounds(a.addMarker.withTrimmedRight(kHalfFlag + 2.0f).getSmallestIntegerContainer());
         if (!full_)
             return;
-        const auto a = areas();
         zoom_.setBounds(a.zoom.getSmallestIntegerContainer());
         // A view to fit waits for the next frame, when the page has its full-screen room.
         if (!fitPending_)
@@ -1283,6 +1398,8 @@ public:
             drawCorner(g, a);
         if (dirty.intersects(a.ruler))
             drawRuler(g, a, m, length, beatsPerBar);
+        if (dirty.intersects(markerArea(a)))
+            drawMarkers(g, a, c, m, length, beatsPerBar);
         if (dirty.intersects(a.keys))
             drawKeys(g, a, m);
         if (dirty.intersects(a.grid))
@@ -1316,18 +1433,19 @@ public:
         drawFocus(g, getLocalBounds().toFloat());
     }
 
-    // The vertical lines from beat `b0` to `b1`: the finest of the snap, beats, bars and groups of bars
-    // that keeps them 7 px apart. `kind`: 2 a bar, 1 a beat, 0 finer.
+    // From one vertical line to the next: the finest of the snap, beats, bars and groups of bars that keeps
+    // them 7 px apart.
+    double lineStep(const Map& m, int beatsPerBar) const {
+        const double bar = static_cast<double>(std::max(1, beatsPerBar));
+        for (const double s : {grid > 0.0 ? std::min(grid, 1.0) : 0.25, 1.0, bar, bar * 2.0, bar * 4.0, bar * 8.0, bar * 16.0})
+            if (s * m.pxPerBeat >= 7.0)
+                return s;
+        return bar * 64.0;
+    }
+    // The vertical lines from beat `b0` to `b1`. `kind`: 2 a bar, 1 a beat, 0 finer.
     template <class F>
     void eachLine(const Map& m, double b0, double b1, int beatsPerBar, F&& f) const {
-        const double bar = static_cast<double>(std::max(1, beatsPerBar));
-        const double finest = grid > 0.0 ? std::min(grid, 1.0) : 0.25;
-        double step = bar * 64.0;
-        for (const double s : {finest, 1.0, bar, bar * 2.0, bar * 4.0, bar * 8.0, bar * 16.0, bar * 64.0})
-            if (s * m.pxPerBeat >= 7.0) {
-                step = s;
-                break;
-            }
+        const double bar = static_cast<double>(std::max(1, beatsPerBar)), step = lineStep(m, beatsPerBar);
         const auto whole = [](double b, double unit) { return std::abs(b / unit - std::round(b / unit)) < 1.0e-6; };
         for (auto i = static_cast<long long>(std::floor(std::max(0.0, b0) / step));; ++i) {
             const double b = static_cast<double>(i) * step;
@@ -1410,6 +1528,10 @@ public:
         const float end = across(length);
         g.setColour(t.bg.withAlpha(0.5f));
         g.fillRect(juce::Rectangle<float>(end, track.getY(), std::max(0.0f, track.getRight() - end), track.getHeight()));
+        g.setColour(t.control); // its markers
+        for (const auto& marker : c.markers)
+            if (marker.beat <= ext)
+                g.fillRect(std::round(across(marker.beat)), track.getY() + 1.0f, 1.0f, 5.0f);
         // The view's window, its edges to pull for zoom.
         const auto window = overviewWindow(a, ext);
         g.setColour(t.selection.withAlpha(0.5f));
@@ -1468,6 +1590,117 @@ public:
         }
         g.setColour(t.bg);
         g.fillRect(r.getX(), r.getBottom() - 1.0f, r.getWidth(), 1.0f);
+    }
+    // --- Markers -----------------------------------------------------------------------------------------
+    // The strip under the ruler, and to its left as far as a flag at the clip's start reaches.
+    static juce::Rectangle<float> markerArea(const Areas& a) { return a.markers.withLeft(a.markers.getX() - kHalfFlag); }
+    static bool hasRoomForMarker(const zed::Clip& c) { return static_cast<int>(c.markers.size()) < zed::kMaxClipMarkers; }
+    // A marker as it shows: the flag, its point on the marker's place, and beside it a label with its text,
+    // as far as the next marker leaves room.
+    struct Tag {
+        int marker = -1;
+        juce::Rectangle<float> flag, label;
+        juce::String text;
+        bool holds(juce::Point<float> p) const { return flag.contains(p) || (!label.isEmpty() && label.withLeft(flag.getX()).contains(p)); }
+    };
+    static juce::Rectangle<float> flagAt(const Areas& a, float x) {
+        return {x - kHalfFlag, a.markers.getY() + 3.0f, kHalfFlag * 2.0f + 1.0f, a.markers.getHeight() - 5.0f};
+    }
+    // Beside its flag, for a text `width` px long; on the page as tall as the strip allows.
+    juce::Rectangle<float> labelAt(const Areas& a, const juce::Rectangle<float>& flag, float width) const {
+        const float top = full_ ? 2.0f : 1.0f;
+        return {flag.getRight() + 1.0f, a.markers.getY() + top, std::round(width) + 9.0f, a.markers.getHeight() - top - 2.0f};
+    }
+    std::vector<Tag> tags(const zed::Clip& c, const Areas& a, const Map& m) const {
+        std::vector<Tag> out;
+        const float widest = full_ ? kWidestTag : kCompactTag;
+        for (std::size_t i = 0; i < c.markers.size(); ++i) {
+            const float x = std::round(m.x(c.markers[i].beat));
+            if (x + kHalfFlag + widest < a.markers.getX() || x - kHalfFlag > a.markers.getRight())
+                continue;
+            Tag tag;
+            tag.marker = static_cast<int>(i);
+            tag.flag = flagAt(a, x);
+            const float left = tag.flag.getRight() + 1.0f;
+            const float next = i + 1 < c.markers.size() ? std::round(m.x(c.markers[i + 1].beat)) - kHalfFlag - 1.0f : left + widest;
+            const float most = std::min(widest, next - left) - 9.0f; // for the text
+            const auto whole = str(c.markers[i].text);
+            if (most >= 5.0f) // measured at the size the layout is made for, as notes' names are
+                tag.text = textWidth(whole, kTextSmall / textScale()) <= most ? whole : cutToFit(whole, kTextSmall / textScale(), most);
+            if (tag.text.isNotEmpty())
+                tag.label = labelAt(a, tag.flag, std::min(most, textWidth(tag.text, kTextSmall)));
+            out.push_back(std::move(tag));
+        }
+        return out;
+    }
+    void drawMarkers(juce::Graphics& g, const Areas& a, const zed::Clip& c, const Map& m, double length, int beatsPerBar) {
+        const Theme& t = theme();
+        const auto strip = a.markers;
+        juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(markerArea(a).getSmallestIntegerContainer());
+        const auto dirty = g.getClipBounds().toFloat();
+        g.setColour(t.sunken);
+        g.fillRect(strip);
+        const float start = std::max(strip.getX(), std::round(m.x(0.0))), stop = std::min(strip.getRight(), std::round(m.x(length)));
+        if (stop > start) {
+            g.setColour(t.raised.withAlpha(0.45f));
+            g.fillRect(start, strip.getY(), stop - start, strip.getHeight());
+        }
+        eachLine(m, m.beat(dirty.getX()), m.beat(dirty.getRight()), beatsPerBar, [&](float x, double, int kind) {
+            if (kind != 2)
+                return;
+            g.setColour(t.lineStrong.withAlpha(0.35f));
+            g.fillRect(x, strip.getY(), 1.0f, strip.getHeight());
+        });
+        g.setColour(t.bg);
+        g.fillRect(strip.getX(), strip.getBottom() - 1.0f, strip.getWidth(), 1.0f);
+        if (c.markers.empty() && under_.newMarker < 0.0)
+            drawText(g, "Click here to add a marker", strip.withTrimmedLeft(9.0f), kTextSmall, t.textFaint);
+        auto all = tags(c, a, m);
+        const int chosen = chosenMarker(c);
+        if (naming_ != nullptr) // its text is in the box over it
+            for (auto& tag : all)
+                if (c.markers[static_cast<std::size_t>(tag.marker)] == named_)
+                    tag.label = {};
+        for (const bool front : {false, true}) // the chosen one over the others
+            for (const auto& tag : all)
+                if ((tag.marker == chosen) == front && (dirty.intersects(tag.flag) || dirty.intersects(tag.label)))
+                    drawTag(g, tag, front, tag.marker == under_.marker, c.markers[static_cast<std::size_t>(tag.marker)].beat > length + 1.0e-9);
+        // Where a click adds one: the tag it will be.
+        if (mode_ == Mode::None && under_.newMarker >= 0.0) {
+            Tag tag;
+            tag.flag = flagAt(a, std::round(m.x(under_.newMarker)));
+            tag.text = str(zed::nextMarkerText(c));
+            tag.label = labelAt(a, tag.flag, textWidth(tag.text, kTextSmall));
+            g.beginTransparencyLayer(0.5f);
+            drawTag(g, tag, false, false, false);
+            g.endTransparencyLayer();
+        }
+    }
+    void drawTag(juce::Graphics& g, const Tag& tag, bool chosen, bool over, bool late) const {
+        const Theme& t = theme();
+        const float ink = late ? 0.55f : 1.0f; // after the clip's end, as the bar numbers there
+        const auto flag = chosen ? t.focus : t.control;
+        g.setColour((over ? flag.brighter(0.14f) : flag).withMultipliedAlpha(ink));
+        g.fillPath(flagPath(tag.flag));
+        if (tag.label.isEmpty())
+            return;
+        const auto face = chosen ? t.focus : t.raised.brighter(over ? 0.3f : 0.16f);
+        drawPanel(g, tag.label, face.withMultipliedAlpha(ink));
+        const auto row = juce::Rectangle<float>(tag.label.getX() + 4.0f, areas().markers.getY(), tag.label.getWidth() - 7.0f, areas().markers.getHeight() - 1.0f);
+        drawText(g, tag.text, row, kTextSmall, (chosen ? t.bg : t.text).withMultipliedAlpha(ink));
+    }
+    // From each marker a thin line down its place, so the notes that start there show it.
+    void drawMarkerLines(juce::Graphics& g, juce::Rectangle<float> area, const zed::Clip& c, const Map& m) const {
+        const Theme& t = theme();
+        const int chosen = chosenMarker(c);
+        for (std::size_t i = 0; i < c.markers.size(); ++i) {
+            const float x = std::round(m.x(c.markers[i].beat));
+            if (x < area.getX() || x > area.getRight())
+                continue;
+            g.setColour(static_cast<int>(i) == chosen ? t.focus.withAlpha(0.6f) : t.control.withAlpha(0.3f));
+            g.fillRect(x, area.getY(), 1.0f, area.getHeight());
+        }
     }
     void drawKeys(juce::Graphics& g, const Areas& a, const Map& m) {
         const Theme& t = theme();
@@ -1586,6 +1819,7 @@ public:
             g.setColour(t.textFaint.withAlpha(0.7f));
             g.fillRect(end, a.grid.getY(), 1.0f, a.grid.getHeight());
         }
+        drawMarkerLines(g, a.grid, c, m);
         for (const bool chosen : {false, true}) // the selected notes over the others
             for (int i = 0; i < static_cast<int>(c.notes.size()); ++i) {
                 if ((selected.count(i) > 0) != chosen)
@@ -1664,6 +1898,7 @@ public:
             g.setColour(t.bg.withAlpha(0.6f));
             g.fillRect(juce::Rectangle<float>(end, a.lane.getY(), a.lane.getRight() - end, a.lane.getHeight()));
         }
+        drawMarkerLines(g, a.lane, c, m);
         // A stem for each note, as tall as it is loud, with a head to drag and a line as long as the note
         // lasts, so notes that start together can be told apart.
         const float stem = full_ ? 3.0f : 2.0f, head = full_ ? 4.0f : 3.0f;
@@ -1727,6 +1962,10 @@ public:
         const auto a = areas();
         if (a.ruler.contains(e.position))
             wanted = juce::MouseCursor::PointingHandCursor; // the playhead comes to a click here
+        else if (under_.marker >= 0)
+            wanted = juce::MouseCursor::DraggingHandCursor;
+        else if (under_.newMarker >= 0.0)
+            wanted = juce::MouseCursor::CrosshairCursor; // draws one, as over the rows
         if (full_) {
             if (a.split.contains(e.position))
                 wanted = juce::MouseCursor::UpDownResizeCursor;
@@ -1766,7 +2005,7 @@ public:
             mode_ = Mode::KeyZoom;
             zoomFrom_ = heldAt(p.y);
             showCursor(juce::MouseCursor::UpDownResizeCursor);
-        } else if (a.grid.contains(p) || a.ruler.contains(p) || a.lane.contains(p)) {
+        } else if (a.grid.contains(p) || a.ruler.contains(p) || a.markers.contains(p) || a.lane.contains(p)) {
             mode_ = Mode::Pan;
             dragBeat_ = viewBeat;
             dragTopKey_ = topKey;
@@ -1790,9 +2029,14 @@ public:
             now.note = grabbed_;
             now.edge = mode_ == Mode::Length;
         }
+        if (editing_ && mode_ == Mode::Marker) {
+            now = {};
+            now.marker = chosenMarker(live_);
+        }
         setUnder(now);
     }
     void press(const juce::MouseEvent& e) {
+        endNaming(true); // now: the focus going tells of it a moment later, when a drag may have begun
         grabKeyboardFocus();
         mode_ = Mode::None;
         adding_ = false;
@@ -1824,11 +2068,19 @@ public:
                 return;
             }
         }
-        if (a.ruler.contains(p) && !e.mods.isPopupMenu()) { // the playhead marker comes to the click
-            mode_ = Mode::Marker;
-            placeMarker(p.x, e.mods, true);
+        if (a.ruler.contains(p) && !e.mods.isPopupMenu()) { // the playhead comes to the click
+            mode_ = Mode::Playhead;
+            placePlayhead(p.x, e.mods, true);
             return;
         }
+        if (a.ruler.contains(p) || a.markers.contains(p) || tagAt(p) >= 0) {
+            if (e.mods.isPopupMenu())
+                openMarkerMenu(p);
+            else
+                pressMarker(e);
+            return;
+        }
+        marker_.reset(); // from here on the notes: the one or the others are selected
         if (e.mods.isPopupMenu()) { // the right button removes the notes it is pressed or dragged over
             if (a.grid.contains(p)) {
                 beginEdit();
@@ -1899,7 +2151,7 @@ public:
         case Mode::WindowEnd: dragOverview(a, e); return;
         case Mode::Scroll: dragScroll(a, e); return;
         case Mode::Split: {
-            const float most = std::max(kLeastLane, (getLocalBounds().toFloat().reduced(kRollInset).getHeight() - kOverviewHeight - kRulerHeight - kSplitHeight) * 0.5f);
+            const float most = std::max(kLeastLane, (getLocalBounds().toFloat().reduced(kRollInset).getHeight() - kOverviewHeight - kRulerHeight - kMarkerStrip - kSplitHeight) * 0.5f);
             laneH = juce::jlimit(kLeastLane, most, dragLane_ - static_cast<float>(e.getDistanceFromDragStartY()));
             clampView();
             repaint();
@@ -1915,7 +2167,19 @@ public:
             sizeRows(zoomFrom_, static_cast<float>(static_cast<double>(zoomFrom_.height) * RowZoom::factor(e.getDistanceFromDragStartY())));
             return;
         case Mode::Keys: pressKey(mapFor(page_.clip()).key(e.position.y), e.position.x); return;
-        case Mode::Marker: placeMarker(e.position.x, e.mods, false); return;
+        case Mode::Playhead: placePlayhead(e.position.x, e.mods, false); return;
+        case Mode::Marker: {
+            if (!editing_ || (e.getDistanceFromDragStart() < 4 && live_ == origin_))
+                return; // a click that shakes does not move it
+            const auto m = mapFor(origin_);
+            const auto& from = origin_.markers[static_cast<std::size_t>(grabbed_)];
+            live_ = origin_;
+            const int at = zed::moveMarker(live_, grabbed_, markerBeat(m.x(from.beat) + static_cast<float>(e.getDistanceFromDragStartX()), e.mods.isAltDown()));
+            marker_ = live_.markers[static_cast<std::size_t>(at)];
+            ctx_.processor.setClipLive(page_.clipSlot(), live_);
+            repaint();
+            return;
+        }
         case Mode::Select: {
             marquee_ = juce::Rectangle<float>(selectFrom_, e.position).getIntersection(a.grid);
             selected = selectedBefore_;
@@ -2001,6 +2265,12 @@ public:
             repaint();
             return;
         }
+        if (was == Mode::Marker) {
+            const bool added = std::exchange(adding_, false);
+            if (std::exchange(editing_, false) && live_ != before_)
+                ctx_.session.commit(added && marker_.has_value() ? "Add marker " + str(marker_->text) : juce::String("Move marker"));
+            return;
+        }
         if (was != Mode::Move && was != Mode::Length && was != Mode::Velocity && was != Mode::Erase) {
             repaint();
             return;
@@ -2024,6 +2294,11 @@ public:
             fitTime();
             clampView();
             repaint();
+            return;
+        }
+        // On a marker its name, to type; on an empty place the first click added the marker.
+        if (const int marker = markerToGrab(e.position); marker >= 0) {
+            nameMarker(page_.clip().markers[static_cast<std::size_t>(marker)]);
             return;
         }
         if (!a.grid.contains(e.position))
@@ -2073,7 +2348,7 @@ public:
             return;
         }
         const bool sideways = std::abs(w.deltaX) > std::abs(w.deltaY);
-        if (e.mods.isShiftDown() || sideways || a.overview.contains(e.position) || a.ruler.contains(e.position)) {
+        if (e.mods.isShiftDown() || sideways || a.overview.contains(e.position) || a.ruler.contains(e.position) || a.markers.contains(e.position)) {
             const double visible = static_cast<double>(a.grid.getWidth()) / pxPerBeat;
             viewBeat -= static_cast<double>(sideways ? w.deltaX : w.deltaY) * visible * 0.5;
             clampView();
@@ -2094,8 +2369,9 @@ public:
     // (ui/HostKeys.h). With Ctrl: A selects every note, C copies, X cuts, V pastes at the playhead, B
     // duplicates, Z undoes and Shift+Z or Y redoes. Delete removes the selected notes, Escape lets go
     // of them, and the arrows move them: Up and Down a semitone (an octave with Shift), Left and Right
-    // a snap step (a bar with Shift). True when the key does something; with `act` false it only says
-    // so.
+    // a snap step (a bar with Shift). A selected marker takes Delete, Escape, Left and Right likewise,
+    // and F2 or Enter to type its name; Ctrl+T adds one at the playhead, and Ctrl+Left and Right take the
+    // playhead from marker to marker. True when the key does something; with `act` false it only says so.
     bool editKey(int code, bool ctrl, bool shift, bool act) {
         const auto letter = [code](char c) { return code == c || code == c - 'a' + 'A'; };
         const auto& c = page_.clip();
@@ -2104,6 +2380,7 @@ public:
             // where the keyboard hook brings the roll its keys, the host's own undo does not take it.
             if (act && ((letter('y') || shift) ? ctx_.session.redo() : ctx_.session.undo())) {
                 selected.clear(); // the notes may be others now
+                marker_.reset();
                 repaint();
             }
             return true;
@@ -2112,6 +2389,7 @@ public:
             if (letter('a')) {
                 if (act) {
                     selected.clear();
+                    marker_.reset();
                     for (int i = 0; i < static_cast<int>(c.notes.size()); ++i)
                         selected.insert(i);
                     repaint();
@@ -2124,8 +2402,20 @@ public:
                 return act ? page_.pasteAtPlayhead() : noteClipboard().latest() != NoteClipboard::Latest::Nothing;
             if (letter('b'))
                 return act ? say(duplicateNotes(), "Duplicated") : !c.notes.empty();
+            if (letter('t')) {
+                if (act)
+                    addMarkerAtPlayhead();
+                return true;
+            }
+            if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) {
+                if (act)
+                    stepMarkers(code == juce::KeyPress::rightKey);
+                return !c.markers.empty();
+            }
             return false;
         }
+        if (const int chosen = chosenMarker(c); chosen >= 0)
+            return editMarkerKey(code, shift, act, chosen);
         if (selected.empty())
             return false;
         if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
@@ -2209,6 +2499,7 @@ public:
             c.notes.push_back(n);
         }
         selected.clear();
+        marker_.reset();
         for (int i = first; i < static_cast<int>(c.notes.size()); ++i)
             selected.insert(i);
         commitClip(c, "Paste notes"); // past the end they make the clip longer
@@ -2235,6 +2526,7 @@ public:
             c.notes.push_back(n);
         }
         selected.clear();
+        marker_.reset();
         for (int i = at; i < static_cast<int>(c.notes.size()); ++i)
             selected.insert(i);
         commitClip(c, "Duplicate notes");
@@ -2292,15 +2584,297 @@ public:
         repaint();
     }
 
-private:
-    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Marker, Pan, KeyZoom };
+    // The menu of the marker at `p`, or of the empty place there: over the strip of markers and the ruler.
+    juce::PopupMenu markerMenu(juce::Point<float> p) {
+        juce::PopupMenu menu;
+        const auto& c = page_.clip();
+        const auto from = [safe = juce::Component::SafePointer<PianoRoll>(this)](auto work) {
+            return [safe, work] {
+                if (safe != nullptr)
+                    work(*safe);
+            };
+        };
+        const int at = markerNear(p);
+        if (at >= 0) {
+            const auto marker = c.markers[static_cast<std::size_t>(at)];
+            menu.addSectionHeader(cutToFit(str(marker.text), kTextBody, 220.0f));
+            menu.addItem("Rename", from([marker](PianoRoll& roll) { roll.nameMarker(marker); }));
+            menu.addItem("Put the playhead here", from([marker](PianoRoll& roll) { roll.movePlayhead(marker.beat, true); }));
+            menu.addItem("Delete", from([marker](PianoRoll& roll) { roll.removeMarker(marker); }));
+        } else {
+            const double beat = markerBeat(p.x, false);
+            menu.addItem("Add a marker here", hasRoomForMarker(c), false, from([beat](PianoRoll& roll) { roll.addMarkerAt(beat); }));
+        }
+        if (c.markers.size() > (at >= 0 ? 1u : 0u)) {
+            menu.addSeparator();
+            menu.addItem("Delete all markers", from([](PianoRoll& roll) {
+                auto edited = roll.page_.clip();
+                edited.markers.clear();
+                roll.marker_.reset();
+                roll.commitMarkers(edited, "Delete all markers");
+            }));
+        }
+        return menu;
+    }
 
-    // The marker at the beat under `x`, on the snap's grid unless Alt is held. A run of Play goes there
+private:
+    enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Playhead, Marker, Pan, KeyZoom };
+
+    // --- Markers -----------------------------------------------------------------------------------------
+    // The marker whose tag is at `p`, the chosen one and then the later ones first, as they lie; -1: none.
+    int tagAt(juce::Point<float> p) const {
+        const auto a = areas();
+        if (!markerArea(a).contains(p))
+            return -1;
+        const auto& c = shownClip();
+        const auto all = tags(c, a, mapFor(c));
+        const int chosen = chosenMarker(c);
+        int hit = -1;
+        for (const auto& tag : all)
+            if (tag.holds(p) && (hit != chosen || hit < 0))
+                hit = tag.marker;
+        return hit;
+    }
+    static int markerOn(const zed::Clip& c, double beat) {
+        for (int i = static_cast<int>(c.markers.size()) - 1; i >= 0; --i)
+            if (std::abs(c.markers[static_cast<std::size_t>(i)].beat - beat) < 1.0e-6)
+                return i;
+        return -1;
+    }
+    // The marker for `p`: the tag there, or the one that stands where a new one would go, so that no second
+    // one comes on top of it. A press in the strip takes it, and the ruler's menu is about it too.
+    int markerNear(juce::Point<float> p) const {
+        const int hit = tagAt(p);
+        return hit >= 0 ? hit : markerOn(shownClip(), markerBeat(p.x, false));
+    }
+    int markerToGrab(juce::Point<float> p) const { return areas().markers.contains(p) ? markerNear(p) : tagAt(p); }
+    // Where a marker goes at `x`: on the nearest of the lines that show (or the snap's, when it is wider),
+    // unless Alt is held or the snap is off.
+    double markerBeat(float x, bool free) const {
+        const auto& c = shownClip();
+        const auto m = mapFor(c);
+        double beat = std::max(0.0, m.beat(x));
+        if (grid > 0.0 && !free) {
+            const double step = std::max(grid, lineStep(m, c.beatsPerBar));
+            beat = std::round(beat / step) * step;
+        }
+        return std::min(beat, zed::kMaxMarkerBeat);
+    }
+    // The chosen marker's place in the clip's list, -1 when none is or it is gone.
+    int chosenMarker(const zed::Clip& c) const {
+        if (!marker_.has_value())
+            return -1;
+        const auto at = std::find(c.markers.begin(), c.markers.end(), *marker_);
+        return at != c.markers.end() ? static_cast<int>(at - c.markers.begin()) : -1;
+    }
+    void choose(const zed::ClipMarker& marker) {
+        selected.clear();
+        marker_ = marker;
+        repaint();
+    }
+    // An edit of the markers as one undo step; the notes and the clip's length stay as they are.
+    void commitMarkers(const zed::Clip& c, const juce::String& label) {
+        const auto slot = static_cast<std::size_t>(page_.clipSlot());
+        ctx_.session.edit(label, [&](zed::Patch& p) {
+            p.clips[slot].markers = c.markers;
+            return true;
+        });
+        repaint();
+    }
+    void tell(const juce::String& words) {
+        if (ctx_.notify)
+            ctx_.notify(words);
+    }
+    bool addMarkerAt(double beat) {
+        auto c = page_.clip();
+        if (const int there = markerOn(c, beat); there >= 0) {
+            choose(c.markers[static_cast<std::size_t>(there)]);
+            tell("There is a marker here already: double-click it to type its name.");
+            return false;
+        }
+        const int added = zed::addMarker(c, beat);
+        if (added < 0) {
+            tell("The clip has " + juce::String(zed::kMaxClipMarkers) + " markers, as many as it takes.");
+            return false;
+        }
+        const auto marker = c.markers[static_cast<std::size_t>(added)];
+        commitMarkers(c, "Add marker " + str(marker.text));
+        choose(marker);
+        showBeat(marker.beat);
+        return true;
+    }
+    // At the yellow line; while the clip plays, on the line nearest to where it is.
+    void addMarkerAtPlayhead() {
+        const auto& c = page_.clip();
+        double beat = startBeat_;
+        if (playRunning_ && lastPosition_ >= 0.0) {
+            const double step = grid > 0.0 ? std::max(grid, lineStep(mapFor(c), c.beatsPerBar)) : 0.0;
+            beat = step > 0.0 ? std::round(lastPosition_ / step) * step : lastPosition_;
+        }
+        if (addMarkerAt(beat))
+            tell("Added marker " + str(marker_->text) + " at " + placeText(beat, c.beatsPerBar) + ": double-click it to type its name.");
+    }
+    void removeMarker(const zed::ClipMarker& marker) {
+        auto c = page_.clip();
+        const auto at = std::find(c.markers.begin(), c.markers.end(), marker);
+        if (at == c.markers.end())
+            return;
+        c.markers.erase(at);
+        marker_.reset();
+        commitMarkers(c, "Delete marker " + str(marker.text));
+    }
+    // Ctrl+Left and Ctrl+Right: the playhead, and a run of Play with it, to the marker before or after it.
+    void stepMarkers(bool forward) {
+        const auto& c = page_.clip();
+        const zed::ClipMarker* next = nullptr;
+        for (const auto& marker : c.markers)
+            if (forward ? marker.beat > startBeat_ + 1.0e-6 && next == nullptr : marker.beat < startBeat_ - 1.0e-6)
+                next = &marker;
+        if (next == nullptr)
+            return;
+        const auto marker = *next;
+        choose(marker);
+        movePlayhead(marker.beat, true);
+        showBeat(marker.beat);
+    }
+    bool editMarkerKey(int code, bool shift, bool act, int chosen) {
+        auto c = page_.clip();
+        const auto marker = c.markers[static_cast<std::size_t>(chosen)];
+        if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
+            if (act)
+                removeMarker(marker);
+        } else if (code == juce::KeyPress::F2Key || code == juce::KeyPress::returnKey) {
+            if (act)
+                nameMarker(marker);
+        } else if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) {
+            if (act) {
+                const double along = shift ? static_cast<double>(std::max(1, c.beatsPerBar)) : grid > 0.0 ? grid : 0.25;
+                const int at = zed::moveMarker(c, chosen, marker.beat + (code == juce::KeyPress::rightKey ? along : -along));
+                choose(c.markers[static_cast<std::size_t>(at)]);
+                ctx_.processor.setClipLive(page_.clipSlot(), c);
+                ctx_.session.commit("Move marker", "nudge marker " + juce::String(page_.clipSlot()));
+                showBeat(marker_->beat);
+            }
+        } else if (code == juce::KeyPress::escapeKey) {
+            if (act) {
+                marker_.reset();
+                repaint();
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+    // A click takes the marker there, or adds one; dragging on moves it, on the lines that show.
+    void pressMarker(const juce::MouseEvent& e) {
+        beginEdit();
+        grabbed_ = markerToGrab(e.position);
+        if (grabbed_ < 0) {
+            grabbed_ = zed::addMarker(live_, markerBeat(e.position.x, e.mods.isAltDown()));
+            if (grabbed_ < 0) {
+                editing_ = false;
+                tell("The clip has " + juce::String(zed::kMaxClipMarkers) + " markers, as many as it takes.");
+                return;
+            }
+            adding_ = true;
+            origin_ = live_;
+            ctx_.processor.setClipLive(page_.clipSlot(), live_);
+        }
+        choose(live_.markers[static_cast<std::size_t>(grabbed_)]);
+        mode_ = Mode::Marker;
+    }
+    void openMarkerMenu(juce::Point<float> p) {
+        if (const int at = markerNear(p); at >= 0)
+            choose(page_.clip().markers[static_cast<std::size_t>(at)]);
+        const auto spot = juce::Rectangle<float>(1.0f, 1.0f).withCentre({p.x, areas().markers.getBottom()});
+        markerMenu(p).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(localAreaToGlobal(spot.getSmallestIntegerContainer())));
+    }
+    // Brings a beat into full screen's view when it is outside.
+    void showBeat(double beat) {
+        const double visible = static_cast<double>(areas().grid.getWidth()) / pxPerBeat;
+        if (!full_ || (beat >= viewBeat && beat <= viewBeat + visible * 0.97))
+            return;
+        viewBeat = beat - visible * 0.25;
+        clampView();
+        repaint();
+    }
+
+    // Its name typed over its tag: Return or a click elsewhere takes it, Escape leaves it as it was.
+    void nameMarker(const zed::ClipMarker& marker) {
+        endNaming(true);
+        choose(marker);
+        showBeat(marker.beat);
+        naming_ = std::make_unique<juce::TextEditor>("marker");
+        named_ = marker;
+        auto& editor = *naming_;
+        editor.setTitle("Marker name");
+        editor.setFont(font(kTextSmall));
+        editor.setJustification(juce::Justification::centredLeft);
+        editor.setBorder(juce::BorderSize<int>(0));
+        editor.setIndents(4, 0);
+        editor.setInputFilter(new MarkerTextFilter, true);
+        editor.setText(str(marker.text), false);
+        editor.selectAll();
+        // They come from the message loop, a moment after the key: by then another marker may be named.
+        const auto end = [this, it = naming_.get()](bool accept) {
+            return [this, it, accept] {
+                if (naming_.get() == it)
+                    endNaming(accept);
+            };
+        };
+        editor.onTextChange = [this] { placeNaming(); };
+        editor.onReturnKey = end(true);
+        editor.onEscapeKey = end(false);
+        editor.onFocusLost = end(true);
+        placeNaming();
+        addAndMakeVisible(editor);
+        editor.grabKeyboardFocus();
+    }
+    void placeNaming() {
+        if (naming_ == nullptr)
+            return;
+        const auto strip = areas().markers;
+        const float width = juce::jlimit(90.0f, 240.0f, textWidth(naming_->getText(), kTextSmall) + 16.0f);
+        const float x = std::round(mapFor(page_.clip()).x(named_.beat)) + kHalfFlag + 2.0f;
+        const auto bounds = strip.withX(juce::jlimit(strip.getX(), std::max(strip.getX(), strip.getRight() - width), x)).withWidth(width).getSmallestIntegerContainer();
+        if (bounds != naming_->getBounds())
+            naming_->setBounds(bounds);
+    }
+    void endNaming(bool accept) {
+        if (naming_ == nullptr)
+            return;
+        // Out of the way at once; it goes when it has returned from the key that ended it.
+        const std::shared_ptr<juce::TextEditor> editor(std::move(naming_));
+        juce::MessageManager::callAsync([editor] {});
+        const bool typing = editor->hasKeyboardFocus(true);
+        removeChildComponent(editor.get());
+        if (typing)
+            grabKeyboardFocus();
+        if (!accept)
+            return;
+        auto c = page_.clip();
+        const auto at = std::find(c.markers.begin(), c.markers.end(), named_); // an undo or an agent may have changed them
+        if (at == c.markers.end())
+            return;
+        const int index = static_cast<int>(at - c.markers.begin());
+        zed::renameMarker(c, index, editor->getText().toStdString());
+        const auto renamed = c.markers[static_cast<std::size_t>(index)];
+        if (renamed == named_)
+            return;
+        commitMarkers(c, "Rename marker " + str(named_.text));
+        if (marker_ == named_)
+            marker_ = renamed;
+    }
+
+    // The playhead at the beat under `x`, on the snap's grid unless Alt is held. A run of Play goes there
     // with it: at the press, and as a drag moves it on.
-    void placeMarker(float x, const juce::ModifierKeys& mods, bool pressed) {
+    void placePlayhead(float x, const juce::ModifierKeys& mods, bool pressed) {
         double beat = std::max(0.0, mapFor(shownClip()).beat(x));
         if (grid > 0.0 && !mods.isAltDown())
             beat = std::round(beat / grid) * grid;
+        movePlayhead(beat, pressed);
+    }
+    void movePlayhead(double beat, bool pressed) {
         const double before = startBeat_;
         setStartBeat(beat);
         auto& engine = ctx_.processor.engine();
@@ -2425,18 +2999,23 @@ private:
     Context& ctx_;
     PlayPage& page_;
     RowZoom zoom_;
+    MarkerKey addMarker_;
+    // The chosen marker, as it is in the clip. Notes are selected or a marker, not both.
+    std::optional<zed::ClipMarker> marker_;
+    std::unique_ptr<juce::TextEditor> naming_; // its name being typed
+    zed::ClipMarker named_;                    // the marker it is typed for
     Held zoomFrom_; // where a drag of the zoom key started
     zed::Clip live_, origin_, before_;
     bool editing_ = false, full_ = false, fitPending_ = false, adding_ = false;
     int justAdded_ = -1;      // the note the last click added, for a double-click on empty space
-    int grabbed_ = -1;        // the note a drag took hold of: the corner says where it goes
+    int grabbed_ = -1;        // the note a drag took hold of (the corner says where it goes), or the marker
     Under under_;
     juce::Point<float> pointer_; // where it was last seen
     Readout shownReadout_;
     double addedAt_ = 0.0;
     Mode mode_ = Mode::None;
     int shownSlot_ = -1, playX_ = -1, auditionKey_ = -1;
-    bool playRunning_ = false; // the playhead shows a run, not the marker
+    bool playRunning_ = false; // the playhead shows a run, not where Play starts
     double lastPosition_ = -1.0, newLength_ = 0.5, startBeat_ = 0.0;
     std::bitset<128> sounding_;
     juce::RectangleList<int> dirty_;
@@ -2798,7 +3377,8 @@ const zed::Clip& PlayPage::clip() const {
 juce::String PlayPage::clipLine() const {
     const auto& c = clip();
     if (c.empty())
-        return "This slot is empty.";
+        return c.markers.empty() ? juce::String("This slot is empty.")
+                                 : "No notes, " + juce::String(static_cast<int>(c.markers.size())) + (c.markers.size() == 1 ? " marker" : " markers");
     juce::StringArray parts(c.name.empty() ? "Clip " + juce::String(clipSlot() + 1) : str(c.name));
     parts.add(numberText(c.bars) + (c.bars == 1.0 ? " bar" : " bars"));
     if (!c.key.empty())
@@ -3088,7 +3668,7 @@ juce::File PlayPage::clipFile() const {
 
 bool PlayPage::putClipOnClipboard() {
     const int slot = clipSlot();
-    auto midi = ctx_.processor.exportClip(slot);
+    auto midi = ctx_.processor.exportClip(slot, false); // a host takes the notes; the text beside them has the markers
     const juce::File file = clipFile();
     if (midi.empty() || !file.replaceWithData(midi.data(), midi.size()))
         return false;
@@ -3242,8 +3822,8 @@ bool PlayPage::importClipFile(const juce::File& file, juce::String& error) {
     return ok;
 }
 
-bool PlayPage::exportClipFile(const juce::File& file) {
-    const auto bytes = ctx_.processor.exportClip(clipSlot());
+bool PlayPage::exportClipFile(const juce::File& file, bool markers) {
+    const auto bytes = ctx_.processor.exportClip(clipSlot(), markers);
     return !bytes.empty() && file.replaceWithData(bytes.data(), bytes.size());
 }
 
@@ -3284,7 +3864,7 @@ void PlayPage::mouseDrag(const juce::MouseEvent& e) {
         return;
     draggingOut_ = true;
     const juce::File file = clipFile();
-    if (exportClipFile(file))
+    if (exportClipFile(file, false)) // the notes, as Copy to DAW
         juce::DragAndDropContainer::performExternalDragDropOfFiles({file.getFullPathName()}, false, this, [this] { draggingOut_ = false; });
     else
         draggingOut_ = false;
@@ -3321,6 +3901,7 @@ void PlayPage::applySimpleView() { resized(); }
 bool PlayPage::reveal(const juce::String&) { return true; }
 
 juce::Component& PlayPage::pianoRoll() { return *roll_; }
+juce::PopupMenu PlayPage::markerMenu(juce::Point<float> inPianoRoll) { return roll_->markerMenu(inPianoRoll); }
 juce::Component& PlayPage::stepLane() { return *lane_; }
 juce::Component& PlayPage::clipCard() { return *clips_; }
 

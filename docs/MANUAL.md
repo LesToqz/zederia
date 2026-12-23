@@ -230,7 +230,8 @@ What turns the keys you play into other notes.
   line), and pressed again (it shows **Pause** while the clip plays) stops the clip, the playhead
   going back to where it started. Stop does the same, and pressed again with nothing playing puts
   the playhead back at the clip's start. A click or a drag in the piano roll's ruler moves the
-  playhead. **Alt**, pressed and let go on its own, plays and stops the clip while the PLAY page
+  playhead, and a click in the strip under it adds a marker, a tag you can name (see below).
+  **Alt**, pressed and let go on its own, plays and stops the clip while the PLAY page
   shows (inside a host, once you have clicked in Zederia's window; the host still gets Alt for its
   own shortcuts).
 - **One plays at a time**: while the host's transport plays, Play and Alt do not start the clip
@@ -260,6 +261,25 @@ page stays in full screen for when you return.
   at it, and a click or a drag in the ruler moves it (on the Snap value's grid; hold Alt to place
   it anywhere). While the clip plays, a drag in the ruler takes the playing clip along. It may
   stand after the clip's end, to paste there.
+- **Markers** name places in the clip: 1, 2, "main song", "break". They stand in the strip under the
+  ruler, here and in the piano roll on the page: a flag with its point on the place, its text beside
+  it, and a thin line from there down through the notes.
+  - A click in the strip adds a marker, and dragging on places it. **+ Marker** at the strip's left end
+    adds one at the playhead, or where the clip is while it plays. The first one says 1, the second 2
+    and so on.
+  - Double-click a marker to type its text. **Return** or a click elsewhere takes it, **Esc** leaves the
+    old one, and an emptied text gives the marker its number back.
+  - Drag a marker to move it. It goes along the lines you see; hold Alt to place it anywhere.
+  - A right click on a marker offers **Rename**, **Put the playhead here** and **Delete**; on an empty
+    place, in the ruler too, **Add a marker here**. **Delete all markers** is there as well.
+  - A click chooses a marker, and it lights: Delete removes it, Left and Right move it a snap step (a bar
+    with Shift), Esc lets go of it. In the Standalone, **Ctrl+T** adds one at the playhead, **F2** types
+    the chosen one's text, and **Ctrl+Left** and **Ctrl+Right** take the playhead to the marker before or
+    after it; inside a host those keys stay the host's.
+  - Markers change nothing you hear. They are saved with the clip, each edit is a step to undo, and they
+    go along with **Copy** and **Paste** under Clip. **Export MIDI** writes them into the file as MIDI
+    markers and Import MIDI reads them; Copy to DAW and Drag to host give the host the notes alone. A
+    clip takes up to 128.
 - **BPM**: without a host tempo (the Standalone) the clip plays at its own BPM. Inside a host,
   **Sync** (on by default) follows the host's tempo instead; switch it off to play the clip at its
   own BPM. The BPM goes out with the MIDI file. The factory clips come with the tempo they were written at.
@@ -305,8 +325,8 @@ page stays in full screen for when you return.
   that menu item yourself, also for the Standalone.
 - The piano roll: an overview of the whole clip across the top (drag the window to move along,
   its edges to zoom, double-click it to see all of the clip again, click the arrows to step a bar),
-  a ruler with the bars and, where they have room, the beats (2.3 is the third beat of bar 2), a
-  keyboard beside the rows that plays the key you click, a scroll bar for the keys, and a velocity
+  a ruler with the bars and, where they have room, the beats (2.3 is the third beat of bar 2), the
+  clip's markers under it, a keyboard beside the rows that plays the key you click, a scroll bar for the keys, and a velocity
   lane under a splitter you can drag. The keyboard is Zederia's own, the one under the dock, on its
   side (the piano roll on the page has it too, in small): ivory and ebony keys, the octaves' names on
   the C keys, and the key you click or a note the clip plays goes down, as a key you play does there.
@@ -338,7 +358,7 @@ page stays in full screen for when you return.
   ones when there are any).
 - **The middle mouse button** (the wheel, pressed) takes hold of the view, as in FL Studio: the pointer
   turns into a hand, and a drag moves the bars and the keys with it, both ways at once. It works over
-  the rows, the ruler and the velocity lane and never changes a note. Shift with the right button does
+  the rows, the ruler, the markers and the velocity lane and never changes anything. Shift with the right button does
   the same. Over the piano keys a middle-button drag up or down makes the keys taller or shorter
   around the one you pressed. The view goes up to three bars past the clip's end, to write on there; a
   double-click on the overview brings the whole clip back.
@@ -458,6 +478,8 @@ same on another computer.
 | Alt (on its own) | Play the clip player's clip from the playhead, or stop it, on the PLAY page |
 | Space while the clip plays | Stop the clip; the host does not get it, so its transport does not start |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
+| Ctrl+T, Ctrl+Left and Ctrl+Right in the clip player's piano roll (Standalone) | Add a marker at the playhead; the playhead to the marker before or after it |
+| F2 or Enter on a chosen marker (Standalone) | Type its text |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y in the clip player's piano roll | Undo, redo; inside a host too, from a click in the piano roll (Zederia's undo, not the host's) |
 | Ctrl+C in FL Studio's piano roll, then Ctrl+V in the clip player's | Paste FL Studio's notes at the playhead (with Zederia's window open) |
 | Middle mouse button and drag in the clip player's piano roll | Move the view; over the piano keys, make them taller or shorter |
@@ -1006,6 +1028,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Full screen | Shows the clip player over the whole window, with a large piano roll; this button or Esc comes back. |
 | Clip Slot | Which of the eight clips plays. |
 | Piano roll | Click adds a note; drag to move, the right edge for length, the lower strip for velocity. Right-click removes; Ctrl+drag selects. |
+| Add marker | Adds a marker at the playhead (Ctrl+T): a numbered tag for a place in the clip. Double-click a tag to type its name. |
 | Import MIDI | Put a clip from the factory or your Clips folder, or any Standard MIDI File, into this clip slot (or drop a file on the page). |
 | Export MIDI | Save this clip as a Standard MIDI File. |
 | Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
