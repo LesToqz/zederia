@@ -6,6 +6,7 @@
 // rendering is in software unless the preferences allow the graphics card.
 #pragma once
 
+#include "AgentLink.h"
 #include "PluginProcessor.h"
 #include "ui/Dock.h"
 #include "ui/HostKeys.h"
@@ -17,6 +18,7 @@
 
 class ZederiaEditor final : public juce::AudioProcessorEditor,
                             public juce::DragAndDropContainer,
+                            public AgentLink::Window,
                             private juce::Timer,
                             private juce::ChangeListener {
 public:
@@ -58,6 +60,11 @@ public:
     bool revealParam(int index);
     void setScalePercent(int percent);
     float scale() const { return static_cast<float>(getWidth()) / static_cast<float>(zui::kBaseWidth); }
+
+    // What agents see and show in the clip player (AgentLink.h).
+    void describeClipPlayer(nlohmann::json& state) override;
+    bool showClipPlayer(const nlohmann::json& view, std::string& error) override;
+    juce::Component* component() override { return this; }
 
     // --- Overlays ---------------------------------------------------------------------------------
     void showPalette();

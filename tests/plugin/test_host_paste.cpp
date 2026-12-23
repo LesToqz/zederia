@@ -25,7 +25,7 @@ const std::vector<std::uint8_t> kMidi = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0
 
 } // namespace
 
-TEST_CASE("clipboard: a copied clip is text, a Standard MIDI File and a file at once, until the next copy", "[editor][host][clip]") {
+TEST_CASE("clipboard: a copied clip is text, a Standard MIDI File and a file at once, until the next copy", "[editor][host][clip][clipboard]") {
     const juce::File file = midiFile("Steps.mid", kMidi);
     const std::uint32_t sequence = zui::copyClipToClipboard("zederia clip text", kMidi, file);
     REQUIRE(sequence != 0);

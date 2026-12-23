@@ -326,6 +326,9 @@ public:
     bool hasVisibleLabel() const override { return showLabel || labelledBy.isNotEmpty(); }
     bool showLabel = true;
     std::vector<juce::String> names; // display names; empty: from the parameter
+    // Whether a choice holds something (a clip slot with notes), when that is worth telling: 0 for
+    // nothing, 1 for a mark under its name, 2 for one in the lamp's colour (its clip plays).
+    std::function<int(int index)> markOf;
 
 protected:
     juce::AccessibilityRole role() const override { return juce::AccessibilityRole::comboBox; }
@@ -342,7 +345,8 @@ enum class Glyph {
     History, Gear, Link, Trash, Help, Check,
     Expand, Collapse, Export, // full screen in and out; a file going out to another program
     Pause,
-    Update, // a newer version to download
+    Update,  // a newer version to download
+    Refresh, // looks for one
     // Drawing shapes (the workshop's tools): the silhouette each draws.
     ShapeLine, ShapeFlat, ShapeRampUp, ShapeRampDown, ShapeSine, ShapeCurve
 };

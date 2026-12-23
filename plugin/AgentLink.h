@@ -21,11 +21,27 @@
 #include <vector>
 
 class ZederiaProcessor;
+namespace juce {
+class Component;
+}
 
 class AgentLink {
 public:
     explicit AgentLink(ZederiaProcessor& processor);
     ~AgentLink();
+
+    // The open window, for what agents see and show in its clip player (message thread). The editor is one,
+    // from when it opens until it closes.
+    class Window {
+    public:
+        virtual ~Window() = default;
+        // Adds the page that shows and the piano roll's view, playhead and selection to `state`.
+        virtual void describeClipPlayer(nlohmann::json& state) = 0;
+        // Shows the clip player on the PLAY page with `view`; false, with what is wrong, when it cannot.
+        virtual bool showClipPlayer(const nlohmann::json& view, std::string& error) = 0;
+        virtual juce::Component* component() = 0;
+    };
+    void setWindow(Window* window) { window_ = window; }
 
     // Message thread.
     bool setEnabled(bool on, std::string& error);
@@ -62,12 +78,14 @@ private:
         bool done = false, abandoned = false;
     };
     std::string run(const nlohmann::json& request);
+    nlohmann::json clipPlayerState() const;
     void note(const std::string& client, const std::string& action, bool edit);
     void noteElsewhere(const std::string& client, const std::string& action, juce::Time when);
     Client& seen(const std::string& client, juce::Time when); // with infoMutex_ held
     void touched();
 
     ZederiaProcessor& p_;
+    Window* window_ = nullptr;
     zed::link::PipeServer server_;
     zed::link::Discovery discovery_;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

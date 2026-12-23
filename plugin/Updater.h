@@ -1,7 +1,8 @@
-// In-app updates without a server of our own. Once a day a background thread asks GitHub for the
-// newest release of Zederia; while that is newer than the running version, the top bar shows an
-// icon (ui/Shell.h). From its popup the installer is downloaded into %LOCALAPPDATA%\Zederia\updates,
-// checked against the size and SHA-256 GitHub gives for it, and started once the person says so.
+// In-app updates without a server of our own. Once a day, and whenever the person clicks the icon in
+// the top bar (ui/Shell.h), a background thread asks GitHub for the newest release of Zederia. While
+// that is newer than the running version, the icon offers it: from its popup the installer is
+// downloaded into %LOCALAPPDATA%\Zederia\updates, checked against the size and SHA-256 GitHub gives
+// for it, and started once the person says so.
 //
 // One Updater per process, shared by every instance in it, with one thread. Tests and tools make the
 // processor themselves and get none (ZederiaProcessor's constructor), so they never use the network;
@@ -31,6 +32,7 @@ public:
         juce::String sha256;   // 64 hexadecimal digits, lower case
     };
     struct Answer {
+        bool reached = false;               // there was an answer at all
         bool understood = false;            // it describes a release; false for errors and broken JSON
         std::optional<Installer> installer; // set when that release is newer and can be downloaded and checked
     };
@@ -76,6 +78,9 @@ public:
     // --- For the interface (message thread) -------------------------------------------------------------
     enum class Step {
         Offer,       // nothing under way
+        Checking,    // checkNow(): GitHub is being asked
+        UpToDate,    // checkNow() found nothing newer
+        CheckFailed, // checkNow() got no answer: `problem` says why
         Downloading, // `done` of `size` bytes are here; while `size` is 0, GitHub is being asked
         Ready,       // downloaded and checked: startInstaller() may run it. `problem` when it was closed too early
         Starting,    // checked once more
@@ -90,7 +95,8 @@ public:
         juce::String problem;
         bool operator==(const Status&) const = default;
     };
-    void checkIfDue();            // looks for a newer release, when that is on and a day has passed
+    void checkIfDue();            // looks for a newer release, when that is on and a day has passed; says nothing
+    void checkNow();              // looks for one because the person asks, whatever the preference; says how it went
     juce::String offered() const; // the newer version to offer, or nothing
     Status status() const;
     void download();              // always the newest release, also when a newer one came out meanwhile
@@ -109,6 +115,7 @@ private:
     // On the thread.
     void work();
     void runCheck(const Stop& stop);
+    void runCheckNow(const Stop& stop);
     void runDownload(const Stop& stop);
     void runInstaller(void* window, const Stop& stop);
     Answer askGitHub(const Stop& stop);

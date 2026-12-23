@@ -827,11 +827,11 @@ std::string ZederiaProcessor::importClip(int slot, std::span<const std::uint8_t>
     return {};
 }
 
-std::vector<std::uint8_t> ZederiaProcessor::exportClip(int slot) {
+std::vector<std::uint8_t> ZederiaProcessor::exportClip(int slot, bool markers) {
     const juce::ScopedLock lock(documentLock_);
     if (slot < 0 || slot >= zed::kNumClips)
         return {};
-    return zed::midi::clipToFile(document_.clips[static_cast<std::size_t>(slot)]);
+    return zed::midi::clipToFile(document_.clips[static_cast<std::size_t>(slot)], 960, markers);
 }
 
 zed::Clip ZederiaProcessor::clip(int slot) const {

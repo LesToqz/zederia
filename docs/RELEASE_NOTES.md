@@ -1,27 +1,35 @@
-# Zederia 1.1.1 release notes
+# Zederia 1.1.2 release notes
 
 Zederia, a wavetable synthesizer for Windows (VST3, CLAP and a Standalone application) with a
 local bridge for AI agents. Please report what does not work.
 
-## Changes since 1.1.0
+## Changes since 1.1.1
 
-- **Updates from inside Zederia.** When there is a newer version, an update icon shows in the top
-  bar, beside the menu. Click it for the new version, **What's new** (the release's page on GitHub)
-  and **Update now**: Zederia downloads the installer, shows the progress and checks the file. Then
-  save your project and click **Start installer**. Windows asks for administrator rights, as for
-  every installer; once the installer is open, close your DAW and go on in the installer. Nothing
-  is downloaded or installed until you say so.
-- **Coming from 1.1.0 or older: install 1.1.1 by hand, once.** Those versions do not look for
-  updates and never show the icon. Run `ZederiaSetup-1.1.1.exe` over the old version; from then on
-  Zederia offers each new version itself.
-- **Only the published installer runs.** The download comes from this project's GitHub releases,
-  over HTTPS, and its size and SHA-256 must be the ones GitHub gives for the release. Any other
-  file is deleted and not run, and the file is checked once more right before it starts.
-- **One question a day, with a switch.** To learn of a new version, Zederia asks GitHub
-  (`api.github.com`) at most once a day, when its window opens. The question holds nothing about
-  you or your sounds; as every website does, GitHub sees your internet address. **Updates** in the
-  preferences switches it off. Without an internet connection, or when GitHub does not answer,
-  nothing shows and Zederia works as before.
+- **An icon that looks for updates.** The icon beside the menu is always there now. Click it and
+  Zederia asks GitHub at once: it says that you are up to date, with the version you have, or lights
+  up and offers the newer version with **Update now**, as before. The daily look goes on by itself;
+  **Updates** in the preferences switches only that one off.
+- **A new look for the clip player.** Notes are solid keys, brighter when louder, on rows that follow
+  the keyboard's pattern, and the corner says the note and the place under the pointer. The controls
+  stand in named groups (Slot, Play, Notes, Clip, Host), and a mark under a slot's number shows that
+  it holds a clip.
+- **Vertical zoom and the middle mouse button, as in FL Studio.** The small key above the piano
+  roll's scroll bar makes the keys and rows taller or shorter; a double-click fits the clip's notes.
+  The middle mouse button takes hold of the view and moves it both ways at once.
+- **Markers.** Click in the strip under the ruler to name a place in the clip: 1, 2, "main song",
+  "break". Drag them, double-click to type, right-click for more. They are saved with the clip, and
+  Export and Import MIDI keep them.
+- **Notes from FL Studio's piano roll.** Press Ctrl+C there and Ctrl+V in the clip player. FL gives
+  all notes of the channel, also when only some are selected, and its menu shows for a moment while
+  Zederia fetches them. MIDI on the clipboard from other programs works too.
+- **Agents see the clip player as you do.** Two new tools, `edit_markers` and `clip_player`: agents
+  add and rename markers, know which notes you selected, show you a place and paste what you copied.
+  Only you start the clip.
+- **Fixed**: a click on the first pixel of a row added the note a semitone too high; dragging a
+  velocity put its handle a few pixels away from the pointer; Loop and the chosen slot looked
+  switched off.
+- **Coming from 1.1.0 or older: install 1.1.2 by hand, once.** Those versions do not look for
+  updates. 1.1.1 offers 1.1.2 itself, within a day: click the icon when it shows.
 
 ## What is in it
 
@@ -34,7 +42,7 @@ local bridge for AI agents. Please report what does not work.
   clips, 12 effect racks and 8 single-effect presets. Every preset passed the content check:
   it loads, plays its audition phrase without clipping or silence, and stays within the CPU
   budget.
-- Agent tools: `zederia-mcp` (26 tools over the Model Context Protocol, revisions 2026-07-28,
+- Agent tools: `zederia-mcp` (28 tools over the Model Context Protocol, revisions 2026-07-28,
   2025-11-25 and 2025-06-18, on standard input and output or loopback HTTP) and `zederia-cli`.
   See [AGENT_GUIDE.md](AGENT_GUIDE.md).
 
@@ -45,13 +53,13 @@ or the Standalone. About 90 MB of disk space.
 
 ## Installing
 
-1. Download `ZederiaSetup-1.1.1.exe`. A browser may say that it is not commonly downloaded:
+1. Download `ZederiaSetup-1.1.2.exe`. A browser may say that it is not commonly downloaded:
    choose to keep it.
 2. Run it. **The installer is not code-signed** (signing needs a certificate that has not been
    bought for this release), so Windows Defender SmartScreen may stop it first with a blue
    window, **"Windows protected your PC"**: "Microsoft Defender SmartScreen prevented an
    unrecognized app from starting. Running this app might put your PC at risk." To continue,
-   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.1.exe`) and
+   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.2.exe`) and
    **Publisher: Unknown publisher**. Click **Run anyway**.
 3. Windows then asks for administrator rights ("Do you want to allow this app from an unknown
    publisher to make changes to your device?"). Click **Yes**. This is the only time the
@@ -60,7 +68,7 @@ or the Standalone. About 90 MB of disk space.
    Standalone, agent tools; the factory content is always installed), and Install.
 
 Before running an unsigned installer, check that it is the file that was published: in
-PowerShell, `Get-FileHash .\ZederiaSetup-1.1.1.exe -Algorithm SHA256` must print the
+PowerShell, `Get-FileHash .\ZederiaSetup-1.1.2.exe -Algorithm SHA256` must print the
 SHA-256 value published beside the download. If **Smart App Control** is on (Windows 11), it
 blocks unsigned installers with no Run anyway button; the installer cannot be run while it is
 on.
@@ -82,8 +90,8 @@ the plug-in database under its own name.
 
 ## Upgrading and uninstalling
 
-- **Upgrading**: from 1.1.1 on, click the update icon in Zederia's top bar when it shows. From
-  1.1.0 or older, or without the icon, run the new installer over the old version yourself. Either
+- **Upgrading**: from 1.1.1 on, click the update icon in Zederia's top bar when it lights up. From
+  1.1.0 or older run the new installer over the old version yourself. Either
   way it removes the files the earlier version installed (plug-ins, programs, factory content)
   before installing, so no stale files stay, and keeps your own files.
 - **Uninstalling**: **Settings > Apps > Installed apps > Zederia > Uninstall** (or Apps &
@@ -106,11 +114,15 @@ the plug-in database under its own name.
   rendering it) and the Standalone (loading, playing, the factory library, the agent link).
   The CLAP plug-in passed its validator; in a host it was only opened for the update check of
   1.1.1 (next point), without playing it. No other host was tried.
-- The update from inside Zederia was tried with a test build of 1.1.1 that called itself 1.0.9, in
-  the Standalone and, as the CLAP plug-in, in FL Studio 2026 (26.1.1): it found 1.1.0, downloaded
-  and checked it, and opened its installer, which was then closed. When GitHub could not be reached,
-  no icon showed and Zederia worked as always. Not tried yet: an update installed to the end, and
-  one from the VST3 plug-in.
+- The update from inside Zederia was tried with test builds that called themselves older, in the
+  Standalone and, as the CLAP plug-in, in FL Studio 2026 (26.1.1): they found the newest release,
+  downloaded and checked it, and opened its installer, which was then closed. 1.1.2 is the first
+  version that 1.1.1 offers, so an update installed to the end, and one from the VST3 plug-in, have
+  not been tried yet.
+- New in 1.1.2 and not yet tried in FL Studio with the installed plug-in: pasting notes from its piano
+  roll, the markers' right-click menu and typing a marker's name, and the icon that looks for updates.
+  The automated tests cover them, the first one with a stand-in for FL Studio, and the markers and the
+  icon were used in the Standalone.
 - The clip player's full screen, its transport and playhead, the copy buttons and the note
   shortcuts came with 1.1.0, checked by the automated tests and offscreen pictures of the window.
   In FL Studio 2026 (26.1.1) with the installed VST3, Copy to DAW and Copy clip with Ctrl+V put the
@@ -144,5 +156,5 @@ JUCE extensions, nlohmann/json, cpp-httplib, and the Inno Setup setup program) a
 their licences in `NOTICE.txt`.
 
 The complete corresponding source code of this release is the Zederia source tree at the tag
-`v1.1.1`. Whoever passes this installer on must also offer that source, as the licence's
+`v1.1.2`. Whoever passes this installer on must also offer that source, as the licence's
 section 6 requires.

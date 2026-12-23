@@ -1,7 +1,8 @@
 // A stand-in for FL Studio around a plug-in, for the tests (Windows): windows of FL Studio's classes
 // and titles, kept off the screen (its main window, the piano roll with the scroll bars that frame its
 // note grid, the playlist and a plug-in's window frame), the piano roll registered as an OLE drop target
-// as FL registers its own, with a target that records what a drop brings.
+// as FL registers its own, with a target that records what a drop brings, and the piano roll's menu with
+// File > Copy to MIDI clipboard, as FL Studio 2026's behaves (measured there: sizes, keys, places).
 #pragma once
 
 #ifdef _WIN32
@@ -17,6 +18,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <cstring>
+#include <utility>
 #include <vector>
 
 namespace ztest {
@@ -104,9 +107,19 @@ public:
             c.lpszClassName = name;
             RegisterClassExW(&c); // already there from an earlier stand-in: fine
         }
+        for (const wchar_t* name : {L"TNewCaption", L"TQuickPopupMenuWindow"}) {
+            WNDCLASSEXW c{};
+            c.cbSize = sizeof c;
+            c.lpfnWndProc = menuProc;
+            c.hInstance = GetModuleHandleW(nullptr);
+            c.lpszClassName = name;
+            RegisterClassExW(&c);
+        }
+        current() = this;
         main = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TFruityLoopsMainForm", L"FL Studio 2026", WS_POPUP, -6000, -6000, 1000,
                                700, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         roll = child(main, L"TEventEditForm", L"Piano roll -", 0, 0, 920, 640);
+        caption = child(roll, L"TNewCaption", L"Piano roll -", 6, 0, 900, 24);
         scroller = child(roll, L"TQuickScroller", L"", 72, 24, 800, 20);
         rows = child(roll, L"TNumBar", L"", 880, 44, 20, 420);
         lane = child(roll, L"TNumBar", L"", 880, 500, 20, 100);
@@ -116,6 +129,8 @@ public:
         registered_ = SUCCEEDED(RegisterDragDrop(roll, &target));
     }
     ~FakeFlStudio() {
+        closeMenus();
+        current() = nullptr;
         if (registered_)
             RevokeDragDrop(roll);
         DestroyWindow(main);
@@ -132,7 +147,15 @@ public:
         return r;
     }
 
-    HWND main = nullptr, roll = nullptr, scroller = nullptr, rows = nullptr, lane = nullptr, playlist = nullptr, pluginForm = nullptr;
+    // The piano roll's menu: the MIDI data its copy puts on the clipboard, how tall its File menu is, the
+    // keys pressed in it, how often it opened and which item of the File menu was chosen (6: the copy).
+    std::vector<std::uint8_t> midi;
+    int fileMenuHeight = 222;
+    std::vector<int> menuKeys;
+    int menuOpened = 0, chosen = -1;
+    int openMenus() const { return (menu_ != nullptr ? 1 : 0) + (fileMenu_ != nullptr ? 1 : 0); }
+
+    HWND main = nullptr, roll = nullptr, caption = nullptr, scroller = nullptr, rows = nullptr, lane = nullptr, playlist = nullptr, pluginForm = nullptr;
     RecordingDropTarget target;
 
     // The F7 presses posted to a window and waiting in this thread's queue, taken out of it.
@@ -146,6 +169,64 @@ public:
     }
 
 private:
+    static FakeFlStudio*& current() {
+        static FakeFlStudio* fl = nullptr;
+        return fl;
+    }
+    static HWND menu(int x, int height) {
+        const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"TQuickPopupMenuWindow", L"", WS_POPUP, x, -5900, 275, height, nullptr,
+                                       nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(w, SW_SHOWNA);
+        return w;
+    }
+    void closeMenus() {
+        for (HWND* w : {&fileMenu_, &menu_})
+            if (*w != nullptr)
+                DestroyWindow(std::exchange(*w, nullptr));
+    }
+    static LRESULT CALLBACK menuProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+        if (auto* fl = current(); fl != nullptr) {
+            if (message == WM_LBUTTONUP && window == fl->caption && fl->menu_ == nullptr && LOWORD(l) < 24) {
+                ++fl->menuOpened;
+                fl->item_ = -1;
+                fl->menu_ = menu(-5900, 440);
+                return 0;
+            }
+            if (message == WM_KEYDOWN && (window == fl->menu_ || window == fl->fileMenu_)) {
+                fl->menuKey(static_cast<int>(w));
+                return 0;
+            }
+        }
+        return DefWindowProcW(window, message, w, l);
+    }
+    void menuKey(int key) {
+        menuKeys.push_back(key);
+        const int items = fileMenu_ != nullptr ? 8 : 16;
+        if (key == VK_DOWN)
+            item_ = (item_ + 1) % items;
+        else if (key == VK_UP)
+            item_ = (item_ + items - 1) % items;
+        else if (key == VK_RIGHT && fileMenu_ == nullptr && item_ == 0) {
+            fileMenu_ = menu(-5600, fileMenuHeight);
+            item_ = 0;
+        } else if (key == VK_ESCAPE) {
+            DestroyWindow(std::exchange(fileMenu_ != nullptr ? fileMenu_ : menu_, nullptr));
+        } else if (key == VK_RETURN && fileMenu_ != nullptr) {
+            chosen = item_;
+            closeMenus();
+            if (chosen == 6 && !midi.empty() && OpenClipboard(nullptr) != 0) {
+                EmptyClipboard();
+                HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, midi.size());
+                std::memcpy(GlobalLock(memory), midi.data(), midi.size());
+                GlobalUnlock(memory);
+                SetClipboardData(RegisterClipboardFormatW(L"Standard MIDI File"), memory);
+                CloseClipboard();
+            }
+        }
+    }
+    HWND menu_ = nullptr, fileMenu_ = nullptr;
+    int item_ = -1;
+
     static HWND child(HWND parent, const wchar_t* cls, const wchar_t* title, int x, int y, int w, int h) {
         return CreateWindowExW(0, cls, title, WS_CHILD | WS_VISIBLE, x, y, w, h, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     }

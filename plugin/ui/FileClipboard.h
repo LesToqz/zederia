@@ -24,8 +24,11 @@ std::uint32_t clipboardSequence();
 // then the full paths). Empty where the system has no such format.
 std::vector<std::uint8_t> fileListBytes(const juce::StringArray& paths);
 
-// What the clipboard holds as copied files, and as a Standard MIDI File (for the tests).
-juce::StringArray filesOnClipboard();
+// What the clipboard holds as a Standard MIDI File, from any program: FL Studio's piano roll puts its notes
+// there (File > Copy to MIDI clipboard), and so do Zederia's own copies. Whether there is one, without
+// reading it; and as copied files (for the tests).
 std::vector<std::uint8_t> midiOnClipboard();
+bool midiWaiting();
+juce::StringArray filesOnClipboard();
 
 } // namespace zui

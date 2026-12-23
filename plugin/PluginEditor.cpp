@@ -123,6 +123,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
     prefs_->onLayout = [this] { applyLayout(); };
     history_->onClose = [this] { history_->setVisible(false); };
     update_->onClose = [this] { update_->setVisible(false); };
+    update_->onShown = [this](bool open) { topBar_->setUpdateOpen(open); };
 
     ctx_.openParamMenu = [this](ParamWidget& w) { openParamMenu(w); };
     ctx_.hoverParam = [this](ParamWidget* w) {
@@ -151,6 +152,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
         c->setFixedAspectRatio(static_cast<double>(kBaseWidth) / kBaseHeight);
     applyLayout();
     loadUiState(); // sets the page and the size
+    processor_.agentLink().setWindow(this);
     ctx_.refresh();
     startTimerHz(ctx_.prefs.frameCap);
     // The preset folders are read in the background while the window opens: the LIBRARY page, the
@@ -162,6 +164,7 @@ ZederiaEditor::ZederiaEditor(ZederiaProcessor& processor)
 }
 
 ZederiaEditor::~ZederiaEditor() {
+    processor_.agentLink().setWindow(nullptr);
     stopTimer();
     saveUiState();
     processor_.session().removeChangeListener(this);
@@ -412,6 +415,22 @@ void ZederiaEditor::showPage(int id) {
     saveUiState();
 }
 
+void ZederiaEditor::describeClipPlayer(nlohmann::json& state) {
+    state["page"] = current_ < pageNames().size() ? pageNames()[current_].toLowerCase().toStdString() : std::string("kit");
+    if (pageMade(Play)) // not opened yet: there is no view to tell of
+        if (const auto* play = dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()))
+            play->describeView(state);
+}
+
+bool ZederiaEditor::showClipPlayer(const nlohmann::json& view, std::string& error) {
+    if (!PlayPage::canShow(view, error))
+        return false;
+    showPage(Play); // first: a page's layout is for the page that shows
+    if (auto* play = dynamic_cast<PlayPage*>(&page(Play)))
+        play->showView(view);
+    return true;
+}
+
 bool ZederiaEditor::revealModule(const juce::String& module) {
     // The modulators and macros live in the dock, on every page.
     if (module.startsWith("env") || module.startsWith("lfo") || module.startsWith("flux") || module.startsWith("macro")) {
@@ -505,11 +524,11 @@ void ZederiaEditor::toggleUpdate() {
     const bool show = !update_->isVisible();
     const bool keyboard = topBar_->update.hasKeyboardFocus(false);
     closeOverlays();
-    update_->setVisible(show);
     if (show) {
+        update_->open();
         update_->toFront(false); // the keyboard stays where it is, but for someone who opened it with the keyboard
         if (keyboard && isShowing())
-            update_->action.grabKeyboardFocus();
+            (update_->action.isEnabled() ? update_->action : update_->news).grabKeyboardFocus();
     }
 }
 
@@ -1016,6 +1035,7 @@ void ZederiaEditor::altTapped() {
 }
 
 bool ZederiaEditor::hostClipboardKey(char key, void* focus) {
+    PlayPage::hostCopied(key, focus);
     auto* play = pageMade(Play) ? dynamic_cast<PlayPage*>(pages_[static_cast<std::size_t>(Play)].get()) : nullptr;
     return play != nullptr && play->hostClipboardKey(key, focus);
 }

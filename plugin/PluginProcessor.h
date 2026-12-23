@@ -139,7 +139,8 @@ public:
     // --- Clips (message thread) ---
     // Reads a Standard MIDI File into clip slot 0..7. Returns "" or what went wrong.
     std::string importClip(int slot, std::span<const std::uint8_t> midiFile);
-    std::vector<std::uint8_t> exportClip(int slot);
+    // The slot's clip as a Standard MIDI File, with its markers as marker events unless told not to.
+    std::vector<std::uint8_t> exportClip(int slot, bool markers = true);
     zed::Clip clip(int slot) const;
 
     // --- MIDI learn (message thread) ---

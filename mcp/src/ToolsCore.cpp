@@ -3,6 +3,7 @@
 #include "zederia/Version.h"
 #include "zederia/params/Registry.h"
 #include "zederia/params/ValueText.h"
+#include "zederia/patch/ClipMarkers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -88,7 +89,26 @@ J clipToJson(const zed::Clip& c) {
     for (const auto& n : c.notes)
         notes.push_back({{"start", n.start}, {"length", n.length}, {"key", n.key}, {"note", zed::noteName(n.key)}, {"velocity", n.velocity}});
     return {{"name", c.name}, {"bars", c.bars}, {"beats_per_bar", c.beatsPerBar}, {"tempo", c.tempo}, {"key", c.key}, {"root", c.root},
-            {"notes", notes}};
+            {"notes", notes}, {"markers", markersToJson(c)}};
+}
+
+J markersToJson(const zed::Clip& c) {
+    J markers = J::array();
+    const int bar = std::max(1, c.beatsPerBar) * 4;
+    for (const auto& m : c.markers) {
+        const auto sixteenths = static_cast<long long>(std::floor(m.beat * 4.0 + 1.0e-6));
+        markers.push_back({{"beat", m.beat},
+                           {"place", std::to_string(sixteenths / bar + 1) + "." + std::to_string(sixteenths % bar / 4 + 1) + "." + std::to_string(sixteenths % 4 + 1)},
+                           {"text", m.text}});
+    }
+    return markers;
+}
+
+double markerPlaceArg(const J& o, int beatsPerBar, const std::string& path) {
+    if (o.contains("beat") == o.contains("bar"))
+        fail(path, o.contains("beat") ? "the marker has both a beat and a bar" : "the marker has no place",
+             "give \"beat\" (in beats from the clip's start, 0 is the start) or \"bar\" (the start of that bar, from 1)");
+    return o.contains("beat") ? argNumber(o, "beat", 0.0) : static_cast<double>((argInt(o, "bar", 1) - 1) * std::max(1, beatsPerBar));
 }
 
 zed::Clip clipFromArgs(const J& a) {
@@ -112,6 +132,10 @@ zed::Clip clipFromArgs(const J& a) {
         c.notes.push_back(cn);
     }
     std::stable_sort(c.notes.begin(), c.notes.end(), [](const zed::ClipNote& x, const zed::ClipNote& y) { return x.start < y.start; });
+    const J markers = a.value("markers", J::array());
+    for (std::size_t i = 0; i < markers.size(); ++i)
+        c.markers.push_back({markerPlaceArg(markers[i], c.beatsPerBar, "/markers/" + std::to_string(i)), argString(markers[i], "text", "")});
+    zed::tidyMarkers(c); // in order, and those without a text numbered
     return c;
 }
 
@@ -126,7 +150,7 @@ std::vector<ToolDef> buildTools(Bridge& bridge) {
         "apply_patch",     "set_params",     "set_modulation", "set_shape",    "history",        "create_wavetable",
         "edit_wavetable",  "list_wavetables", "list_presets", "load_preset",   "save_preset",    "tag_presets",
         "render_audio",    "analyze_audio",  "compare_audio", "audition",      "theory",         "write_clip",
-        "get_clip",        "export_pack"};
+        "get_clip",        "edit_markers",   "clip_player",   "export_pack"};
     std::vector<ToolDef> sorted;
     for (const auto& name : order)
         for (auto& t : all)
@@ -369,7 +393,7 @@ void addCoreTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                              {"live_targets", live},
                              {"folders", {{"user", utf8(bridge.userDir())}, {"factory", bridge.library().factoryDir()}, {"renders", utf8(bridge.userDir() / "Renders")}}},
                              {"limits", {{"render_seconds", kMaxRenderSeconds}, {"tail_seconds", kMaxTailSeconds}, {"sessions", kMaxSessions},
-                                         {"pack_files", kMaxPackFiles}, {"clip_notes", 2048}, {"request_bytes", kMaxRequestBytes}}}};
+                                         {"pack_files", kMaxPackFiles}, {"clip_notes", 2048}, {"clip_markers", zed::kMaxClipMarkers}, {"request_bytes", kMaxRequestBytes}}}};
                          out.summary = "zederia-mcp " + std::string(zed::kVersion) + ": " + std::to_string(sessions) + " session(s), " +
                                        std::to_string(live.size()) + " live instance(s).";
                          return out;
@@ -501,7 +525,7 @@ void addCoreTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                                  {"fx", "{a: [...], b: [...], master: [...]} lists of effects {type, on, mix, <parameters by name>}"},
                                  {"macros", "list of {name, value}"},
                                  {"lfoN.shape, envN.multi, oscN.warp_a.curve", "drawn shapes; use set_shape"},
-                                 {"clip.clips", "the clip player's eight clips; use write_clip"}};
+                                 {"clip.clips", "the clip player's eight clips, with their notes and markers; use write_clip, and edit_markers for the markers alone"}};
                              out.structured["note"] = "Pass module or search to list parameters.";
                              out.summary = std::to_string(modules.size()) + " modules, " + std::to_string(sources.size()) + " modulation sources, " +
                                            std::to_string(effects.size()) + " effects. Pass module or search for parameters.";

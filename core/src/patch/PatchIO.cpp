@@ -1,4 +1,5 @@
 #include "zederia/patch/PatchIO.h"
+#include "zederia/patch/ClipMarkers.h"
 
 #include "zederia/util/Compress.h"
 #include "zederia/util/Image.h"
@@ -606,12 +607,13 @@ void readChordNotes(const J& v, const std::string& path, std::vector<int>& out, 
 
 // The clip slots: [ { "name": "...", "bars": 2, "min_bars": 2, "beats_per_bar": 4, "tempo": 120,
 // "key": "A minor", "root": 57, "notes": [ { "start": 0, "length": 0.5, "key": 57, "velocity": 0.8 },
-// ... ] }, ... ]. Times are in quarter notes; "min_bars" (optional) is the length set for the clip.
+// ... ], "markers": [ { "beat": 0, "text": "Verse" }, ... ] }, ... ]. Times are in quarter notes;
+// "min_bars" (optional) is the length set for the clip, and a marker without a text gets a number.
 void readClips(const J& v, const std::string& path, std::array<Clip, kNumClips>& out, Reporter& r) {
     if (!requireArray(v, path, "\"clips\"", kNumClips, r))
         return;
-    static const std::vector<std::string> clipKeys = {"name", "bars", "min_bars", "beats_per_bar", "tempo", "key", "root", "notes"};
-    static const std::vector<std::string> noteKeys = {"start", "length", "key", "velocity"};
+    static const std::vector<std::string> clipKeys = {"name", "bars", "min_bars", "beats_per_bar", "tempo", "key", "root", "notes", "markers"};
+    static const std::vector<std::string> noteKeys = {"start", "length", "key", "velocity"}, markerKeys = {"beat", "text"};
     std::array<Clip, kNumClips> clips;
     for (std::size_t i = 0; i < v.size() && i < static_cast<std::size_t>(kNumClips); ++i) {
         const std::string clipPath = path + "/" + std::to_string(i);
@@ -652,10 +654,27 @@ void readClips(const J& v, const std::string& path, std::array<Clip, kNumClips>&
                     }
                     clip.notes.push_back(note);
                 }
+            } else if (key == "markers") {
+                if (!requireArray(child, childPath, "\"markers\"", kMaxClipMarkers, r))
+                    continue;
+                for (std::size_t n = 0; n < child.size() && n < static_cast<std::size_t>(kMaxClipMarkers); ++n) {
+                    const std::string markerPath = childPath + "/" + std::to_string(n);
+                    if (!requireObject(child[n], markerPath, "A marker", r))
+                        continue;
+                    ClipMarker marker;
+                    for (const auto& [name, value] : child[n].items()) {
+                        const std::string valuePath = markerPath + "/" + escapeKey(name);
+                        if (name == "beat") readNumber(value, valuePath, "A marker's beat", 0.0, kMaxMarkerBeat, marker.beat, r);
+                        else if (name == "text") readString(value, valuePath, "A marker's text", kMaxMarkerText, marker.text, r);
+                        else r.unknownField(valuePath, name, closest(name, markerKeys));
+                    }
+                    clip.markers.push_back(std::move(marker));
+                }
             } else {
                 r.unknownField(childPath, key, closest(key, clipKeys));
             }
         }
+        tidyMarkers(clip);
     }
     out = std::move(clips);
 }
@@ -1396,6 +1415,12 @@ std::string savePatch(const Patch& patch, const SaveOptions& options) {
                 for (const ClipNote& n : clip.notes)
                     notes.push_back({{"start", n.start}, {"length", n.length}, {"key", n.key}, {"velocity", n.velocity}});
                 o["notes"] = std::move(notes);
+                if (full || !clip.markers.empty()) {
+                    J markers = J::array();
+                    for (const ClipMarker& m : clip.markers)
+                        markers.push_back({{"beat", m.beat}, {"text", m.text}});
+                    o["markers"] = std::move(markers);
+                }
             }
             clips.push_back(std::move(o));
         }

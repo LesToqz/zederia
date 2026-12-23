@@ -10,6 +10,7 @@ add_library(zederia_core STATIC
     src/params/ValueText.cpp
     src/patch/Patch.cpp
     src/patch/PatchIO.cpp
+    src/patch/ClipMarkers.cpp
     src/patch/Shape.cpp
     src/patch/History.cpp
     src/patch/Variation.cpp

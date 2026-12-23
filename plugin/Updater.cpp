@@ -42,6 +42,12 @@ std::string textOf(const J& object, const char* key) {
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+// Why nothing is known, to someone who asked.
+juce::String withoutAnswer(const Updater::Answer& answer) {
+    return answer.reached ? "GitHub could not say which version is the newest. Try again later."
+                          : "GitHub did not answer. Check the internet connection and try again.";
+}
+
 bool isFalse(const J& object, const char* key) {
     const auto it = object.find(key);
     return it != object.end() && it->is_boolean() && !it->get<bool>();
@@ -259,9 +265,17 @@ void Updater::checkIfDue() {
     post([this](const Stop& stop) { runCheck(stop); });
 }
 
+void Updater::checkNow() {
+    const Step step = status().step;
+    if (step == Step::Checking || step == Step::Downloading || step == Step::Starting || step == Step::Started || step == Step::Installed)
+        return;
+    setStatus({Step::Checking, {}, 0, 0, {}});
+    post([this](const Stop& stop) { runCheckNow(stop); });
+}
+
 juce::String Updater::offered() const {
     const Prefs& prefs = Prefs::get();
-    return prefs.updateCheck && isNewer(prefs.updateFound, setup_.version) ? prefs.updateFound : juce::String();
+    return isNewer(prefs.updateFound, setup_.version) ? prefs.updateFound : juce::String();
 }
 
 Updater::Status Updater::status() const {
@@ -270,7 +284,7 @@ Updater::Status Updater::status() const {
 }
 
 void Updater::download() {
-    if (const Step step = status().step; step == Step::Downloading || step == Step::Starting || step == Step::Started)
+    if (const Step step = status().step; step == Step::Checking || step == Step::Downloading || step == Step::Starting || step == Step::Started)
         return;
     setStatus({Step::Downloading, offered(), 0, 0, {}});
     downloadStop_ = post([this](const Stop& stop) { runDownload(stop); });
@@ -305,12 +319,17 @@ void Updater::handleAsyncUpdate() {
         const std::lock_guard<std::mutex> lock(mutex_);
         found.swap(found_);
     }
-    Prefs& prefs = Prefs::get();
-    if (!found || *found == prefs.updateFound)
+    if (!found)
         return;
-    prefs.loadUpdates();
-    prefs.updateFound = *found;
-    prefs.saveUpdates();
+    if (Prefs& prefs = Prefs::get(); *found != prefs.updateFound) {
+        prefs.loadUpdates();
+        prefs.updateFound = *found;
+        prefs.saveUpdates();
+    }
+    // Only now, so that "found" is never said before offered() has it.
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (status_.step == Step::Checking)
+        status_ = {found->isEmpty() ? Step::UpToDate : Step::Offer, {}, 0, 0, {}};
 }
 
 void Updater::setStatus(Status status) {
@@ -346,7 +365,7 @@ void Updater::work() {
         try {
             job.run(*job.stop);
         } catch (...) { // out of memory, say: never the host's problem
-            setStatus({Step::Failed, {}, 0, 0, "Something went wrong. Try again."});
+            setStatus({status().step == Step::Checking ? Step::CheckFailed : Step::Failed, {}, 0, 0, "Something went wrong. Try again."});
         }
         lock.lock();
         running_ = nullptr;
@@ -360,7 +379,8 @@ Updater::Answer Updater::askGitHub(const Stop& stop) {
         json.append(static_cast<const char*>(data), static_cast<std::size_t>(bytes));
         return json.size() <= kLargestAnswer;
     });
-    const Answer answer = reply.status == 200 && !stop ? readAnswer(json, setup_.version) : Answer();
+    Answer answer = reply.status == 200 && !stop ? readAnswer(json, setup_.version) : Answer();
+    answer.reached = reply.status != 0;
     if (answer.understood) { // an error leaves what is known as it is
         {
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -376,13 +396,18 @@ void Updater::runCheck(const Stop& stop) {
     askGitHub(stop);
 }
 
+void Updater::runCheckNow(const Stop& stop) {
+    if (const Answer answer = askGitHub(stop); !answer.understood) // otherwise handleAsyncUpdate() says what it found
+        setStatus({Step::CheckFailed, {}, 0, 0, withoutAnswer(answer)});
+}
+
 void Updater::runDownload(const Stop& stop) {
     const auto fail = [&](const juce::String& problem) {
         setStatus(stop ? Status() : Status{Step::Failed, {}, 0, 0, problem}); // cancelled: back to the offer
     };
     const Answer answer = askGitHub(stop);
     if (!answer.understood)
-        return fail("GitHub did not answer. Check the internet connection and try again.");
+        return fail(withoutAnswer(answer));
     if (!answer.installer)
         return fail("There is no newer version to download now.");
     const Installer& installer = *answer.installer;

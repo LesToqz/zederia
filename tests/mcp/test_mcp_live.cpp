@@ -96,6 +96,22 @@ TEST_CASE("live link: a running Standalone takes agent edits and undoes them", "
     const J render = rig.ok("render_audio", {{"target", target}, {"notes", {{{"note", 57}, {"start", 0}, {"length", 0.5}}}}});
     CHECK(render["analysis"]["pitch"]["note"] == "A3");
     rig.ok("audition", {{"target", target}, {"notes", {{{"note", 57}, {"start", 0}, {"length", 0.2}, {"velocity", 30}}}}});
+    // The clip player in the real window: a clip with markers, one renamed, and the window opened at its place.
+    rig.ok("write_clip", {{"target", target}, {"slot", 1}, {"activate", true}, {"name", "song"}, {"bars", 8}, {"tempo", 120},
+                          {"notes", {{{"start", 0}, {"length", 1}, {"key", 60}}, {{"start", 16}, {"length", 4}, {"key", 64}}}},
+                          {"markers", {{{"bar", 1}, {"text", "Verse"}}, {{"bar", 5}}}}});
+    const J renamed = rig.ok("edit_markers", {{"target", target}, {"slot", 1}, {"operations", {{{"op", "rename"}, {"marker", "2"}, {"text", "Chorus"}}}}});
+    REQUIRE(renamed["markers"].size() == 2);
+    CHECK(renamed["markers"][1] == J{{"beat", 16.0}, {"place", "5.1.1"}, {"text", "Chorus"}});
+    const J shown = rig.ok("clip_player", {{"target", target}, {"action", "view"}, {"from_beat", 16}, {"to_beat", 24}, {"row_height", 24}, {"playhead", 16}});
+    CHECK(shown["window_open"] == true);
+    CHECK(shown["page"] == "play");
+    CHECK(shown["full_screen"] == true);
+    CHECK(shown["view"]["from_beat"] == 16.0);
+    CHECK(shown["view"]["to_beat"].get<double>() == Catch::Approx(24.0).margin(0.05));
+    CHECK(shown["view"]["row_height"] == 24.0);
+    CHECK(shown["playhead"] == 16.0);
+    CHECK(rig.ok("clip_player", {{"target", target}})["view"] == shown["view"]); // a moment later still
     // Reverting the agent's session brings back the instance's own sound, from before Init.
     rig.ok("history", {{"target", target}, {"action", "revert_agent_session"}});
     CHECK(rig.ok("get_patch", {{"target", target}, {"form", "full"}})["patch"] == own);
@@ -185,7 +201,7 @@ TEST_CASE("mcp: the real program answers each request while its input stays open
         server.send({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}, {"params", {{"_meta", Rig::meta()}}}});
         r = server.receive();
         REQUIRE(r.is_object());
-        CHECK(r["result"]["tools"].size() == 26);
+        CHECK(r["result"]["tools"].size() == kTools);
     }
     {
         ServerProcess server(root);
@@ -200,7 +216,7 @@ TEST_CASE("mcp: the real program answers each request while its input stays open
         r = server.receive();
         REQUIRE(r.is_object());
         CHECK(r["id"] == 1);
-        CHECK(r["result"]["tools"].size() == 26);
+        CHECK(r["result"]["tools"].size() == kTools);
     }
 }
 #endif

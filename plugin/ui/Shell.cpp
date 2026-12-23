@@ -86,10 +86,6 @@ TopBar::TopBar(Context& ctx) : ctx_(ctx) {
     menu.setTitle("Menu");
     menu.setHelp("Menu", "Init, open and save presets, MIDI learn and controller maps, programs, preferences, theme and size.");
     menu.setTooltip("Menu");
-    update.setTitle("Update");
-    update.setHelp("Update", "A newer version of Zederia: what is new in it, and its installer.");
-    update.lampGlyph = true;
-    update.setToggled(true); // lit for as long as it shows
     prev.setTitle("Previous preset");
     prev.setTooltip("Previous preset");
     next.setTitle("Next preset");
@@ -139,18 +135,35 @@ TopBar::TopBar(Context& ctx) : ctx_(ctx) {
     presetName.onClick = [this] { if (onPresetBrowse) onPresetBrowse(); };
     prev.onClick = [this] { if (onStepPreset) onStepPreset(-1); };
     next.onClick = [this] { if (onStepPreset) onStepPreset(1); };
-    showOffer();
+    showUpdate();
     refresh();
 }
 
-void TopBar::showOffer() {
+void TopBar::setUpdateOpen(bool open) {
+    updateOpen_ = open;
+    showUpdate();
+}
+
+// As quiet as the icons beside it until there is a newer version; then lit for as long as it is known.
+void TopBar::showUpdate() {
     const auto* updater = ctx_.processor.updater();
     const juce::String offered = updater != nullptr ? updater->offered() : juce::String();
-    if (offered == offered_)
+    const bool newer = offered.isNotEmpty();
+    update.setToggled(newer || updateOpen_);
+    if (offered == offered_ && update.isVisible() == (updater != nullptr))
         return;
     offered_ = offered;
-    update.setTooltip("Zederia " + offered + " is available");
-    update.setVisible(offered.isNotEmpty());
+    update.glyph = newer ? Glyph::Update : Glyph::Refresh;
+    update.glyphSize = newer ? 14.0f : 16.0f; // the circle looks smaller than it is
+    update.lampGlyph = newer;
+    update.ghost = !newer;
+    update.setTitle(newer ? "Update" : "Check for updates");
+    if (newer)
+        update.setHelp("Update", "A newer version of Zederia: what is new in it, and its installer.");
+    else
+        update.setHelp("Check for updates", "Asks GitHub now whether there is a newer version of Zederia.");
+    update.setTooltip(newer ? "Zederia " + offered + " is available" : juce::String("Check for updates")); // after setHelp(), which sets one too
+    update.setVisible(updater != nullptr);
     resized(); // the preset window makes room for it
     repaint();
 }
@@ -170,7 +183,7 @@ void TopBar::refresh() {
 // The CPU readout changes at most twice a second, and only when the number it shows changes: a
 // figure that changes every frame cannot be read.
 bool TopBar::tick() {
-    showOffer();
+    showUpdate();
     // The indicator follows the instance's Agent Link (plan 4.8: the top bar shows when it is on).
     const juce::String agentText = ctx_.processor.agentLink().enabled() ? "Agent on" : "Agent off";
     if (agentText != agent.text()) {
@@ -492,12 +505,26 @@ UpdatePanel::UpdatePanel(Context& ctx) : ctx_(ctx) {
 
 juce::Rectangle<int> UpdatePanel::neededSize() { return {380, 26 + kUpdateHeading + kUpdateLines * updateLineHeight() + kUpdateGap + kUpdateButtons}; }
 
+void UpdatePanel::visibilityChanged() {
+    if (onShown)
+        onShown(isVisible());
+}
+
+void UpdatePanel::open() {
+    if (auto* updater = ctx_.processor.updater(); updater != nullptr && updater->offered().isEmpty())
+        updater->checkNow();
+    tick(); // before it is seen
+    setVisible(true);
+}
+
 bool UpdatePanel::tick() {
     const auto* updater = ctx_.processor.updater();
     if (updater == nullptr)
         return false;
-    const Updater::Status now = updater->status();
+    Updater::Status now = updater->status();
     const juce::String offered = updater->offered();
+    if (offered.isNotEmpty() && (now.step == Step::UpToDate || now.step == Step::CheckFailed))
+        now = {}; // found since then, by the daily check or by another copy of Zederia
     if (now == status_ && offered == offered_)
         return false;
     const bool ended = status_.step == Step::Downloading && (now.step == Step::Ready || now.step == Step::Failed);
@@ -517,7 +544,24 @@ void UpdatePanel::describe() {
     const bool host = ctx_.processor.insideHost();
     const juce::String version = "Zederia " + (status_.version.isNotEmpty() ? status_.version : offered_);
     juce::String button;
+    current_ = {};
     switch (status_.step) {
+    case Step::Checking:
+        heading_ = "Checking for updates";
+        text_ = "Asking GitHub for the newest version...";
+        button = "Try again";
+        break;
+    case Step::UpToDate:
+        heading_ = "You're up to date";
+        text_ = "No new updates found.";
+        current_ = "Version " + juce::String(zed::kVersion);
+        button = "Try again";
+        break;
+    case Step::CheckFailed:
+        heading_ = "Could not check for updates";
+        text_ = status_.problem;
+        button = "Try again";
+        break;
     case Step::Offer:
         heading_ = version + " is available";
         text_ = "You have " + juce::String(zed::kVersion) + ". The installer is downloaded and checked first, and starts when you say so.";
@@ -557,10 +601,13 @@ void UpdatePanel::describe() {
         button = "Try again";
         break;
     }
-    setDescription(heading_ + ". " + text_); // the text is drawn: this is how a screen reader gets it
-    action.accentStyle = status_.step == Step::Offer || status_.step == Step::Ready || status_.step == Step::Failed;
+    setDescription(heading_ + ". " + text_ + " " + current_); // the text is drawn: this is how a screen reader gets it
+    const bool busy = status_.step == Step::Checking || status_.step == Step::Starting || status_.step == Step::Started;
+    action.accentStyle = !busy && status_.step != Step::Downloading && status_.step != Step::Installed;
     action.setText(button);
-    action.setEnabledState(status_.step != Step::Starting && status_.step != Step::Started);
+    if (busy && action.hasKeyboardFocus(false))
+        news.grabKeyboardFocus(); // someone who came by keyboard stays in the popup
+    action.setEnabledState(!busy);
     repaint();
 }
 
@@ -569,8 +616,15 @@ void UpdatePanel::act() {
     if (updater == nullptr)
         return;
     switch (status_.step) {
-    case Step::Offer:
-    case Step::Failed: updater->download(); break;
+    case Step::Offer: updater->download(); break;
+    case Step::Failed:
+        if (offered_.isNotEmpty())
+            updater->download();
+        else
+            updater->checkNow(); // the release was taken back meanwhile
+        break;
+    case Step::UpToDate:
+    case Step::CheckFailed: updater->checkNow(); break;
     case Step::Downloading:
         if (juce::Time::getMillisecondCounterHiRes() - changedAt_ > 500.0) // not the second half of a double-click on Update now
             updater->cancelDownload();
@@ -580,6 +634,7 @@ void UpdatePanel::act() {
         if (onClose)
             onClose();
         break;
+    case Step::Checking:
     case Step::Starting:
     case Step::Started: break;
     }
@@ -604,6 +659,8 @@ void UpdatePanel::paint(juce::Graphics& g) {
     const bool problem = status_.problem.isNotEmpty();
     for (const juce::String& line : linesOf(text_, area.getWidth(), kTextBody))
         drawText(g, line, area.removeFromTop(static_cast<float>(updateLineHeight())), kTextBody, problem ? t.warning : t.text);
+    if (current_.isNotEmpty())
+        drawText(g, current_, area.removeFromTop(static_cast<float>(updateLineHeight())), kTextBody, t.lamp);
     if (status_.step == Step::Downloading) {
         area.removeFromTop(6.0f);
         const auto bar = area.removeFromTop(10.0f);

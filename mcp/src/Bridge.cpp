@@ -2,6 +2,7 @@
 
 #include "zederia/Version.h"
 #include "zederia/link/JsonLimits.h"
+#include "zederia/patch/ClipMarkers.h"
 #include "zederia/patch/Shape.h"
 #include "zederia/table/TableData.h"
 
@@ -564,6 +565,8 @@ J clipJson(const zed::Clip& c) {
              {"key", c.key}, {"root", c.root}, {"notes", notes}};
     if (c.minBars > 0.0)
         out["min_bars"] = c.minBars;
+    for (const auto& m : c.markers)
+        out["markers"].push_back({{"beat", m.beat}, {"text", m.text}});
     return out;
 }
 } // namespace
@@ -606,6 +609,9 @@ bool Bridge::loadClip(const std::string& id, zed::Clip& out) const {
     out.root = j.value("root", 60);
     for (const auto& n : j.value("notes", J::array()))
         out.notes.push_back({n.value("start", 0.0), n.value("length", 0.25), n.value("key", 60), n.value("velocity", 0.8)});
+    for (const auto& m : j.value("markers", J::array()))
+        out.markers.push_back({m.value("beat", 0.0), m.value("text", "")});
+    zed::tidyMarkers(out);
     return true;
 }
 
@@ -817,7 +823,8 @@ J patchSummary(const Patch& p) {
 
 std::string clipToText(const zed::Clip& c) {
     return c.name + ": " + std::to_string(c.notes.size()) + " notes, " + std::to_string(c.bars) + " bars of " + std::to_string(c.beatsPerBar) +
-           " beats at " + std::to_string(c.tempo) + " bpm" + (c.key.empty() ? "" : ", " + c.key);
+           " beats at " + std::to_string(c.tempo) + " bpm" + (c.key.empty() ? "" : ", " + c.key) +
+           (c.markers.empty() ? "" : ", " + std::to_string(c.markers.size()) + (c.markers.size() == 1 ? " marker" : " markers"));
 }
 
 } // namespace zmcp

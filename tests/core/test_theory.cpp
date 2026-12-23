@@ -144,6 +144,29 @@ TEST_CASE("theory: clip checks report range, overlaps, key and bar length", "[th
     CHECK(validateClip(c, k).front().code != "too_short");
 }
 
+TEST_CASE("theory: clip checks report markers no one could see or that no file would hold", "[theory][markers]") {
+    Clip c;
+    c.bars = 2;
+    c.notes = {{0, 1, 60, 0.8}};
+    c.markers = {{0.0, "A"}, {4.0, "B"}, {8.0, "End"}};
+    CHECK(validateClip(c, {}).empty()); // the clip's end is a place too
+    c.markers = {{4.0, "A"}, {4.0, "B"}, {9.0, "Late"}};
+    const auto issues = validateClip(c, {});
+    REQUIRE(issues.size() == 2);
+    CHECK(issues[0].code == "marker_same_place");
+    CHECK(issues[0].path == "/markers/1");
+    CHECK(issues[1].code == "marker_past_end");
+    CHECK(issues[1].path == "/markers/2");
+    for (const auto& i : issues) {
+        CHECK_FALSE(i.error);
+        CHECK_FALSE(i.fix.empty());
+    }
+    c.markers.assign(static_cast<std::size_t>(kMaxClipMarkers) + 1, {1.0, "x"});
+    CHECK(validateClip(c, {}).front().code == "too_many_markers");
+    CHECK(validateClip(c, {}).front().error);
+    CHECK(transposeClip(c, 5).markers == c.markers);
+}
+
 TEST_CASE("theory: transposing clips and naming files", "[theory]") {
     CHECK(transposeBetween(5, 7) == 2);
     CHECK(transposeBetween(5, 0) == -5);

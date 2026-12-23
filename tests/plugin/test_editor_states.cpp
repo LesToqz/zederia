@@ -27,6 +27,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -147,6 +148,13 @@ zui::WavetableView* tableView(juce::Component& root, int osc) {
 juce::MouseEvent mouse(juce::Component& c, juce::Point<float> at, juce::ModifierKeys mods = {}) {
     const auto now = juce::Time::getCurrentTime();
     return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, at, now, 1, false);
+}
+
+// A drag from `from`, now at `to`, of the left button or with other ones.
+juce::MouseEvent dragged(juce::Component& c, juce::Point<float> from, juce::Point<float> to, int mods = juce::ModifierKeys::leftButtonModifier) {
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys(mods), 1.0f, 0.0f, 0.0f,
+                            0.0f, 0.0f, &c, &c, now, from, now, 1, true);
 }
 
 // The luminance of a pixel (Rec. 709 weights), 0..1: what a grayscale view shows.
@@ -1052,7 +1060,7 @@ TEST_CASE("editor: the playhead marker moves with a click or a drag in the ruler
     }
 }
 
-TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen]") {
+TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt, and copies clips", "[editor][play][fullscreen][clipboard]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {
         p.clips[0] = steps(1, 8, 140.0);
@@ -1237,6 +1245,972 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     rig.frames(2);
 }
 
+TEST_CASE("editor: the piano roll's vertical zoom makes the keys taller or shorter and keeps the notes in view", "[editor][play][fullscreen][zoom]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 0);
+        for (const int key : {96, 93, 89, 84}) // high notes, near the top of the view once it is scrolled there
+            p.clips[0].notes.push_back({static_cast<double>(96 - key) / 4.0, 0.5, key, 0.8});
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto* play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto* zoom = widgetTitled(*play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    CHECK_FALSE(zui::visibleWithin(*zoom, rig.editor)); // the page's small roll always shows the whole clip
+    play->setFullScreen(true);
+    rig.frames(3);
+    CHECK(zui::visibleWithin(*zoom, rig.editor));
+    CHECK(zoom->getWidth() >= 16);
+    CHECK_FALSE(zoom->getMouseClickGrabsKeyboardFocus()); // the roll keeps its selection's keys
+    auto* roll = &play->pianoRoll();
+    CHECK(zoom->getRight() == roll->getWidth() - 4); // at the top right, over the scroll bar, as in FL Studio
+    CHECK(zoom->getY() == 4);
+    // A click there reaches it, not the roll under it or a part over it (asked of the page: the editor
+    // itself is not visible without a window).
+    CHECK(play->getComponentAt(play->getLocalPoint(zoom, zoom->getLocalBounds().getCentre())) == zoom);
+
+    const auto height = [&] { return zoom->createAccessibilityHandler()->getValueInterface()->getCurrentValue(); };
+    // The key at `y` of the rows, read off the keyboard beside them.
+    const auto keyAt = [&](float y) {
+        int found = -1;
+        roll->mouseDown(mouse(*roll, {20.0f, y}));
+        for (int k = 0; k < 128; ++k)
+            if (rig.processor.keyboardState().isNoteOnForChannels(0xffff, k))
+                found = k;
+        roll->mouseUp(mouse(*roll, {20.0f, y}));
+        return found;
+    };
+    const auto top = [&] { return static_cast<float>(zoom->getBottom()) + 20.0f; }; // the strip of markers lies between
+    const auto bottom = [&] { return static_cast<float>(roll->getHeight()) - 4.0f - 96.0f - 8.0f; }; // the velocity lane and its splitter
+    const auto allInView = [&] { return keyAt(top() + 1.0f) >= 96 && keyAt(bottom() - 1.0f) <= 84; };
+    const juce::Point<float> grip(static_cast<float>(zoom->getWidth()) * 0.5f, static_cast<float>(zoom->getHeight()) * 0.5f);
+    const auto dragUp = [&](float px) {
+        zoom->mouseDown(mouse(*zoom, grip));
+        for (const float part : {0.3f, 0.7f, 1.0f})
+            zoom->mouseDrag(dragged(*zoom, grip, grip.translated(0.0f, -px * part)));
+        zoom->mouseUp(mouse(*zoom, grip.translated(0.0f, -px)));
+        rig.frames(1);
+    };
+    CHECK(height() == 18.0);
+    CHECK(allInView());
+    // A drag up makes the rows taller, by as much as the drag; down again brings the same height back.
+    dragUp(80.0f);
+    CHECK(height() == 36.0);
+    CHECK(keyAt(top() + 100.0f) - keyAt(top() + 100.0f + 36.0f) == 1); // the rows are as tall as it says
+    CHECK(keyAt(top() + 100.0f) - keyAt(top() + 100.0f + 360.0f) == 10);
+    CHECK(allInView());
+    rig.snapshot("play_full_tall_rows");
+    dragUp(-80.0f);
+    CHECK(height() == 18.0);
+    CHECK(allInView());
+    // It stops at both ends.
+    dragUp(-900.0f);
+    CHECK(height() == 6.0);
+    CHECK(allInView());
+    rig.snapshot("play_full_short_rows");
+    dragUp(900.0f);
+    CHECK(height() == 64.0);
+    CHECK(std::abs(keyAt((top() + bottom()) * 0.5f) - 90) <= 1); // too tall for all four: their middle is the view's
+    rig.snapshot("play_full_tallest_rows");
+    // Scrolled until the highest note is at the very top, a taller size does not push it out.
+    zoom->createAccessibilityHandler()->getValueInterface()->setValue(24.0);
+    CHECK(height() == 24.0);
+    juce::MouseWheelDetails wheel{};
+    wheel.deltaY = -120.0f * 0.5f / 256.0f; // one notch towards the lower keys: two rows at this size
+    for (int i = 0; i < 40 && keyAt(top() + 1.0f) > 97; ++i)
+        roll->mouseWheelMove(mouse(*roll, {400.0f, top() + 100.0f}), wheel);
+    const int highest = keyAt(top() + 1.0f);
+    CHECK((highest == 96 || highest == 97));
+    dragUp(40.0f);
+    CHECK(height() == 34.0);
+    CHECK(allInView());
+
+    // Alt+wheel over the rows, and Ctrl+wheel over the keys, zoom around the pointer: the key under it
+    // stays there. Ctrl+wheel over the rows zooms in time and leaves them.
+    wheel.deltaY = 120.0f * 0.5f / 256.0f;
+    const juce::Point<float> spot(500.0f, top() + 217.0f), onKeys(20.0f, top() + 217.0f);
+    const int under = keyAt(spot.y);
+    double before = height();
+    roll->mouseWheelMove(mouse(*roll, spot, juce::ModifierKeys(juce::ModifierKeys::altModifier)), wheel);
+    CHECK(height() > before);
+    CHECK(keyAt(spot.y) == under);
+    before = height();
+    roll->mouseWheelMove(mouse(*roll, onKeys, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), wheel);
+    CHECK(height() > before);
+    CHECK(keyAt(spot.y) == under);
+    before = height();
+    roll->mouseWheelMove(mouse(*roll, spot, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), wheel);
+    CHECK(height() == before);
+    // One notch is felt at every size, the wheel over the zoom key works too, and a fine wheel's small
+    // steps add up.
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    CHECK(height() == 6.0);
+    zoom->mouseWheelMove(mouse(*zoom, grip), wheel);
+    CHECK(height() == 7.0);
+    juce::MouseWheelDetails fine{};
+    fine.deltaY = wheel.deltaY / 8.0f;
+    for (int i = 0; i < 8; ++i)
+        zoom->mouseWheelMove(mouse(*zoom, grip), fine);
+    CHECK(height() == 8.0);
+
+    // The keyboard: the arrows a pixel, four with Shift, Home and End to the ends, Enter fits.
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
+    CHECK(height() == 9.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0)));
+    CHECK(height() == 13.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::downKey)));
+    CHECK(height() == 12.0);
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::endKey)));
+    CHECK(height() == 64.0);
+    CHECK_FALSE(zoom->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey))); // Space is the transport's
+    // Fitted (Enter, or a double-click): the notes fill the view with a row to spare each way, and on
+    // rows no taller than read well.
+    CHECK(zoom->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
+    const double fitted = std::floor(static_cast<double>(bottom() - top()) / 15.0); // 84 to 96 and a row each way
+    CHECK(height() == std::min(36.0, fitted));
+    CHECK(allInView());
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::endKey));
+    zoom->mouseDoubleClick(mouse(*zoom, grip));
+    CHECK(height() == std::min(36.0, fitted));
+
+    // The size stays with the page: the window opens again with it.
+    zoom->keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    for (int i = 0; i < 6; ++i)
+        zoom->keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0));
+    CHECK(height() == 30.0);
+    rig.base.reset();
+    rig.base.reset(rig.processor.createEditor());
+    rig.editor = dynamic_cast<ZederiaEditor*>(rig.base.get());
+    REQUIRE(rig.editor != nullptr);
+    rig.frames(3);
+    play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+    REQUIRE(play != nullptr);
+    roll = &play->pianoRoll();
+    zoom = widgetTitled(*play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    CHECK(height() == 30.0);
+    CHECK(allInView());
+    // Nothing of it touched the clip or the undo history.
+    CHECK(rig.processor.clip(0).notes.size() == 4);
+    CHECK(rig.processor.session().history().undoLabel() == "A clip");
+}
+
+TEST_CASE("editor: the middle button moves the piano roll's view both ways and never edits, as in FL Studio", "[editor][play][fullscreen][pan]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 32);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    auto& roll = play.pianoRoll();
+    const auto before = rig.processor.clip(0);
+    constexpr int middle = juce::ModifierKeys::middleButtonModifier;
+    const auto hold = [&](juce::Point<float> from, std::vector<juce::Point<float>> through, int mods) {
+        roll.mouseDown(mouse(roll, from, juce::ModifierKeys(mods)));
+        for (const auto& to : through)
+            roll.mouseDrag(dragged(roll, from, to, mods));
+    };
+    // On the page the whole clip shows: a middle click does nothing there (it added a note).
+    rig.frames(2);
+    const juce::Point<float> small(300.0f, 60.0f);
+    hold(small, {small.translated(40.0f, 30.0f)}, middle);
+    roll.mouseUp(mouse(roll, small, juce::ModifierKeys(middle)));
+    roll.mouseDoubleClick(mouse(roll, small, juce::ModifierKeys(middle)));
+    CHECK(rig.processor.clip(0) == before);
+
+    play.setFullScreen(true);
+    rig.frames(3);
+    const juce::Point<float> from(700.0f, 300.0f);
+    const auto at = [&](juce::Point<float> p) { // the note's name and place there, whatever lies on it
+        const float top = p.y;
+        roll.mouseMove(mouse(roll, {p.x, top}));
+        return play.pointerText();
+    };
+    const auto start = at(from);
+    // What is under the hand stays under it, wherever the drag goes, and the hand shows.
+    hold(from, {from.translated(-120.0f, 0.0f), from.translated(-260.0f, 90.0f)}, middle);
+    CHECK(roll.getMouseCursor() == juce::MouseCursor(juce::MouseCursor::DraggingHandCursor));
+    CHECK(at(from.translated(-260.0f, 90.0f)) == start);
+    CHECK_FALSE(at(from) == start);
+    rig.snapshot("play_full_panned");
+    // Back to where it was; past the clip's start it stops, and the button's release lets go.
+    roll.mouseDrag(dragged(roll, from, from, middle));
+    CHECK(at(from) == start);
+    roll.mouseDrag(dragged(roll, from, from.translated(500.0f, 0.0f), middle));
+    CHECK(at(from) == start); // the view was at the start of the clip already
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    const auto rested = at(from);
+    roll.mouseDrag(dragged(roll, from, from.translated(-200.0f, 0.0f), middle));
+    CHECK(at(from) == rested);
+    // Three bars past the end and no further.
+    hold(from, {from.translated(-9000.0f, 0.0f)}, middle);
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    roll.mouseMove(mouse(roll, {69.0f, 300.0f}));
+    CHECK(play.pointerText().endsWith(" 6.1.1"));
+    hold(from, {from.translated(9000.0f, 0.0f)}, middle);
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(middle)));
+    CHECK(at(from) == start);
+    // The ruler and the velocity lane take hold of the view too: the playhead and the velocities stay.
+    for (const float y : {33.0f, static_cast<float>(roll.getHeight()) - 40.0f}) {
+        hold({700.0f, y}, {{560.0f, y}}, middle);
+        CHECK_FALSE(at(from) == start);
+        roll.mouseDrag(dragged(roll, {700.0f, y}, {700.0f, y}, middle));
+        roll.mouseUp(mouse(roll, {700.0f, y}, juce::ModifierKeys(middle)));
+        CHECK(at(from) == start);
+    }
+    CHECK(play.playhead() == 0.0);
+    // Shift with the right button is the same hand; the right button alone still removes notes.
+    const int shiftRight = juce::ModifierKeys::rightButtonModifier | juce::ModifierKeys::shiftModifier;
+    hold(from, {from.translated(-150.0f, 60.0f)}, shiftRight);
+    CHECK(at(from.translated(-150.0f, 60.0f)) == start);
+    roll.mouseDrag(dragged(roll, from, from, shiftRight));
+    roll.mouseUp(mouse(roll, from, juce::ModifierKeys(shiftRight)));
+    // Over the keys a drag up makes them taller around the key pressed.
+    auto* zoom = widgetTitled(play, "Vertical zoom");
+    REQUIRE(zoom != nullptr);
+    const auto height = [&] { return zoom->createAccessibilityHandler()->getValueInterface()->getCurrentValue(); };
+    const juce::Point<float> key(20.0f, 260.0f);
+    const auto named = [&] {
+        roll.mouseMove(mouse(roll, key));
+        return play.pointerText();
+    };
+    const auto pressed = named();
+    const double was = height();
+    hold(key, {key.translated(0.0f, -80.0f)}, middle);
+    CHECK(height() == 2.0 * was);
+    CHECK(named() == pressed);
+    for (int k = 0; k < 128; ++k) // and plays nothing
+        CHECK_FALSE(rig.processor.keyboardState().isNoteOnForChannels(0xffff, k));
+    roll.mouseUp(mouse(roll, key, juce::ModifierKeys(middle)));
+    // None of it touched the clip or the undo history.
+    CHECK(rig.processor.clip(0) == before);
+    CHECK(rig.processor.session().history().undoLabel() == "A clip");
+}
+
+namespace {
+
+// The clip player with a clip, and where things are in its piano roll: the ruler, the strip of markers
+// under it, and the beats across them, as two free clicks (Alt) in the ruler tell.
+struct MarkerRig {
+    Rig rig;
+    zui::PlayPage* play = nullptr;
+    juce::Component* roll = nullptr;
+    float rulerY, stripY, firstX;
+    float scale = 1.0f, origin = 0.0f; // pixels a beat takes, and beat 0
+
+    explicit MarkerRig(bool full, zed::Clip clip = steps(4, 40), bool insideHost = false)
+        : rig(nullptr, false, insideHost), rulerY(full ? 34.0f : 12.0f), stripY(full ? 54.0f : 29.0f), firstX(full ? 68.0f : 56.0f) {
+        rig.processor.session().edit("A clip", [&](zed::Patch& p) {
+            p.clips[0] = clip;
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        play = dynamic_cast<zui::PlayPage*>(&rig.editor->page(ZederiaEditor::Play));
+        play->setFullScreen(full);
+        rig.frames(3);
+        roll = &play->pianoRoll();
+        measure();
+    }
+    void measure() {
+        const auto beatAt = [&](float px) {
+            click({px, rulerY}, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+            return play->playhead();
+        };
+        const double was = play->playhead(), a = beatAt(200.0f), b = beatAt(700.0f);
+        play->setPlayhead(was);
+        scale = static_cast<float>(500.0 / (b - a));
+        origin = 200.0f - static_cast<float>(a) * scale;
+    }
+    float x(double beat) const { return origin + static_cast<float>(beat) * scale; }
+    void click(juce::Point<float> p, int mods = juce::ModifierKeys::leftButtonModifier) {
+        roll->mouseDown(mouse(*roll, p, juce::ModifierKeys(mods)));
+        roll->mouseUp(mouse(*roll, p));
+    }
+    void drag(juce::Point<float> from, juce::Point<float> to, int mods = juce::ModifierKeys::leftButtonModifier) {
+        roll->mouseDown(mouse(*roll, from, juce::ModifierKeys(mods)));
+        roll->mouseDrag(dragged(*roll, from, from.translated((to.x - from.x) * 0.5f, 0.0f), mods));
+        roll->mouseDrag(dragged(*roll, from, to, mods));
+        roll->mouseUp(mouse(*roll, to));
+    }
+    void doubleClick(juce::Point<float> p) {
+        click(p);
+        click(p);
+        roll->mouseDoubleClick(mouse(*roll, p, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+    }
+    bool key(int code, int mods = 0) { return roll->keyPressed(juce::KeyPress(code, juce::ModifierKeys(mods), 0)); }
+    juce::TextEditor* typing() {
+        const auto boxes = all<juce::TextEditor>(*roll);
+        return boxes.empty() ? nullptr : boxes.front();
+    }
+    zed::Clip clip() const { return rig.processor.clip(0); }
+    // "1@4 2@8": what the markers say and where they are.
+    std::string markers() const {
+        std::string out;
+        for (const auto& m : clip().markers)
+            out += (out.empty() ? "" : " ") + m.text + "@" + juce::String(m.beat).toStdString();
+        return out;
+    }
+    std::string undo() { return rig.processor.session().history().undoLabel(); }
+};
+
+} // namespace
+
+TEST_CASE("editor: a click in the strip under the ruler adds a marker with its number, a drag moves it", "[editor][play][markers]") {
+    for (const bool full : {true, false}) {
+        INFO((full ? "full screen" : "on the page"));
+        MarkerRig r(full);
+        const auto notes = r.clip().notes;
+        // The first says 1, the second 2, the third 3, wherever they go; each is one undo step.
+        r.click({r.x(4.0) + 2.0f, r.stripY}); // to the line beside it
+        CHECK(r.markers() == "1@4");
+        CHECK(r.undo() == "Add marker 1");
+        r.click({r.x(8.0) - 2.0f, r.stripY});
+        r.click({r.x(0.0) + 1.0f, r.stripY});
+        CHECK(r.markers() == "3@0 1@4 2@8");
+        CHECK(r.undo() == "Add marker 3");
+        // A click on one, or beside it where its line is the nearest, adds no other and is no step.
+        r.click({r.x(4.0), r.stripY});
+        r.click({r.x(8.0) + 12.0f, r.stripY}); // on its label
+        r.click({r.x(8.0) - 3.0f, r.stripY});
+        CHECK(r.markers() == "3@0 1@4 2@8");
+        CHECK(r.undo() == "Add marker 3");
+        // A drag moves it, along the lines; the notes, the clip's length and the playhead stay.
+        r.drag({r.x(4.0) + 1.0f, r.stripY}, {r.x(6.0) + 3.0f, r.stripY});
+        CHECK(r.markers() == "3@0 1@6 2@8");
+        CHECK(r.undo() == "Move marker");
+        r.drag({r.x(6.0), r.stripY}, {r.x(10.0), r.stripY + 200.0f}); // past another, the pointer anywhere
+        CHECK(r.markers() == "3@0 2@8 1@10");
+        CHECK(r.clip().notes == notes);
+        CHECK(r.clip().bars == 4.0);
+        CHECK(r.play->playhead() == 0.0);
+        // Before the start there is no place.
+        r.drag({r.x(10.0), r.stripY}, {-400.0f, r.stripY});
+        CHECK(r.markers() == "3@0 1@0 2@8");
+        r.rig.processor.session().undo();
+        r.rig.frames(2);
+        CHECK(r.markers() == "3@0 2@8 1@10");
+        // A shaky click moves nothing; Alt lets go of the lines.
+        r.drag({r.x(8.0), r.stripY}, {r.x(8.0) + 2.0f, r.stripY + 1.0f}, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+        CHECK(r.markers() == "3@0 2@8 1@10");
+        r.drag({r.x(8.0), r.stripY}, {r.x(8.55), r.stripY}, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+        CHECK(std::abs(r.clip().markers[1].beat - 8.55) < 0.05);
+        // A press that drags on places the new one: one step.
+        const int steps = r.rig.processor.session().history().current();
+        r.drag({r.x(12.0), r.stripY}, {r.x(14.0), r.stripY});
+        CHECK(r.clip().markers.back() == zed::ClipMarker{14.0, "4"});
+        CHECK(r.rig.processor.session().history().current() == steps + 1);
+        CHECK(r.undo() == "Add marker 4");
+        r.rig.snapshot(full ? "play_full_markers" : "play_markers");
+        // The corner says where it is, and where a click would add one.
+        r.roll->mouseMove(mouse(*r.roll, {r.x(14.0), r.stripY}));
+        CHECK(r.play->pointerText() == "4.3.1 Marker");
+        r.roll->mouseMove(mouse(*r.roll, {r.x(6.0), r.stripY}));
+        CHECK(r.play->pointerText() == "2.3.1 Marker");
+        r.rig.snapshot(full ? "play_full_marker_next" : "play_marker_next"); // the tag a click would add, faint
+        CHECK(r.clip().markers.size() == 4); // looking adds nothing
+        r.roll->mouseExit(mouse(*r.roll, {0.0f, 0.0f}));
+        CHECK(r.play->pointerText() == "1.1.1 Playhead");
+    }
+}
+
+TEST_CASE("editor: far out, markers go to the lines that show, and the wide snap's when it is wider", "[editor][play][markers]") {
+    MarkerRig r(true, steps(64, 1));
+    CHECK(r.scale < 7.0f); // a beat's lines are too close to show: the bars' do
+    r.click({r.x(9.0), r.stripY});
+    CHECK(r.markers() == "1@8");
+    // A clip that repeats its notes at 1/1 takes markers there too.
+    MarkerRig close(true);
+    auto* snap = widgetTitled(*close.play, "Snap");
+    REQUIRE(snap != nullptr);
+    nlohmann::json state;
+    close.play->saveState(state);
+    state["clip_snap"] = 4.0;
+    close.play->loadState(state);
+    close.rig.frames(3);
+    close.measure();
+    close.click({close.x(9.5), close.stripY});
+    CHECK(close.markers() == "1@8");
+    state["clip_snap"] = 0.0; // no snap: where the click is
+    close.play->loadState(state);
+    close.rig.frames(3);
+    close.measure();
+    close.click({close.x(3.3), close.stripY});
+    CHECK(std::abs(close.clip().markers.front().beat - 3.3) < 0.03);
+}
+
+TEST_CASE("editor: a double-click on a marker types its name", "[editor][play][markers]") {
+    for (const bool full : {true, false}) {
+        INFO((full ? "full screen" : "on the page"));
+        MarkerRig r(full);
+        r.click({r.x(4.0), r.stripY});
+        r.doubleClick({r.x(4.0) + 1.0f, r.stripY});
+        REQUIRE(r.typing() != nullptr);
+        CHECK(r.typing()->getText() == "1");
+        CHECK(r.typing()->getHighlightedText() == "1"); // typing replaces the number
+        r.rig.snapshot(full ? "play_full_marker_name" : "play_marker_name");
+        r.typing()->setText("main song", false);
+        r.typing()->onReturnKey();
+        CHECK(r.typing() == nullptr);
+        CHECK(r.markers() == "main song@4");
+        CHECK(r.undo() == "Rename marker 1");
+        // The next one still counts on.
+        r.click({r.x(8.0), r.stripY});
+        CHECK(r.markers() == "main song@4 2@8");
+        // Escape leaves the name; the focus going, as by a click elsewhere, takes what was typed.
+        r.doubleClick({r.x(4.0) + 1.0f, r.stripY});
+        REQUIRE(r.typing() != nullptr);
+        r.typing()->setText("no", false);
+        r.typing()->onEscapeKey();
+        CHECK(r.markers() == "main song@4 2@8");
+        r.doubleClick({r.x(8.0) + 1.0f, r.stripY});
+        r.typing()->setText("drop", false);
+        r.typing()->onFocusLost();
+        CHECK(r.markers() == "main song@4 drop@8");
+        // A press elsewhere in the roll takes it before anything else: a drag that follows keeps the name.
+        r.doubleClick({r.x(8.0) + 1.0f, r.stripY});
+        r.typing()->setText("break", false);
+        r.drag({r.x(4.0), r.stripY}, {r.x(5.0), r.stripY});
+        CHECK(r.typing() == nullptr);
+        CHECK(r.markers() == "main song@5 break@8");
+        // A cleared name gives the number back.
+        r.doubleClick({r.x(8.0) + 1.0f, r.stripY});
+        r.typing()->setText("  ", false);
+        r.typing()->onReturnKey();
+        CHECK(r.markers() == "main song@5 2@8");
+        // A double-click on an empty place adds one and asks for its name at once.
+        r.doubleClick({r.x(12.0) + 1.0f, r.stripY});
+        CHECK(r.markers() == "main song@5 2@8 3@12");
+        REQUIRE(r.typing() != nullptr);
+        CHECK(r.typing()->getText() == "3");
+        // It takes as much as a marker holds: 128 bytes, a letter whole or not at all.
+        juce::String letters;
+        for (int i = 0; i < 60; ++i)
+            letters += juce::String::charToString(0x0baa); // three bytes each
+        r.typing()->insertTextAtCaret(letters + "\n");
+        CHECK(r.typing()->getText().length() == 42);
+        r.typing()->onReturnKey();
+        CHECK(r.clip().markers.back().text.size() == 126);
+        // While one is typed the marker may go (an undo, an agent): then there is nothing to name.
+        r.doubleClick({r.x(8.0) + 1.0f, r.stripY});
+        r.rig.processor.session().edit("Agent: no markers", [](zed::Patch& p) {
+            p.clips[0].markers.clear();
+            return true;
+        });
+        r.rig.frames(2);
+        REQUIRE(r.typing() != nullptr);
+        r.typing()->setText("late", false);
+        r.typing()->onReturnKey();
+        CHECK(r.markers().empty());
+        CHECK(r.undo() == "Agent: no markers");
+    }
+}
+
+TEST_CASE("editor: a marker is chosen like a note: the keys move, name and delete it, and leave the notes", "[editor][play][markers]") {
+    MarkerRig r(true);
+    const auto notes = r.clip().notes;
+    // Ctrl+T adds one at the playhead, Ctrl+Left and Right go from one to the next.
+    CHECK(r.key('T', juce::ModifierKeys::ctrlModifier));
+    CHECK(r.markers() == "1@0");
+    r.play->setPlayhead(6.0);
+    CHECK(r.key('T', juce::ModifierKeys::ctrlModifier));
+    CHECK(r.key('T', juce::ModifierKeys::ctrlModifier)); // there is one there: no second one
+    CHECK(r.markers() == "1@0 2@6");
+    r.click({r.x(12.0), r.stripY});
+    r.play->setPlayhead(0.0);
+    CHECK(r.key(juce::KeyPress::rightKey, juce::ModifierKeys::ctrlModifier));
+    CHECK(r.play->playhead() == 6.0);
+    CHECK(r.key(juce::KeyPress::rightKey, juce::ModifierKeys::ctrlModifier));
+    CHECK(r.key(juce::KeyPress::rightKey, juce::ModifierKeys::ctrlModifier)); // the last: it stays
+    CHECK(r.play->playhead() == 12.0);
+    CHECK(r.key(juce::KeyPress::leftKey, juce::ModifierKeys::ctrlModifier));
+    CHECK(r.play->playhead() == 6.0);
+    // The one it came to is chosen: the arrows move it, in one step for a run of them.
+    const int before = r.rig.processor.session().history().current();
+    CHECK(r.key(juce::KeyPress::rightKey));
+    CHECK(r.key(juce::KeyPress::rightKey));
+    CHECK(r.markers() == "1@0 2@6.5 3@12");
+    CHECK(r.key(juce::KeyPress::leftKey, juce::ModifierKeys::shiftModifier)); // a bar
+    CHECK(r.markers() == "1@0 2@2.5 3@12");
+    CHECK(r.rig.processor.session().history().current() == before + 1);
+    CHECK(r.undo() == "Move marker");
+    // F2 types its name, Enter too.
+    for (const int code : {juce::KeyPress::F2Key, juce::KeyPress::returnKey}) {
+        CHECK(r.key(code));
+        REQUIRE(r.typing() != nullptr);
+        CHECK(r.typing()->getText() == "2");
+        r.typing()->onEscapeKey();
+    }
+    // Delete takes the marker, not a note; then nothing is chosen, and the keys are the notes' again.
+    CHECK(r.key(juce::KeyPress::deleteKey));
+    CHECK(r.markers() == "1@0 3@12");
+    CHECK(r.undo() == "Delete marker 2");
+    CHECK_FALSE(r.key(juce::KeyPress::deleteKey));
+    CHECK_FALSE(r.key(juce::KeyPress::F2Key));
+    CHECK(r.clip().notes == notes);
+    // Choosing notes lets go of the marker, and the other way round.
+    r.click({r.x(12.0), r.stripY});
+    CHECK(r.key('A', juce::ModifierKeys::ctrlModifier));
+    CHECK(r.key(juce::KeyPress::rightKey));
+    CHECK(r.clip().notes != notes);
+    CHECK(r.markers() == "1@0 3@12");
+    r.click({r.x(12.0), r.stripY});
+    CHECK(r.key(juce::KeyPress::deleteKey));
+    CHECK(r.clip().notes.size() == notes.size());
+    CHECK(r.markers() == "1@0");
+    r.click({r.x(0.0), r.stripY});
+    CHECK(r.key(juce::KeyPress::escapeKey));
+    CHECK_FALSE(r.key(juce::KeyPress::deleteKey));
+    // Undo and redo, from the roll's own keys.
+    CHECK(r.key('Z', juce::ModifierKeys::ctrlModifier));
+    CHECK(r.markers() == "1@0 3@12");
+    CHECK(r.key('Y', juce::ModifierKeys::ctrlModifier));
+    CHECK(r.markers() == "1@0");
+    // A hidden end: going to a marker out of view brings it in.
+    r.rig.processor.session().edit("Far", [](zed::Patch& p) {
+        p.clips[0].markers = {{40.0, "Far"}}; // six bars after the clip's end
+        return true;
+    });
+    r.rig.frames(2);
+    CHECK(r.key(juce::KeyPress::rightKey, juce::ModifierKeys::ctrlModifier));
+    r.rig.frames(2);
+    CHECK(r.play->playhead() == 40.0);
+    r.measure();
+    CHECK(r.x(40.0) > r.firstX);
+    CHECK(r.x(40.0) < static_cast<float>(r.roll->getWidth()));
+    r.rig.snapshot("play_full_marker_far");
+}
+
+TEST_CASE("editor: the key beside the strip adds a marker at the playhead, or where the clip plays", "[editor][play][markers]") {
+    for (const bool full : {true, false}) {
+        INFO((full ? "full screen" : "on the page"));
+        MarkerRig r(full);
+        auto* add = dynamic_cast<zui::Button*>(widgetTitled(*r.play, "Add marker"));
+        REQUIRE(add != nullptr);
+        CHECK(add->isShowing() == r.roll->isShowing());
+        CHECK(add->isVisible());
+        CHECK_FALSE(add->helpText.isEmpty());
+        juce::String told;
+        r.rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+        r.play->setPlayhead(8.0);
+        add->onClick();
+        CHECK(r.markers() == "1@8");
+        CHECK(told.startsWith("Added marker 1 at 3.1.1"));
+        add->onClick(); // once is enough at one place
+        CHECK(r.markers() == "1@8");
+        CHECK(told.contains("already"));
+        // The new one is chosen: Delete takes it back.
+        CHECK(r.key(juce::KeyPress::deleteKey));
+        CHECK(r.markers().empty());
+        // While the clip plays it marks the line the clip is at.
+        r.play->setPlayhead(2.0);
+        r.play->togglePlay();
+        r.rig.frames(48); // 512 samples each: a second and a bit, two beats at 120
+        const double at = r.rig.processor.engine().clipPosition();
+        add->onClick();
+        REQUIRE(r.clip().markers.size() == 1);
+        CHECK(std::abs(r.clip().markers[0].beat - at) <= 0.126);
+        CHECK(r.clip().markers[0].beat * 4.0 == std::round(r.clip().markers[0].beat * 4.0));
+        CHECK(r.rig.processor.engine().clipPlaying()); // and plays on
+        r.play->togglePlay();
+        r.rig.frames(1);
+        // A clip takes 128.
+        r.rig.processor.session().edit("Many", [](zed::Patch& p) {
+            p.clips[0].markers.clear();
+            for (int i = 0; i < zed::kMaxClipMarkers; ++i)
+                p.clips[0].markers.push_back({i * 0.125, "m"});
+            return true;
+        });
+        r.rig.frames(2);
+        r.play->setPlayhead(15.99);
+        add->onClick();
+        CHECK(told.contains("128"));
+        r.click({r.x(15.99), r.stripY}, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+        CHECK(r.clip().markers.size() == static_cast<std::size_t>(zed::kMaxClipMarkers));
+        r.rig.snapshot(full ? "play_full_markers_many" : "play_markers_many");
+    }
+}
+
+TEST_CASE("editor: a right click on a marker, in the strip or in the ruler opens the markers' menu", "[editor][play][markers]") {
+    MarkerRig r(true);
+    const auto items = [&](juce::Point<float> p) {
+        juce::StringArray names;
+        auto menu = r.play->markerMenu(p);
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+            if (!it.getItem().isSeparator && !it.getItem().isSectionHeader)
+                names.add(it.getItem().text + (it.getItem().isEnabled ? "" : " (off)"));
+        return names.joinIntoString("|").toStdString();
+    };
+    const auto choose = [&](juce::Point<float> p, const char* name) {
+        auto menu = r.play->markerMenu(p);
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+            if (it.getItem().text == name) {
+                it.getItem().action();
+                return true;
+            }
+        return false;
+    };
+    CHECK(items({r.x(4.0), r.stripY}) == "Add a marker here");
+    CHECK(items({r.x(4.0), r.rulerY}) == "Add a marker here"); // the timestamps themselves
+    CHECK(choose({r.x(4.0) + 2.0f, r.rulerY}, "Add a marker here"));
+    CHECK(r.markers() == "1@4");
+    CHECK(items({r.x(4.0), r.stripY}) == "Rename|Put the playhead here|Delete");
+    CHECK(items({r.x(9.0), r.stripY}) == "Add a marker here|Delete all markers");
+    CHECK(choose({r.x(9.0), r.stripY}, "Add a marker here"));
+    CHECK(items({r.x(4.0), r.rulerY}) == "Rename|Put the playhead here|Delete|Delete all markers");
+    CHECK(choose({r.x(9.0), r.stripY}, "Put the playhead here"));
+    CHECK(r.play->playhead() == 9.0);
+    CHECK(choose({r.x(4.0), r.stripY}, "Rename"));
+    REQUIRE(r.typing() != nullptr);
+    r.typing()->setText("Verse", false);
+    r.typing()->onReturnKey();
+    CHECK(r.markers() == "Verse@4 2@9");
+    CHECK(choose({r.x(9.0), r.stripY}, "Delete"));
+    CHECK(r.markers() == "Verse@4");
+    r.click({r.x(9.0), r.stripY});
+    CHECK(choose({r.x(6.0), r.stripY}, "Delete all markers"));
+    CHECK(r.markers().empty());
+    CHECK(r.undo() == "Delete all markers");
+    r.rig.processor.session().undo();
+    CHECK(r.markers() == "Verse@4 2@9");
+    // A plain click in the ruler is the playhead's, on a marker's line too.
+    r.click({r.x(4.0), r.rulerY});
+    CHECK(r.play->playhead() == 4.0);
+    CHECK(r.markers() == "Verse@4 2@9");
+}
+
+TEST_CASE("editor: a marker shows its flag at its place, its name as far as the next one, and in the overview", "[editor][play][markers]") {
+    for (const bool full : {true, false})
+        for (const int text : {100, 150}) {
+            INFO((full ? "full screen" : "on the page") << ", text " << text << " %");
+            auto clip = steps(4, 40);
+            clip.markers = {{0.0, "Intro"}, {4.0, "a name much longer than the room up to the next marker, which is close"}, {5.0, "x"},
+                            {5.0, "same place"}, {5.25, "3"}, {8.0, juce::String::fromUTF8("\xe0\xae\xaa\xe0\xae\xbe\xe0\xae\x9f\xe0\xae\xb2\xe0\xaf\x8d").toStdString()},
+                            {15.9, "End"}, {16.0, "The end"}, {18.0, "late"}};
+            MarkerRig r(full, clip);
+            r.rig.ctx().prefs.textSize = text;
+            r.rig.editor->applyTheme();
+            CHECK(zui::textScale() == static_cast<float>(text) / 100.0f);
+            r.rig.snapshot(juce::String(full ? "play_full" : "play") + "_markers_crowded_" + juce::String(text));
+            const auto image = zui::renderSnapshot(*r.roll, nullptr);
+            const auto pixel = [&](float x, float y) { return image.getPixelAt(juce::roundToInt(x), juce::roundToInt(y)); };
+            const auto alike = [](juce::Colour a, juce::Colour b) {
+                return std::abs(a.getRed() - b.getRed()) + std::abs(a.getGreen() - b.getGreen()) + std::abs(a.getBlue() - b.getBlue()) < 40;
+            };
+            const auto cream = zui::theme().control;
+            for (const double beat : {4.0, 5.25, 8.0}) {
+                CHECK(alike(pixel(r.x(beat), r.stripY - 2.0f), cream)); // the flag's plate
+                CHECK_FALSE(alike(pixel(r.x(beat) - 5.0f, r.stripY + (full ? 7.0f : 5.0f)), cream)); // cut to a point below
+            }
+            CHECK(alike(pixel(r.x(0.0) + 4.0f, r.stripY - 2.0f), cream)); // whole at the start, half of it over the keys' column
+            CHECK(alike(pixel(r.firstX - 3.0f, r.stripY - 2.0f), cream));
+            r.rig.ctx().prefs.textSize = 100;
+            r.rig.editor->applyTheme();
+        }
+}
+
+TEST_CASE("editor: markers go with the clip: Copy clip, Export MIDI and Import MIDI, and stay out of what a host pastes", "[editor][play][markers][host][clipboard]") {
+    auto clip = steps(4, 8);
+    clip.markers = {{0.0, "Verse"}, {8.0, "2"}};
+    MarkerRig r(true, clip);
+    // To another slot, whole.
+    juce::String message;
+    REQUIRE(r.play->copyClip(message));
+    const auto pasted = zui::midiOnClipboard();
+    auto plain = clip;
+    plain.markers.clear();
+    CHECK(pasted == zed::midi::clipToFile(plain)); // the notes alone, as before there were markers
+    r.rig.processor.session().edit("Slot 3", [](zed::Patch& p) { return p.set("clip.slot", 3.0); });
+    r.rig.frames(2);
+    REQUIRE(r.play->pasteClip(message));
+    CHECK(r.rig.processor.clip(2).markers == clip.markers);
+    // The file the user saves has them, the one dragged to the host does not.
+    const auto file = r.rig.userFolder.getChildFile("markers.mid");
+    REQUIRE(r.play->exportClipFile(file));
+    const auto read = [&] {
+        juce::MemoryBlock data;
+        zed::Clip out;
+        std::string error;
+        REQUIRE(file.loadFileAsData(data));
+        REQUIRE(zed::midi::clipFromFile(std::span(static_cast<const std::uint8_t*>(data.getData()), data.getSize()), out, error));
+        return out;
+    };
+    CHECK(read().markers == clip.markers);
+    r.rig.processor.session().edit("Slot 5", [](zed::Patch& p) { return p.set("clip.slot", 5.0); });
+    r.rig.frames(2);
+    REQUIRE(r.play->importClipFile(file, message));
+    CHECK(r.rig.processor.clip(4).markers == clip.markers);
+    REQUIRE(r.play->exportClipFile(file, false));
+    CHECK(read().markers.empty());
+    // A slot with markers and no notes says so.
+    r.rig.processor.session().edit("Only markers", [&](zed::Patch& p) {
+        p.clips[4] = {};
+        p.clips[4].markers = {{0.0, "Intro"}, {8.0, "Drop"}};
+        return true;
+    });
+    r.rig.frames(2);
+    bool said = false;
+    for (auto* caption : all<zui::Caption>(*r.play))
+        said = said || caption->text() == "No notes, 2 markers";
+    CHECK(said);
+}
+
+TEST_CASE("editor: the piano roll says which note and place are under the pointer, and where the playhead stands", "[editor][play][fullscreen]") {
+    for (const bool full : {true, false}) {
+        INFO((full ? "full screen" : "on the page"));
+        Rig rig;
+        rig.processor.session().edit("A clip", [](zed::Patch& p) {
+            p.clips[0] = steps(1, 0);
+            p.clips[0].notes.push_back({1.0, 1.5, 64, 0.8});
+            return true;
+        });
+        rig.editor->showPage(ZederiaEditor::Play);
+        auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+        play.setFullScreen(full);
+        rig.frames(4);
+        auto& roll = play.pianoRoll();
+        const auto pageArea = rig.editor->getLocalArea(&play, play.getLocalBounds());
+        const auto repainted = [&] { // in the roll's coordinates, by the next frame; of the page alone
+            std::vector<juce::Rectangle<int>> out;
+            for (const auto& r : rig.editor->tickFrame())
+                if (pageArea.intersects(r))
+                    out.push_back(roll.getLocalArea(rig.editor, r));
+            return out;
+        };
+        const float left = full ? 68.0f : 56.0f; // where the rows start, beside the keys
+        const float beat = (static_cast<float>(roll.getWidth()) - 4.0f - (full ? 18.0f : 0.0f) - left) / (full ? 4.5f : 4.0f);
+        // With the pointer elsewhere: the playhead, at the clip's start and then where it is put.
+        CHECK(play.pointerText() == "1.1.1 Playhead");
+        CHECK(repainted().empty());
+        play.setPlayhead(2.75);
+        CHECK(play.pointerText() == "1.3.4 Playhead");
+        rig.frames(1);
+        // The note itself, found by looking down its column: its name and its start, wherever on it.
+        float y = 50.0f;
+        const float x = left + beat * 1.9f;
+        for (; y < static_cast<float>(roll.getHeight()); y += 1.0f) {
+            roll.mouseMove(mouse(roll, {x, y}));
+            if (play.pointerText() == zui::keyName(64) + " 1.2.1")
+                break;
+        }
+        REQUIRE(y < static_cast<float>(roll.getHeight()));
+        y += 1.0f; // a note takes a click a pixel beside it: on its own row from here
+        // Its words are all that changed since the frame before, and nothing once they are drawn.
+        const auto dirty = repainted();
+        REQUIRE(dirty.size() == 1);
+        CHECK(dirty[0].getRight() <= juce::roundToInt(left));
+        CHECK(dirty[0].getBottom() <= 44);
+        CHECK(repainted().empty());
+        // Beside it on the same row, where a click adds a note: on the snap's grid.
+        roll.mouseMove(mouse(roll, {left + beat * 3.3f, y + 1.0f}));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1.4.2");
+        // Moved, the note says where it goes; stretched, how long it gets.
+        roll.mouseDown(mouse(roll, {x, y + 1.0f}));
+        roll.mouseDrag(dragged(roll, {x, y + 1.0f}, {x + beat, y + 1.0f}));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1.3.1");
+        roll.mouseUp(mouse(roll, {x + beat, y + 1.0f}));
+        CHECK(rig.processor.clip(0).notes[0].start == Catch::Approx(2.0));
+        const juce::Point<float> edge(left + beat * 3.5f - 3.0f, y + 1.0f);
+        roll.mouseMove(mouse(roll, edge));
+        roll.mouseDown(mouse(roll, edge));
+        roll.mouseDrag(dragged(roll, edge, edge.translated(-beat * 0.5f, 0.0f)));
+        CHECK(play.pointerText() == zui::keyName(64) + " 1 beat");
+        roll.mouseUp(mouse(roll, edge.translated(-beat * 0.5f, 0.0f)));
+        CHECK(rig.processor.clip(0).notes[0].length == Catch::Approx(1.0));
+        // In the velocity lane the level, which is what a press sets: the stem's head comes to the pointer.
+        const float floor = static_cast<float>(roll.getHeight()) - 4.0f, room = (full ? 96.0f : 40.0f) - 7.0f;
+        const juce::Point<float> half(left + beat * 2.2f, floor - room * 0.5f);
+        roll.mouseDown(mouse(roll, half));
+        CHECK(play.pointerText() == "64 Velocity");
+        roll.mouseUp(mouse(roll, half));
+        CHECK(rig.processor.clip(0).notes[0].velocity == Catch::Approx(0.5).margin(0.005));
+        rig.snapshot(juce::String("play_pointer_") + (full ? "full" : "page"));
+        roll.mouseExit(mouse(roll, half));
+        CHECK(play.pointerText() == "1.3.4 Playhead");
+        // While the clip plays the corner counts along.
+        play.setPlayhead(0.0);
+        play.togglePlay();
+        rig.frames(2);
+        CHECK(play.pointerText() == "1.1.1 Playing");
+        rig.frames(60); // 1.3 beats at 120
+        CHECK(play.pointerText().startsWith("1.2."));
+        CHECK(play.pointerText().endsWith("Playing"));
+        play.stopPlay();
+        rig.frames(2);
+        CHECK(play.pointerText() == "1.1.1 Playhead");
+    }
+}
+
+TEST_CASE("editor: what the piano roll says of the pointer stays true when the notes change under it", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(1, 0);
+        p.clips[0].notes.push_back({1.0, 1.0, 64, 0.8});
+        p.clips[0].notes.push_back({3.0, 0.5, 67, 0.8});
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    const float x = 68.0f + (static_cast<float>(roll.getWidth()) - 90.0f) / 4.5f * 1.6f;
+    float y = 50.0f;
+    for (; y < static_cast<float>(roll.getHeight()); y += 2.0f) {
+        roll.mouseMove(mouse(roll, {x, y}));
+        if (play.pointerText() == zui::keyName(64) + " 1.2.1")
+            break;
+    }
+    REQUIRE(y < static_cast<float>(roll.getHeight()));
+    y += 4.0f; // well inside the row
+    // The first note goes with Delete while the pointer stays on it: the other note, now the first of the
+    // clip, is not what is under the pointer; a place to add one is. Undo brings the note back there.
+    roll.mouseDown(mouse(roll, {x, y}));
+    roll.mouseUp(mouse(roll, {x, y}));
+    CHECK(roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)));
+    REQUIRE(rig.processor.clip(0).notes.size() == 1);
+    rig.frames(1);
+    CHECK(play.pointerText() == zui::keyName(64) + " 1.2.3");
+    rig.processor.session().undo();
+    rig.frames(1);
+    CHECK(play.pointerText() == zui::keyName(64) + " 1.2.1");
+}
+
+TEST_CASE("editor: the clip slots mark the ones that hold clips, and the one that plays", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("Clips", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 8);
+        p.clips[4] = steps(1, 1);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto* slots = visibleWithParam<zui::Segmented>(*rig.editor, "clip.slot");
+    REQUIRE(slots != nullptr);
+    REQUIRE(slots->markOf);
+    const auto marks = [&] {
+        rig.frames(1);
+        juce::String out;
+        for (int i = 0; i < 8; ++i)
+            out << slots->markOf(i);
+        return out;
+    };
+    CHECK(marks() == "10001000");
+    // The clip player has no power switch any more: nothing of it is drawn as off.
+    CHECK_FALSE(slots->bypassed());
+    auto* loop = visibleWithParam<zui::Toggle>(*rig.editor, "clip.loop");
+    REQUIRE(loop != nullptr);
+    CHECK_FALSE(loop->bypassed());
+    // The line under them says what the chosen slot holds, and follows an edit.
+    const auto says = [&](const juce::String& text) {
+        rig.frames(1);
+        for (auto* c : all<zui::Caption>(play.clipCard()))
+            if (c->text() == text)
+                return true;
+        return false;
+    };
+    CHECK(says("Steps, 2 bars, 8 notes"));
+    // The clip that plays has its mark lit.
+    play.togglePlay();
+    rig.frames(2);
+    CHECK(marks() == "20001000");
+    play.stopPlay();
+    rig.frames(2);
+    CHECK(marks() == "10001000");
+    // A note drawn in an empty slot marks it, and taking it back clears the mark.
+    rig.processor.session().setValue(idx("clip.slot"), 3);
+    CHECK(says("This slot is empty."));
+    auto& roll = play.pianoRoll();
+    const juce::Point<float> spot(static_cast<float>(roll.getWidth()) * 0.5f, static_cast<float>(roll.getHeight()) * 0.4f);
+    roll.mouseDown(mouse(roll, spot));
+    roll.mouseUp(mouse(roll, spot));
+    CHECK(marks() == "10101000");
+    CHECK(says("Clip 3, 1 bar, 1 note"));
+    rig.processor.session().undo();
+    CHECK(marks() == "10001000");
+}
+
+TEST_CASE("editor: the clip player's controls stand in named groups that keep their full names for screen readers", "[editor][play][fullscreen]") {
+    Rig rig(nullptr, false, true); // inside a host: Sync shows too
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    // On the page Copy to DAW is at hand beside Drag to host, and the piano roll has the card's height.
+    auto* toHost = widgetTitled(play, "Copy to DAW");
+    REQUIRE(toHost != nullptr);
+    CHECK(zui::visibleWithin(*toHost, rig.editor));
+    auto* slots = visibleWithParam<zui::Segmented>(*rig.editor, "clip.slot");
+    REQUIRE(slots != nullptr);
+    CHECK(play.pianoRoll().getY() == slots->getY());
+    const int onPage = play.pianoRoll().getHeight();
+    CHECK(onPage >= play.clipCard().getHeight() - 28 - 12);
+    play.setFullScreen(true);
+    rig.frames(2);
+    CHECK(play.pianoRoll().getY() <= 28 + 6 + 90); // the controls take two rows and their names
+    // Short words under a group's name; the whole name for a screen reader.
+    for (const auto& [title, text] : {std::pair{"Copy notes", "Copy"}, std::pair{"Paste notes", "Paste"}, std::pair{"Copy clip", "Copy"}, std::pair{"Paste clip", "Paste"},
+                                      std::pair{"Clear clip", "Clear"}, std::pair{"Snap", "Snap 1/16"}}) {
+        INFO(title);
+        auto* button = dynamic_cast<zui::Button*>(widgetTitled(play, title));
+        REQUIRE(button != nullptr);
+        CHECK(button->text() == text);
+        CHECK(zui::visibleWithin(*button, rig.editor));
+        CHECK(button->getBottom() < play.pianoRoll().getY());
+    }
+    play.setFullScreen(false);
+    rig.frames(2);
+    auto* clear = dynamic_cast<zui::Button*>(widgetTitled(play, "Clear clip"));
+    REQUIRE(clear != nullptr);
+    CHECK(clear->text() == "Clear clip");
+    CHECK(play.pianoRoll().getHeight() == onPage);
+}
+
+TEST_CASE("editor: a double-click on the overview shows the whole clip again", "[editor][play][fullscreen][zoom]") {
+    Rig rig;
+    rig.processor.session().edit("A clip", [](zed::Patch& p) {
+        p.clips[0] = steps(8, 128);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    auto& roll = play.pianoRoll();
+    // The place at the right end of the rows tells how far the view reaches.
+    const juce::Point<float> rightEnd(static_cast<float>(roll.getWidth()) - 30.0f, 100.0f);
+    const auto barAt = [&] {
+        roll.mouseMove(mouse(roll, rightEnd));
+        return play.pointerText().fromFirstOccurrenceOf(" ", false, false).getIntValue();
+    };
+    const int whole = barAt();
+    CHECK(whole >= 8);
+    juce::MouseWheelDetails in{};
+    in.deltaY = 0.5f;
+    for (int i = 0; i < 4; ++i)
+        roll.mouseWheelMove(mouse(roll, {80.0f, 60.0f}, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), in);
+    CHECK(barAt() <= 2);
+    const juce::Point<float> overview(200.0f, 14.0f);
+    roll.mouseDown(mouse(roll, overview));
+    roll.mouseUp(mouse(roll, overview));
+    roll.mouseDoubleClick(mouse(roll, overview));
+    CHECK(barAt() >= 8);
+    // Two quick clicks on an arrow at its end step two bars and leave the zoom alone.
+    for (int i = 0; i < 4; ++i)
+        roll.mouseWheelMove(mouse(roll, {80.0f, 60.0f}, juce::ModifierKeys(juce::ModifierKeys::commandModifier)), in);
+    const int before = barAt();
+    const juce::Point<float> arrow(static_cast<float>(roll.getWidth()) - 4.0f - 18.0f - 6.0f, 14.0f);
+    for (int i = 0; i < 2; ++i) {
+        roll.mouseDown(mouse(roll, arrow));
+        roll.mouseUp(mouse(roll, arrow));
+    }
+    roll.mouseDoubleClick(mouse(roll, arrow));
+    CHECK(barAt() == before + 2);
+    CHECK(rig.processor.clip(0).notes.size() == 128);
+}
+
 TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they go, not below the length set", "[editor][play][fullscreen]") {
     Rig rig;
     rig.processor.session().edit("Clips", [](zed::Patch& p) {
@@ -1284,7 +2258,7 @@ TEST_CASE("editor: a clip grows for notes past its end and shrinks back as they 
     CHECK(rig.processor.clip(1).notes[0].start == Catch::Approx(0.25));
 }
 
-TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen]") {
+TEST_CASE("editor: the piano roll copies, cuts and duplicates notes, and pastes them at the playhead", "[editor][play][fullscreen][clipboard]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {
         p.clips[0] = steps(1, 4); // four notes in the first beat, one bar
@@ -1446,7 +2420,132 @@ TEST_CASE("editor: the clip player and the host's transport play one at a time",
 }
 
 #ifdef _WIN32
-TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host]") {
+namespace {
+// What FL Studio 2026 puts on the clipboard for three notes in bar 2 (File > Copy to MIDI clipboard): B6, G#6
+// and F6 as FL names them, a beat apart, half a beat long, at 130 BPM.
+const std::vector<std::uint8_t> kFromFl = {
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0, 0x60, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 0x13, 0, 0xff, 0x51, 3, 7, 0x0a, 0xe2, 0, 0xff,
+    0x58, 4, 4, 2, 0x18, 8, 0, 0xff, 0x2f, 0, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 0x2b, 0, 0xff, 3, 0x0a, 0x38, 0x30, 0x38, 0x20, 0x4b, 0x69, 0x63,
+    0x6b, 0x20, 0x31, 0x83, 0x48, 0x90, 0x53, 0x64, 0x30, 0x80, 0x53, 0x40, 0x30, 0x90, 0x50, 0x64, 0x30, 0x80, 0x50, 0x40, 0x30, 0x90, 0x4d, 0x64,
+    0x30, 0x80, 0x4d, 0x40, 0, 0xff, 0x2f, 0};
+} // namespace
+
+TEST_CASE("editor: notes copied in FL Studio's piano roll paste into the clip player", "[editor][play][fullscreen][host][flpaste][clipboard]") {
+    Rig rig(nullptr, false, true);
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    play.setFullScreen(true);
+    rig.frames(3);
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    fl.midi = kFromFl;
+    juce::SystemClipboard::copyTextToClipboard("nothing to paste");
+    const auto settle = [] {
+        for (int i = 0; i < 12; ++i)
+            ztest::pumpMessages();
+    };
+    const auto empty = [&] {
+        rig.processor.session().edit("Empty", [](zed::Patch& p) {
+            p.clips[0] = {};
+            return true;
+        });
+        rig.frames(1);
+    };
+    const auto fromFl = [&](double at) { // the three notes, from beat `at`
+        const auto notes = rig.processor.clip(0).notes;
+        REQUIRE(notes.size() == 3);
+        const int keys[] = {83, 80, 77};
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(notes[i].key == keys[i]);
+            CHECK(notes[i].start == Catch::Approx(at + 0.75 + static_cast<double>(i)));
+            CHECK(notes[i].length == Catch::Approx(0.5));
+            CHECK(notes[i].velocity == Catch::Approx(100.0 / 127.0));
+        }
+    };
+    juce::String message;
+    // Ctrl+C in FL's piano roll (the keyboard hook tells the editor), Ctrl+V in Zederia's: Zederia has FL
+    // choose Copy to MIDI clipboard, and the notes come to the playhead, in the place they had in their bar.
+    CHECK_FALSE(rig.editor->hostClipboardKey('C', fl.scroller)); // FL gets its Ctrl+C as always
+    CHECK(fl.menuOpened == 0);                                   // and nothing happens until a paste
+    CHECK(play.rollKey('V', true, false, false));
+    settle();
+    CHECK(fl.menuOpened == 1);
+    CHECK(fl.menuKeys == std::vector<int>{VK_DOWN, VK_RIGHT, VK_UP, VK_UP, VK_RETURN});
+    CHECK(fl.chosen == 6);
+    CHECK(fl.openMenus() == 0);
+    fromFl(0.0);
+    CHECK(rig.processor.session().history().undoLabel() == "Paste notes"); // one step to undo
+    rig.processor.session().undo();
+    CHECK(rig.processor.clip(0).notes.empty());
+    // Again at bar 3: from the clipboard now, without FL's menu.
+    play.setPlayhead(8.0);
+    REQUIRE(play.pasteNotes(message));
+    CHECK(message.contains("Pasted 3 notes"));
+    CHECK(fl.menuOpened == 1);
+    fromFl(8.0);
+    // Notes copied in Zederia after that are the latest copy; and FL's again after another Ctrl+C there.
+    play.setPlayhead(0.0);
+    REQUIRE(play.copyNotes(message));
+    empty();
+    REQUIRE(play.pasteNotes(message));
+    CHECK(rig.processor.clip(0).notes[0].start == Catch::Approx(0.0)); // Zederia's own start on the playhead
+    CHECK(fl.menuOpened == 1);
+    empty();
+    rig.editor->hostClipboardKey('C', fl.roll);
+    // Paste clip takes FL's notes as a whole clip, with their tempo and name.
+    auto* paste = dynamic_cast<zui::Button*>(widgetTitled(play, "Paste clip"));
+    REQUIRE(paste != nullptr);
+    paste->onClick();
+    settle();
+    CHECK(fl.menuOpened == 2);
+    fromFl(4.0); // bar 2, where they are in FL
+    CHECK(rig.processor.clip(0).bars == 2.0);
+    CHECK(rig.processor.clip(0).tempo == Catch::Approx(130.0).margin(0.01));
+    CHECK(rig.processor.clip(0).name == "808 Kick 1");
+
+    // A menu of another shape (another version of FL): Zederia closes it and chooses nothing.
+    empty();
+    const auto before = rig.processor.clip(0);
+    fl.menuKeys.clear();
+    fl.chosen = -1;
+    fl.fileMenuHeight = 247; // an item more
+    rig.editor->hostClipboardKey('C', fl.roll);
+    CHECK(play.pasteNotes(message));
+    settle();
+    CHECK(fl.chosen == -1);
+    CHECK(fl.openMenus() == 0);
+    CHECK(fl.menuKeys == std::vector<int>{VK_DOWN, VK_RIGHT, VK_ESCAPE, VK_ESCAPE});
+    CHECK(rig.processor.clip(0) == before);
+    CHECK(rig.editor->helpStrip().showingMessage());
+    fl.fileMenuHeight = 222;
+    // Choosing the item by hand then works: the clipboard has a later copy, and FL is not asked.
+    REQUIRE(zui::copyClipToClipboard("", kFromFl, {}) != 0);
+    const int opened = fl.menuOpened;
+    REQUIRE(play.pasteNotes(message));
+    CHECK(fl.menuOpened == opened);
+    fromFl(0.0);
+    // The piano roll closed since the copy, and notes cut there: Zederia says what to do.
+    empty();
+    juce::SystemClipboard::copyTextToClipboard("nothing to paste");
+    rig.editor->hostClipboardKey('C', fl.roll);
+    ShowWindow(fl.roll, SW_HIDE);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("Open FL Studio's piano roll"));
+    ShowWindow(fl.roll, SW_SHOWNA);
+    rig.editor->hostClipboardKey('X', fl.roll);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("cut"));
+    // Ctrl+C elsewhere in FL is no copy of notes.
+    rig.editor->hostClipboardKey('C', fl.playlist);
+    CHECK_FALSE(play.pasteNotes(message));
+    CHECK(message.contains("cut"));
+    CHECK(rig.processor.clip(0).notes.empty());
+    CHECK(fl.menuOpened == opened);
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Copy clip copied", "[editor][play][fullscreen][host][clipboard]") {
     Rig rig(nullptr, false, true); // inside a host: the keyboard hook is in place
     REQUIRE(zui::PresetKeys::hooked());
     rig.processor.session().edit("A clip", [](zed::Patch& p) {

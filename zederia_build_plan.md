@@ -43,7 +43,7 @@ Producers and sound designers; preset and sample-pack makers; developers and AI 
 
 Windows 10/11 x64 first: VST3, Standalone, CLAP. macOS (AU, VST3, CLAP, universal binary) is the first port after version 1, so the core must stay portable: no platform calls outside clearly isolated files.
 
-Zederia works without an internet connection. It has no activation step and sends no telemetry. The one thing it contacts is `api.github.com`, once a day, to ask for the newest version (since 1.1.1; it can be switched off in the preferences); an update is downloaded from GitHub only when the user asks for it.
+Zederia works without an internet connection. It has no activation step and sends no telemetry. The one thing it contacts is `api.github.com`, once a day and when the user clicks the update icon, to ask for the newest version (since 1.1.1; the daily question can be switched off in the preferences); an update is downloaded from GitHub only when the user asks for it.
 
 ---
 

@@ -48,9 +48,14 @@ extern const char* kUntrustedNote;
 // Schemas reused by several tools.
 J targetSchema();
 J notesSchema(); // [{note, start, length, velocity}]
-// A clip from write_clip-style arguments (name, bars, beats_per_bar, tempo, key, root, notes).
+// A clip from write_clip-style arguments (name, bars, beats_per_bar, tempo, key, root, notes, markers).
 zed::Clip clipFromArgs(const J& args);
 J clipToJson(const zed::Clip& clip);
+// The clip's markers in the order of their beats: [{beat, place, text}], `place` as the piano roll's ruler
+// counts ("5.1.1": bar, beat, sixteenth).
+J markersToJson(const zed::Clip& clip);
+// Where a marker goes: {"beat": 16} or {"bar": 5}, the start of that bar. `path` is the object's pointer.
+double markerPlaceArg(const J& object, int beatsPerBar, const std::string& path);
 std::string displayName(const zed::Patch& patch);
 
 } // namespace zmcp

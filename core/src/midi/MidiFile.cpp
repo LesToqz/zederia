@@ -1,5 +1,7 @@
 #include "zederia/midi/MidiFile.h"
 
+#include "zederia/patch/ClipMarkers.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -8,6 +10,7 @@ namespace zed::midi {
 namespace {
 
 constexpr std::size_t kMaxFileBytes = 16u * 1024u * 1024u;
+constexpr std::size_t kMaxFileMarkers = 4096; // read; a clip keeps the first kMaxClipMarkers
 
 struct Reader {
     std::span<const std::uint8_t> data;
@@ -201,6 +204,10 @@ bool readNotes(std::span<const std::uint8_t> bytes, std::vector<ClipNote>& notes
                     info.minor = d[1] != 0;
                 } else if (type == 0x03 && info.name.empty()) {
                     info.name.assign(reinterpret_cast<const char*>(d), std::min<std::uint32_t>(len, 128));
+                } else if (type == 0x06 && info.markers.size() < kMaxFileMarkers) {
+                    ClipMarker marker{static_cast<double>(tick) / division, markerText({reinterpret_cast<const char*>(d), len})};
+                    if (!marker.text.empty())
+                        info.markers.push_back(std::move(marker));
                 } else if (type == 0x2F) {
                     endTicks = std::max(endTicks, static_cast<double>(tick));
                 }
@@ -248,6 +255,10 @@ bool readNotes(std::span<const std::uint8_t> bytes, std::vector<ClipNote>& notes
     std::stable_sort(notes.begin(), notes.end(), [](const ClipNote& a, const ClipNote& b) {
         return a.start != b.start ? a.start < b.start : a.key < b.key;
     });
+    std::sort(info.markers.begin(), info.markers.end(), [](const ClipMarker& a, const ClipMarker& b) {
+        return a.beat != b.beat ? a.beat < b.beat : a.text < b.text;
+    });
+    info.markers.erase(std::unique(info.markers.begin(), info.markers.end()), info.markers.end());
     return true;
 }
 
@@ -263,6 +274,8 @@ bool clipFromFile(std::span<const std::uint8_t> bytes, Clip& clip, std::string& 
     Clip out;
     out.name = info.name;
     out.notes = std::move(notes);
+    out.markers = std::move(info.markers);
+    tidyMarkers(out);
     out.tempo = std::clamp(info.tempo, 20.0, 999.0);
     out.beatsPerBar = info.beatsPerBar;
     double last = 0.0;
@@ -282,12 +295,13 @@ bool clipFromFile(std::span<const std::uint8_t> bytes, Clip& clip, std::string& 
     return true;
 }
 
-std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter) {
+std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter, bool markers) {
     ticksPerQuarter = std::clamp(ticksPerQuarter, 24, 32767);
     struct Event {
         std::uint64_t tick;
-        int order; // at one tick: note-offs, then note-ons
+        int order; // at one tick: markers, then note-offs, then note-ons
         std::uint8_t status, d1, d2;
+        const std::string* marker = nullptr; // its text: a marker event in place of the three bytes
     };
     std::vector<Event> events;
     const auto ticks = [&](double beats) { return static_cast<std::uint64_t>(std::llround(std::max(beats, 0.0) * ticksPerQuarter)); };
@@ -298,6 +312,10 @@ std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter) {
         events.push_back({on, 1, 0x90, key, velocity});
         events.push_back({off, 0, 0x80, key, 0});
     }
+    if (markers)
+        for (const ClipMarker& m : clip.markers)
+            if (m.beat <= clip.lengthBeats() + 1.0e-9) // one after the end would make the file longer than the clip
+                events.push_back({ticks(m.beat), -1, 0, 0, 0, &m.text});
     std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
         return a.tick != b.tick ? a.tick < b.tick : a.order < b.order;
     });
@@ -324,6 +342,12 @@ std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter) {
     for (const Event& e : events) {
         putVlq(track, static_cast<std::uint32_t>(e.tick - at));
         at = e.tick;
+        if (e.marker != nullptr) {
+            track.insert(track.end(), {0xFF, 0x06});
+            putVlq(track, static_cast<std::uint32_t>(e.marker->size()));
+            track.insert(track.end(), e.marker->begin(), e.marker->end());
+            continue;
+        }
         track.push_back(e.status);
         track.push_back(e.d1);
         track.push_back(e.d2);
