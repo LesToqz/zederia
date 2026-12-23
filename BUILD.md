@@ -344,7 +344,8 @@ nothing when it is not:
    gh api repos/LesToqz/zederia/releases/latest --jq '.tag_name, .draft, .prerelease, (.assets[] | .name, .size, .digest)'
    ```
 
-   Then open the version before: its icon appears within a day of its last check. To see it at once,
+   Then open the version before: its icon lights up within a day of its last check, or at once when
+   you click it. 1.1.1 has no icon to click before it knows of a newer version: to see it at once,
    set `last_update_check` to `0` in `%APPDATA%\Zederia\settings.json` and open Zederia's window
    again.
 8. **Push `master`.** The website shows the latest release by itself, but its pages also hold the

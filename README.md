@@ -49,11 +49,11 @@ copy of the factory presets in `Documents\Zederia\Presets`. The
 installer is not code-signed; [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) says what Windows
 shows and how to continue.
 
-**Updates.** Zederia asks GitHub (`api.github.com`) for the newest version at most once a day and
-shows an update icon in its top bar when there is one; a click downloads the installer, checks it
-and starts it when you say so. Switch the check off with **Updates** in the preferences. Without an
-internet connection everything else works the same. Versions before 1.1.1 do not look for updates:
-install 1.1.1 by hand once.
+**Updates.** Zederia asks GitHub (`api.github.com`) for the newest version at most once a day, and
+whenever you click the update icon in its top bar. The icon lights up when there is a newer one;
+Zederia then downloads the installer, checks it and starts it when you say so. Switch the daily
+check off with **Updates** in the preferences. Without an internet connection everything else works
+the same. Versions before 1.1.1 do not look for updates: install 1.1.1 by hand once.
 
 ## Documents
 

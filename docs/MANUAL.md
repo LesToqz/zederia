@@ -48,10 +48,10 @@ scans for plug-ins, with no extra search folder. The Standalone has a Start menu
 **Choose the parts** on the components page to leave out a part; the factory content is always
 installed.
 
-To upgrade, click the update icon when it shows in the top bar ([Updates](#updates)), or run the
-newer installer yourself. Versions before 1.1.1 never show the icon: install the newer version
-over them by hand once. The installer removes the files of the version before it first, so nothing
-stale is left. To uninstall, use **Apps & features** (Installed apps) in the Windows settings. Both
+To upgrade, click the update icon in the top bar ([Updates](#updates)), or run the newer installer
+yourself. Versions before 1.1.1 have no such icon: install the newer version over them by hand
+once. The installer removes the files of the version before it first, so nothing stale is left. To
+uninstall, use **Apps & features** (Installed apps) in the Windows settings. Both
 keep your own files: `Documents\Zederia` (your presets, wavetables, clips, renders and packs) and
 the settings in `%APPDATA%\Zederia`.
 
@@ -61,8 +61,8 @@ The window has four layers that stay in place on every page:
 
 - **The header**: the logo plate, the preset bar (menu, preset name, Save, History, the A and B
   sides of the compare, Quality, FX off, the output scope, meter and master volume) and the
-  **page tabs**: SYNTH, FX, MOD, TABLE, PLAY, LIBRARY and AGENT. Beside the menu an update icon
-  shows while there is a newer version of Zederia ([Updates](#updates)).
+  **page tabs**: SYNTH, FX, MOD, TABLE, PLAY, LIBRARY and AGENT. The icon beside the menu looks for
+  a newer version of Zederia, and lights up when there is one ([Updates](#updates)).
 - **The page** you chose.
 - **The modulation dock**: the eight macros, and the envelopes, LFOs and Flux generators, each
   with a chip you drag onto a control to modulate it, its graph and its controls.
@@ -427,12 +427,20 @@ Updates.
 
 ### Updates
 
-Zederia asks GitHub (`api.github.com`) for its newest version at most once a day, when its window
-opens. The question holds nothing about you or your sounds; GitHub sees the internet address it
-comes from, as any website does. When there is a newer version, an update icon shows in the top
-bar, beside the menu, until that version is installed. Click it:
+The icon beside the menu in the top bar is for updates. While it shows two arrows in a circle, no
+newer version is known: click it to look for one now. The popup then says that you are up to date,
+with the version you have, or offers the newer one. **What's new** opens the newest version's page
+on GitHub in the browser, and **Try again** looks once more.
 
-1. The popup names the new version. **What's new** opens its page on GitHub in the browser.
+Zederia also looks by itself, at most once a day, when its window opens. When there is a newer
+version, the icon lights up as a download arrow and stays so until that version is installed.
+
+Either way Zederia asks GitHub (`api.github.com`). The question holds nothing about you or your
+sounds; GitHub sees the internet address it comes from, as any website does.
+
+To update, click the lit icon:
+
+1. The popup names the new version. **What's new** tells what is in it.
 2. **Update now** downloads the installer (about 35 MB) and shows the progress; **Cancel** stops
    it. You can close the popup and go on playing: a message says when the installer is there. It is
    kept only when its size and SHA-256 are the ones GitHub gives for the release.
@@ -442,8 +450,9 @@ bar, beside the menu, until that version is installed. Click it:
    again: it is not downloaded a second time.
 
 Nothing is downloaded or installed until you say so. **Updates** in the preferences switches the
-daily question off. Without an internet connection, or when GitHub does not answer, there is no
-message and Zederia works as always; it asks again the next day.
+daily look off; a click on the icon still works. Without an internet connection, or when GitHub
+does not answer, the daily look says nothing and Zederia works as always; it asks again the next
+day. A click says that it did not work.
 
 ## 12. Files and folders
 
