@@ -1,4 +1,5 @@
 #include "../support/TestUtil.h"
+#include "zederia/patch/ClipMarkers.h"
 #include "zederia/patch/PatchIO.h"
 #include "zederia/util/Math.h"
 
@@ -466,6 +467,70 @@ TEST_CASE("patch: migration runs step by step", "[patch][migration]") {
     CHECK(issues[0].code == "missing_field");
 }
 
+TEST_CASE("patch: a clip's markers are numbered, kept in order and hold one line of clean text", "[patch][play][markers]") {
+    Clip c;
+    const auto texts = [&c] {
+        std::string out;
+        for (const ClipMarker& m : c.markers)
+            out += (out.empty() ? "" : "|") + m.text;
+        return out;
+    };
+    // The first says 1, the second 2, wherever they go; a text of their own keeps the count going.
+    CHECK(addMarker(c, 8.0) == 0);
+    CHECK(addMarker(c, 0.0) == 0);
+    CHECK(texts() == "2|1");
+    renameMarker(c, 1, "main song");
+    CHECK(addMarker(c, 4.0) == 1);
+    CHECK(texts() == "2|3|main song");
+    // Taking one away renames no other, and no number comes twice.
+    c.markers.erase(c.markers.begin());
+    CHECK(nextMarkerText(c) == "4"); // the third one, but a marker says 3
+    CHECK(addMarker(c, 12.0) == 2);
+    CHECK(texts() == "3|main song|4");
+    c.markers.clear();
+    CHECK(nextMarkerText(c) == "1");
+    // Moving keeps the order of the beats; at a beat that has one it comes after it.
+    addMarker(c, 0.0, "a");
+    addMarker(c, 4.0, "b");
+    addMarker(c, 8.0, "c");
+    CHECK(moveMarker(c, 0, 5.0) == 1);
+    CHECK(texts() == "b|a|c");
+    CHECK(moveMarker(c, 2, 4.0) == 1);
+    CHECK(texts() == "b|c|a");
+    CHECK(moveMarker(c, 0, -3.0) == 0);
+    CHECK(c.markers[0].beat == 0.0);
+    CHECK(moveMarker(c, 2, 1.0e9) == 2);
+    CHECK(c.markers[2].beat == kMaxMarkerBeat);
+    CHECK(moveMarker(c, 3, 1.0) == -1);
+    // A text cleared gives the number back.
+    renameMarker(c, 1, "  \t ");
+    CHECK(texts() == "b|2|a");
+    renameMarker(c, 7, "nobody"); // no such marker: nothing happens
+    CHECK(texts() == "b|2|a");
+
+    CHECK(markerText("  Verse\r\nA\x01 ") == "Verse  A");
+    CHECK(markerText("caf\xc3\xa9") == "caf\xc3\xa9");       // UTF-8 stays
+    CHECK(markerText("caf\xe9 \x93x\x94") == "caf\xc3\xa9  x"); // Latin-1, as old files have it
+    CHECK(markerText("\xc0\xaf").size() == 4);                // an overlong form is no UTF-8
+    CHECK(markerText("\xed\xa0\x80 \xf4\x90\x80\x80").find("\xed\xa0") == std::string::npos); // nor a surrogate
+    std::string emoji;
+    for (int i = 0; i < 40; ++i)
+        emoji += "\xf0\x9f\x8e\xb5";
+    CHECK(markerText(emoji) == emoji.substr(0, kMaxMarkerText));
+    CHECK(markerText("ab" + emoji).size() == kMaxMarkerText - 2); // never through a character
+    // As many as a clip takes, and no more.
+    Clip full;
+    for (int i = 0; i < kMaxClipMarkers; ++i)
+        REQUIRE(addMarker(full, i) == i);
+    CHECK(addMarker(full, 1.0) == -1);
+    CHECK(full.markers.back().text == "128");
+    full.markers.push_back({0.5, ""});
+    tidyMarkers(full);
+    CHECK(full.markers.size() == static_cast<std::size_t>(kMaxClipMarkers));
+    CHECK(full.markers[1].beat == 0.5);
+    CHECK(full.markers[1].text == "128"); // 2 is taken, and so are the others: the last one's place went to it
+}
+
 TEST_CASE("patch: patterns, chord notes, clips and drawn effect curves round-trip and are validated", "[patch][play]") {
     Patch p;
     p.arpPatterns[3].steps = {ArpStep{}, ArpStep{StepState::Tie, 1.0, 0, 1}, ArpStep{StepState::On, 0.25, -12, 4}};
@@ -477,6 +542,8 @@ TEST_CASE("patch: patterns, chord notes, clips and drawn effect curves round-tri
     p.clips[7].key = "E minor";
     p.clips[7].root = 52;
     p.clips[7].notes = {{0.0, 0.5, 40, 0.9}, {0.75, 0.25, 43, 0.6}};
+    p.clips[7].markers = {{0.0, "main \"song\""}, {4.5, "2"}, {4.5, "\xe0\xae\xaa\xe0\xae\xbe"}}; // Tamil
+    p.clips[2].markers = {{8.0, "1"}}; // a clip of markers only, no notes yet
     const int slot = p.addFxSlot(0, Registry::get().effectIndex("drive"));
     p.fxCurves[0][static_cast<std::size_t>(slot)][1].points = {{0.0, 0.0, 0.0}, {0.5, 0.9, -0.4}, {1.0, 1.0, 0.0}};
     for (const bool compact : {false, true}) {
@@ -516,6 +583,20 @@ TEST_CASE("patch: patterns, chord notes, clips and drawn effect curves round-tri
     CHECK(clipIssue.patch.clips[0].notes[0].key == 127);
     REQUIRE(clipIssue.issues.size() == 2);
     CHECK(clipIssue.issues[1].path == "/clip/clips/0/notes/0/speed");
+    // Markers in any order come out in the order of their beats, and those without a text are numbered.
+    const LoadResult markers = issuesOf("\"clip\":{\"clips\":[{\"markers\":[{\"beat\":8,\"text\":\"Chorus\"},{\"beat\":16},{\"beat\":0,\"text\":\" \"},"
+                                        "{\"beat\":-1,\"text\":\"Pickup\",\"colour\":\"red\"}]}]}");
+    REQUIRE(markers.ok());
+    CHECK(markers.patch.clips[0].markers == std::vector<ClipMarker>{{0.0, "1"}, {0.0, "Pickup"}, {8.0, "Chorus"}, {16.0, "4"}});
+    REQUIRE(markers.issues.size() == 2);
+    CHECK(markers.issues[0].path == "/clip/clips/0/markers/3/beat");
+    CHECK(markers.issues[1].path == "/clip/clips/0/markers/3/colour");
+    std::string many;
+    for (int i = 0; i <= kMaxClipMarkers; ++i)
+        many += std::string(i ? "," : "") + "{\"beat\":1}";
+    const LoadResult tooMany = issuesOf("\"clip\":{\"clips\":[{\"markers\":[" + many + "]}]}");
+    CHECK_FALSE(tooMany.ok());
+    CHECK(tooMany.issues[0].path == "/clip/clips/0/markers");
     const LoadResult curve = issuesOf("\"fx\":{\"a\":[{\"type\":\"drive\",\"curve_a\":{\"points\":[{\"x\":0,\"y\":2}]}}]}");
     REQUIRE(curve.ok());
     CHECK(curve.patch.fxCurves[0][0][0].points[0].y == 1.0);

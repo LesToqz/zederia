@@ -585,6 +585,19 @@ std::vector<ClipIssue> validateClip(const Clip& clip, const Key& key) {
             }
         }
     }
+    if (static_cast<int>(clip.markers.size()) > kMaxClipMarkers)
+        add(true, "too_many_markers", "/markers", "the clip has " + std::to_string(clip.markers.size()) + " markers; at most " +
+            std::to_string(kMaxClipMarkers) + " are allowed", "keep the markers that name a section");
+    for (std::size_t i = 0; i < clip.markers.size(); ++i) {
+        const auto& m = clip.markers[i];
+        const std::string p = "/markers/" + std::to_string(i);
+        if (m.beat > end + 1e-9)
+            add(false, "marker_past_end", p, "the marker \"" + m.text + "\" is at beat " + beatsText(m.beat) + ", after the clip ends at beat " + beatsText(end),
+                "move it inside the clip or make the clip longer; a MIDI file leaves it out");
+        if (i > 0 && std::abs(m.beat - clip.markers[i - 1].beat) < 1e-9)
+            add(false, "marker_same_place", p, "the markers \"" + clip.markers[i - 1].text + "\" and \"" + m.text + "\" are at the same place (beat " + beatsText(m.beat) +
+                "), so one covers the other", "move or remove one of them");
+    }
     if (!outside.empty()) {
         std::string list;
         for (std::size_t i = 0; i < outside.size() && i < 12; ++i)

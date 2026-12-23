@@ -3,6 +3,7 @@
 // content, and the MIDI file reader and writer.
 #include "../support/EngineRig.h"
 #include "zederia/midi/MidiFile.h"
+#include "zederia/patch/ClipMarkers.h"
 #include "zederia/play/Player.h"
 #include "zederia/render/OfflineRenderer.h"
 
@@ -701,6 +702,58 @@ TEST_CASE("play: a clip from a MIDI file plays back what the file holds", "[play
         CHECK(notes[i].on == static_cast<std::int64_t>(std::ceil(read.notes[i].start * kBeat - 1e-6)));
         CHECK(notes[i].velocity == Approx(read.notes[i].velocity).margin(1e-6));
     }
+}
+
+TEST_CASE("play: a clip's markers go to a MIDI file and back, and change nothing that plays", "[play][clip][midi][markers]") {
+    Clip clip;
+    clip.bars = 4;
+    clip.notes = {{0.0, 1.0, 60, 0.8}, {4.0, 1.0, 64, 0.8}, {15.0, 1.0, 67, 0.8}};
+    addMarker(clip, 0.0, "Verse");
+    addMarker(clip, 4.0);
+    addMarker(clip, 4.0, "caf\xc3\xa9");
+    addMarker(clip, 9.25);
+    addMarker(clip, 16.0, "End");
+    addMarker(clip, 20.0, "Later"); // after the clip's end: the file would get longer with it
+    Clip read;
+    std::string error;
+    REQUIRE(midi::clipFromFile(midi::clipToFile(clip), read, error));
+    CHECK(read.bars == 4.0);
+    CHECK(read.markers == std::vector<ClipMarker>{{0.0, "Verse"}, {4.0, "2"}, {4.0, "caf\xc3\xa9"}, {9.25, "4"}, {16.0, "End"}});
+    // Without them the file is the one the notes alone make.
+    Clip plain = clip;
+    plain.markers.clear();
+    CHECK(midi::clipToFile(clip, 960, false) == midi::clipToFile(plain));
+    CHECK(midi::clipToFile(clip) != midi::clipToFile(plain));
+    // The clip plays the same with them.
+    Patch p;
+    p.clips[0] = clip;
+    PlayRig with(p);
+    with.engine.playClip(0.0);
+    with.runFor(8 * kBeat);
+    p.clips[0] = plain;
+    PlayRig without(p);
+    without.engine.playClip(0.0);
+    without.runFor(8 * kBeat);
+    const auto a = with.notes(), b = without.notes();
+    REQUIRE(a.size() == b.size());
+    REQUIRE(a.size() == 2);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].key == b[i].key);
+        CHECK(a[i].on == b[i].on);
+    }
+
+    // Another program's file: the markers in a track of their own, repeated in the next, one in Latin-1,
+    // one blank; a cue point is no marker.
+    const std::vector<std::uint8_t> file = {
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 2, 0, 96, // 96 ticks per quarter
+        'M', 'T', 'r', 'k', 0, 0, 0, 28, 0, 0xFF, 0x06, 1, 'A', 0, 0xFF, 0x07, 1, 'q', 96, 0xFF, 0x06, 4, 'c', 'a', 'f', 0xE9,
+        96, 0xFF, 0x06, 2, ' ', ' ', 0, 0xFF, 0x2F, 0,
+        'M', 'T', 'r', 'k', 0, 0, 0, 17, 0, 0xFF, 0x06, 1, 'A', 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xFF, 0x2F, 0};
+    std::vector<ClipNote> notes;
+    midi::FileInfo info;
+    REQUIRE(midi::readNotes(file, notes, info, error));
+    REQUIRE(notes.size() == 1);
+    CHECK(info.markers == std::vector<ClipMarker>{{0.0, "A"}, {1.0, "caf\xc3\xa9"}});
 }
 
 TEST_CASE("play: MIDI out carries only what the play features made", "[play][midi]") {

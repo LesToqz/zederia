@@ -70,6 +70,9 @@ inline constexpr int kNumArpPatterns = 12;
 inline constexpr int kMaxArpSteps = 32;
 inline constexpr int kNumClips = 8;
 inline constexpr int kMaxClipNotes = 4096;
+inline constexpr int kMaxClipMarkers = 128;
+inline constexpr std::size_t kMaxMarkerText = 128;    // bytes of UTF-8
+inline constexpr double kMaxMarkerBeat = 4096.0;      // the latest a note may start, too
 inline constexpr int kMaxChordNotes = 12;
 
 enum class StepState : std::uint8_t { On, Tie, Rest };
@@ -102,6 +105,14 @@ struct ClipNote {
     bool operator==(const ClipNote&) const = default;
 };
 
+// A marker: a text at a place in a clip, a tag under the piano roll's ruler. It changes nothing that
+// plays. patch/ClipMarkers.h adds, names and orders them.
+struct ClipMarker {
+    double beat = 0.0; // quarter notes from the start of the clip
+    std::string text;  // its number until it is given another text
+    bool operator==(const ClipMarker&) const = default;
+};
+
 // A clip (plan 3.9): a note list with its length and the tempo and key it was written in.
 struct Clip {
     std::string name;
@@ -115,6 +126,7 @@ struct Clip {
     std::string key;      // hint, for example "C minor"; may be empty
     int root = 60;        // the key that plays the clip untransposed when a key starts it
     std::vector<ClipNote> notes;
+    std::vector<ClipMarker> markers; // in the order of their beats
     bool empty() const { return notes.empty(); }
     double lengthBeats() const { return bars * beatsPerBar; }
     bool operator==(const Clip&) const = default;
