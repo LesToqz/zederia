@@ -199,9 +199,10 @@ void ParamWidget::setParam(int param) {
     setHelp(name, str(d.description));
     shown_ = value();
     arcsGeneration_ = -1;
-    // The module's power switch, when it has one: its controls read as off while it is off.
+    // The module's power switch, when it has one: its controls read as off while it is off. A retired
+    // switch (the clip player's) turns nothing off any more.
     powerParam_ = own.module.empty() ? -1 : reg.indexOf(own.module + ".on");
-    if (powerParam_ == param_)
+    if (powerParam_ == param_ || (powerParam_ >= 0 && reg.at(powerParam_).retired))
         powerParam_ = -1;
     bypassed_ = powerParam_ >= 0 && ctx_.processor.plainValue(powerParam_) < 0.5;
     repaint();
@@ -1090,8 +1091,13 @@ void Segmented::draw(juce::Graphics& g) {
             drawPanel(g, key, active ? t.selection : t.raised);
         }
         const juce::String name = i < static_cast<int>(names.size()) ? names[static_cast<std::size_t>(i)] : choiceName(d, i);
+        const int mark = markOf ? markOf(i) : 0;
         drawText(g, name, seg.reduced(3.0f, 0.0f), fittingSize(name, seg.getWidth() - 6.0f, kTextSmall + 0.5f, i == current),
-                 i == current ? t.text : t.textDim, juce::Justification::centred, i == current);
+                 i == current ? t.text : markOf && mark == 0 ? t.textFaint : t.textDim, juce::Justification::centred, i == current);
+        if (mark > 0) {
+            g.setColour(mark > 1 ? t.lamp : t.control.withAlpha(i == current ? 1.0f : 0.7f));
+            g.fillRect(juce::Rectangle<float>(8.0f, 2.0f).withCentre({seg.getCentreX(), seg.getBottom() - 3.5f}));
+        }
     }
     drawDecorations(g, getLocalBounds().toFloat());
 }

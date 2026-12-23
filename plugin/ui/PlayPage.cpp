@@ -364,7 +364,7 @@ public:
                             "or double-click to type.");
         }
     }
-    bool large = false; // the tempo's window, with a large figure
+    bool large = false; // a window of its own, with a large figure
 
     double value() const {
         const auto& c = page_.clip();
@@ -398,7 +398,7 @@ public:
             }
             auto inner = area.reduced(8.0f, 4.0f);
             const auto legend = inner.removeFromTop(14.0f);
-            drawText(g, "BPM", legend, kTextSmall, t.textDim);
+            drawText(g, getTitle(), legend, kTextSmall, t.textDim);
             if (follows) // the clip follows the host's tempo now: its own is kept for later
                 drawText(g, "host", legend, kTextSmall, t.lamp, juce::Justification::centredRight);
             const juce::String v = text();
@@ -2189,7 +2189,7 @@ public:
     // What a copy, cut, paste or duplicate did, for the help strip: "Pasted 6 notes at the playhead."
     juce::String said(int count, const juce::String& what) const {
         if (count <= 0)
-            return what == "Pasted" ? "Copy notes first (Ctrl+C or Copy notes), then paste them." : "The clip has no notes.";
+            return what == "Pasted" ? "Copy some notes first (Ctrl+C), then paste them." : "The clip has no notes.";
         return what + " " + juce::String(count) + (count == 1 ? " note" : " notes") + (what == "Pasted" ? " at the playhead." : ".");
     }
     bool say(int count, const juce::String& what) {
@@ -2392,8 +2392,32 @@ class LayoutCard final : public Card {
 public:
     LayoutCard(juce::String title, Family f, std::function<void(juce::Rectangle<int>)> layout) : Card(std::move(title), f), layout_(std::move(layout)) {}
     void layoutBody(juce::Rectangle<int> body) override {
+        groups.clear();
         if (layout_)
             layout_(body);
+    }
+    // Named groups of controls, as an effect's in the rack: the name over them and a groove between
+    // each group and the one before it. The layout fills them in.
+    struct Group {
+        juce::String name;
+        juce::Rectangle<int> area;
+        bool groove = false; // on its left
+    };
+    std::vector<Group> groups;
+    static constexpr int kGroupName = 18, kGroupGap = 18; // a name's row over its group; from group to group
+    void draw(juce::Graphics& g) override {
+        Card::draw(g);
+        const Theme& t = theme();
+        for (const auto& group : groups) {
+            drawText(g, group.name.toUpperCase(), group.area.toFloat().withHeight(14.0f), kTextSmall, t.textFaint, juce::Justification::centredLeft, true);
+            if (group.groove) {
+                const juce::Rectangle<int> line(group.area.getX() - kGroupGap / 2, group.area.getY() + 2, 1, group.area.getHeight() - 2);
+                g.setColour(juce::Colours::black.withAlpha(t.dark ? 0.45f : 0.15f));
+                g.fillRect(line);
+                g.setColour(juce::Colours::white.withAlpha(t.dark ? 0.05f : 0.4f));
+                g.fillRect(line.translated(1, 0));
+            }
+        }
     }
 
 private:
@@ -2484,11 +2508,12 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     slots.names = {"1", "2", "3", "4", "5", "6", "7", "8"};
     slots.showLabel = false;
     slots.labelledBy = "Clip player";
+    slots.markOf = [this](int i) { return !filled_.test(static_cast<std::size_t>(i)) ? 0 : i == clipSlot() && ctx_.processor.engine().clipPlaying() ? 2 : 1; };
     clipTabs_ = &slots;
     auto& import = parts_.add<Button>(*clips_, "Import MIDI", Glyph::Folder);
     auto& exportButton = parts_.add<Button>(*clips_, "Export MIDI", Glyph::Save);
     auto& drag = parts_.add<Button>(*clips_, "Drag to host", Glyph::Grip);
-    auto& quantize = parts_.add<Button>(*clips_, "Quantize");
+    auto& quantize = parts_.add<Button>(*clips_, "Quantize", Glyph::ChevronDown);
     auto& clearClip = parts_.add<Button>(*clips_, "Clear clip", Glyph::Trash);
     importButton_ = &import;
     exportButton_ = &exportButton;
@@ -2547,10 +2572,6 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     loop_ = &play(parts_.add<Toggle>(*clips_, ctx, "clip.loop", "Loop"));
     midiOut_ = &play(parts_.add<Toggle>(*clips_, ctx, "global.midi_out", "MIDI out"));
     midiThru_ = &play(parts_.add<Toggle>(*clips_, ctx, "global.midi_thru", "MIDI thru"));
-    clipItems_ = {{&import, 128, 24},          {&exportButton, 128, 24}, {&drag, 128, 24, true},     {&quantize, 128, 24},
-                  {&clearClip, 128, 24, true}, {loop_, 128, 22},         {midiOut_, 128, 22, true}, {midiThru_, 128, 22},
-                  {clipInfo_, 260, 16, true}};
-
     // The transport and full screen, in the card's header (Play and Stop come down into the
     // controls in full screen).
     fullButton_ = &parts_.add<Button>(*clips_, "Full screen", Glyph::Expand);
@@ -2575,6 +2596,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     tempo_ = &parts_.add<ClipNumber>(*clips_, ctx, *this, ClipNumber::Field::Tempo);
     tempo_->large = true;
     bars_ = &parts_.add<ClipNumber>(*clips_, ctx, *this, ClipNumber::Field::Bars);
+    bars_->large = true;
     sync_ = &play(parts_.add<Toggle>(*clips_, ctx, "clip.sync", "Sync"));
     copyHostButton_ = &parts_.add<Button>(*clips_, "Copy to DAW", Glyph::Export);
     copyClipButton_ = &parts_.add<Button>(*clips_, "Copy clip", Glyph::Copy);
@@ -2599,7 +2621,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
     };
     copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI "
                                             "file to paste into a host or a folder.");
-    copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
+    copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste beside it puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
                                           "Studio's piano roll.");
     pasteClipButton_->setHelp("Paste clip", "Replaces this slot's clip with the one copied.");
     copyHostButton_->onClick = [this] {
@@ -2622,9 +2644,21 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(error.isNotEmpty() ? error : juce::String("Copy a clip first."));
         }
     };
-    fullOnly_ = {tempo_, bars_, sync_, copyHostButton_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_, snapButton_};
+    // Under a group's name a button says only what it does; its own name stays whole for screen readers.
+    for (Button* b : {copyClipButton_, copyNotesButton_})
+        b->setText("Copy");
+    for (Button* b : {pasteClipButton_, pasteNotesButton_})
+        b->setText("Paste");
+    copyClipButton_->setTitle("Copy clip");
+    pasteClipButton_->setTitle("Paste clip");
+    copyNotesButton_->setTitle("Copy notes");
+    pasteNotesButton_->setTitle("Paste notes");
+    fullOnly_ = {tempo_, bars_, sync_, copyClipButton_, pasteClipButton_, copyNotesButton_, pasteNotesButton_, snapButton_};
     for (auto* c : fullOnly_)
         c->setVisible(false);
+    // On the page: what brings a clip in and out in pairs, then the switches.
+    clipItems_ = {{&import, 132, 24}, {&exportButton, 132, 24}, {copyHostButton_, 132, 24}, {&drag, 132, 24}, {&quantize, 132, 24}, {&clearClip, 132, 24},
+                  {loop_, 74, 22, true}, {midiOut_, 92, 22}, {midiThru_, 92, 22}};
     for (Button* b : {playButton_, stopButton_}) {
         b->glyphSize = 11.0f;
         b->setSize(28, 20);
@@ -2640,6 +2674,13 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             seenSlot_ = slot;
             seenGeneration_ = generation;
             clipInfo_->setText(clipLine());
+            std::bitset<8> filled;
+            ctx_.processor.readDocument([&](const zed::Patch& p) {
+                for (std::size_t i = 0; i < p.clips.size() && i < filled.size(); ++i)
+                    filled.set(i, !p.clips[i].empty());
+            });
+            if (std::exchange(filled_, filled) != filled)
+                clipTabs_->repaint();
         }
         // Play shows Pause while the clip plays.
         auto& engine = ctx_.processor.engine();
@@ -2650,6 +2691,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             playButton_->setTitle(state == 1 ? "Pause" : "Play");
             playButton_->setToggled(state == 1);
             playButton_->repaint();
+            clipTabs_->repaint(); // its mark lights
         }
         return false;
     });
@@ -2727,7 +2769,7 @@ juce::String PlayPage::pointerText() const {
 
 bool PlayPage::copyNotes(juce::String& message, bool cut) {
     const int count = roll_->copyNotes(cut);
-    message = count > 0 ? roll_->said(count, cut ? "Cut" : "Copied") + " Paste notes puts them at the playhead." : roll_->said(0, "Copied");
+    message = count > 0 ? roll_->said(count, cut ? "Cut" : "Copied") + " Paste (Ctrl+V) puts them at the playhead." : roll_->said(0, "Copied");
     return count > 0;
 }
 
@@ -2765,6 +2807,8 @@ void PlayPage::setFullScreen(bool on) {
     fullButton_->setText(on ? "Exit full screen" : "Full screen");
     fullButton_->glyph = on ? Glyph::Collapse : Glyph::Expand;
     fullButton_->setSize(on ? 132 : 104, 20);
+    clearButton_->setText(on ? "Clear" : "Clear clip");
+    clearButton_->setTitle("Clear clip");
     for (Button* b : {playButton_, stopButton_}) {
         b->glyphSize = on ? 26.0f : 11.0f;
         b->setSize(28, 20);
@@ -2788,47 +2832,70 @@ bool PlayPage::exitFullScreen() {
     return true;
 }
 
+namespace {
+// Full screen's controls: two rows, and controls as tall as both.
+constexpr int kRow = 24, kRowsGap = 6, kBothRows = kRow * 2 + kRowsGap;
+} // namespace
+
 void PlayPage::layoutClips(juce::Rectangle<int> body) {
     if (!full_) {
-        clipTabs_->setBounds(body.removeFromTop(24).withWidth(360));
-        body.removeFromTop(6);
-        const int used = flow(body.removeFromLeft(270), clipItems_, kChoiceH, 6);
-        juce::ignoreUnused(used);
-        body.removeFromLeft(8);
+        // The slots and what works on their clip in a column, the piano roll beside it from top to bottom.
+        auto column = body.removeFromLeft(270);
+        body.removeFromLeft(10);
         roll_->setBounds(body);
+        clipTabs_->setBounds(column.removeFromTop(24));
+        column.removeFromTop(3);
+        clipInfo_->setBounds(column.removeFromTop(18));
+        column.removeFromTop(9);
+        flow(column, clipItems_, 24, 6);
         return;
     }
-    // Full screen: the controls in a band of columns, the piano roll under them.
-    const auto band = body.removeFromTop(120);
-    body.removeFromTop(10);
+    // Full screen: a band of named groups, each two rows of controls under its name: which clip, playing
+    // it, then what works on its notes, on the whole clip and with the host. The piano roll has the rest.
+    auto& card = static_cast<LayoutCard&>(*clips_);
+    const auto band = body.removeFromTop(LayoutCard::kGroupName + kBothRows);
+    body.removeFromTop(9);
     roll_->setBounds(body);
-    const auto at = [&band](juce::Component* c, int x, int y, int w, int h) { c->setBounds(band.getX() + x, band.getY() + y, w, h); };
-    // The slot, the clip's tempo and length, copying.
-    at(clipTabs_, 0, 0, 372, 24);
-    at(tempo_, 0, 32, 112, 56);
-    at(copyHostButton_, 120, 32, 252, 24);
-    at(copyClipButton_, 120, 64, 124, 24);
-    at(pasteClipButton_, 248, 64, 124, 24);
-    at(bars_, 0, 96, 112, 24);
-    at(sync_, 120, 97, 112, 22);
-    // MIDI files in and out.
-    at(importButton_, 388, 32, 196, 24);
-    at(exportButton_, 388, 64, 196, 24);
-    // Play, Stop and Loop.
-    at(playButton_, 600, 32, 74, 56);
-    at(stopButton_, 678, 32, 74, 56);
-    at(loop_, 600, 97, 152, 22);
-    // To the host, editing, MIDI.
-    at(dragButton_, 768, 0, 160, 24);
-    at(clearButton_, 768, 32, 160, 24);
-    at(midiOut_, 768, 65, 160, 22);
-    at(clipInfo_, 768, 96, 340, 24);
-    at(quantizeButton_, 944, 0, 160, 24);
-    at(snapButton_, 944, 32, 160, 24);
-    at(midiThru_, 944, 65, 160, 22);
-    // Notes between places: the clipboard the piano rolls share.
-    at(copyNotesButton_, 1120, 0, 160, 24);
-    at(pasteNotesButton_, 1120, 32, 160, 24);
+    int x = 0;
+    juce::Rectangle<int> area;
+    const auto group = [&](const char* name, int width) {
+        area = {band.getX() + x, band.getY(), width, band.getHeight()};
+        card.groups.push_back({name, area, x > 0});
+        x += width + LayoutCard::kGroupGap;
+        area.removeFromTop(LayoutCard::kGroupName);
+    };
+    // A control in the group: `left` px in, in the first row, the second or both.
+    enum Row { First, Second, Both };
+    const auto at = [&](juce::Component* c, int left, Row row, int width, int height = kRow) {
+        const int top = row == Second ? kRow + kRowsGap : 0, room = row == Both ? kBothRows : kRow;
+        c->setBounds(area.getX() + left, area.getY() + top + (room - height) / 2, width, height);
+    };
+    group("Slot", 264);
+    at(clipTabs_, 0, First, 264);
+    at(clipInfo_, 1, Second, 263);
+    group("Play", 344);
+    at(playButton_, 0, Both, 70, kBothRows);
+    at(stopButton_, 74, Both, 50, kBothRows);
+    at(loop_, 134, sync_->isVisible() ? First : Both, 62, 22);
+    at(sync_, 134, Second, 62, 22);
+    at(tempo_, 200, Both, 82, kBothRows);
+    at(bars_, 286, Both, 58, kBothRows);
+    group("Notes", 190);
+    at(snapButton_, 0, First, 92);
+    at(quantizeButton_, 98, First, 92);
+    at(copyNotesButton_, 0, Second, 92);
+    at(pasteNotesButton_, 98, Second, 92);
+    group("Clip", 234);
+    at(copyClipButton_, 0, First, 74);
+    at(pasteClipButton_, 80, First, 74);
+    at(clearButton_, 160, First, 74);
+    at(importButton_, 0, Second, 114);
+    at(exportButton_, 120, Second, 114);
+    group("Host", 192);
+    at(copyHostButton_, 0, First, 104);
+    at(dragButton_, 0, Second, 104);
+    at(midiOut_, 112, First, 80, 22);
+    at(midiThru_, 112, Second, 80, 22);
 }
 
 juce::File PlayPage::clipFile() const {
@@ -2867,9 +2934,9 @@ bool PlayPage::copyClip(juce::String& message) {
         return false;
     }
     if (juce::PluginHostType().isFruityLoops())
-        message = "Copied clip " + slot + ": press Ctrl+V in FL Studio's piano roll, or Paste clip in another slot.";
+        message = "Copied clip " + slot + ": press Ctrl+V in FL Studio's piano roll, or choose another slot and Paste under Clip.";
     else
-        message = "Copied clip " + slot + ": choose another slot and Paste clip.";
+        message = "Copied clip " + slot + ": choose another slot and Paste under Clip.";
     return true;
 }
 

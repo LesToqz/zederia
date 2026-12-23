@@ -220,9 +220,11 @@ What turns the keys you play into other notes.
 - **Chords and scale**: chord memory (one key plays a stored chord; click the semitones or learn
   the chord from held keys), scale lock (fourteen scales; snap to the nearest note or drop the
   others) and strum (up, down, alternate).
-- **Clip player**: eight clip slots with a piano roll, and Loop. Import a clip from the factory,
-  your Clips folder or any MIDI file (or drop one on the page), export it as a MIDI file, or drag
-  it from the page into your host's arrangement. The clip plays only from **Play** and **Stop** in
+- **Clip player**: eight clip slots with a piano roll, and Loop. A mark under a slot's number says
+  that it holds a clip, and lights while that clip plays; the line under the slots names the clip,
+  its length, its key and how many notes it has. Import a clip from the factory, your Clips folder or
+  any MIDI file (or drop one on the page), export it as a MIDI file, drag it from the page into your
+  host's arrangement, or put it there with **Copy to DAW**. The clip plays only from **Play** and **Stop** in
   the card's header, as FL Studio's Space plays a pattern: the host's transport and notes never
   start it, and your keys play the sound as usual. Play starts from the playhead (the yellow
   line), and pressed again (it shows **Pause** while the clip plays) stops the clip, the playhead
@@ -247,10 +249,13 @@ header: the page, the modulation dock and the keyboard (the computer keys still 
 screen** or **Esc** comes back; another page brings the dock and the keyboard back, and the PLAY
 page stays in full screen for when you return.
 
-- Above the piano roll: the clip slots; **BPM**, the clip's own tempo, and **Bars**, its length;
-  **Copy to DAW**, **Copy clip** and **Paste clip**; Import and Export; large **Play / Pause** and
-  **Stop** buttons with Loop under them; Drag to host, Quantize, Clear clip, MIDI out and MIDI
-  thru; **Copy notes** and **Paste notes**.
+- Above the piano roll stand the controls, in groups:
+  - **Slot**: the eight clip slots, and what the chosen one holds.
+  - **Play**: large **Play / Pause** and **Stop** buttons, Loop (and Sync inside a host), **BPM**, the
+    clip's own tempo, and **Bars**, its length.
+  - **Notes**, for the notes in the piano roll: **Snap**, **Quantize**, **Copy** and **Paste**.
+  - **Clip**, for the whole clip: **Copy**, **Paste** and **Clear**, Import and Export MIDI.
+  - **Host**: **Copy to DAW** and Drag to host, MIDI out and MIDI thru.
 - **The playhead**, the yellow line, works as FL Studio's: Play starts from it, Ctrl+V pastes notes
   at it, and a click or a drag in the ruler moves it (on the Snap value's grid; hold Alt to place
   it anywhere). While the clip plays, a drag in the ruler takes the playing clip along. It may
@@ -272,14 +277,14 @@ page stays in full screen for when you return.
   In other hosts the clip is on the Windows clipboard as a MIDI file, as Explorer's Copy puts
   files: paste it into a host that takes pasted files, or into a folder. **Drag to host** works in
   every host.
-- **Copy clip** puts the clip on the clipboard. **Paste clip** puts it in another slot, or in
-  another Zederia. In FL Studio, **Ctrl+V** in the piano roll pastes its notes while Zederia's
+- **Copy** under Clip puts the clip on the clipboard. **Paste** beside it puts it in another slot, or
+  in another Zederia. In FL Studio, **Ctrl+V** in the piano roll pastes its notes while Zederia's
   window is open: FL itself pastes only notes it copied, so Zederia hands them over the way a
   dropped MIDI file comes in. A copy you make in FL's piano roll, or anything copied later, gives
   Ctrl+V back to FL. The clipboard also holds the notes as a Standard MIDI File, which FL's
   **Tools > Save MIDI clipboard to browser** takes.
-- **Copy notes** (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
-  cuts them. **Paste notes** (Ctrl+V) pastes them at the playhead, the first note on the yellow
+- **Copy** under Notes (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
+  cuts them. **Paste** beside it (Ctrl+V) pastes them at the playhead, the first note on the yellow
   line, and selects them, as FL Studio does; Ctrl+B duplicates the selection a whole bar on. The
   copied notes go between slots, and between the Zederias in one host. Ctrl+Z undoes a note edit
   and Ctrl+Shift+Z (or Ctrl+Y) redoes it, as everywhere in Zederia. Inside a host the piano
@@ -436,7 +441,7 @@ same on another computer.
 | Space while the clip plays | Stop the clip; the host does not get it, so its transport does not start |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B in the clip player's piano roll | Copy, cut, paste at the playhead, duplicate notes |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y in the clip player's piano roll | Undo, redo; inside a host too, from a click in the piano roll (Zederia's undo, not the host's) |
-| Ctrl+V in FL Studio's piano roll | Paste the clip that Copy clip copied (with Zederia's window open) |
+| Ctrl+V in FL Studio's piano roll | Paste the clip that Copy, under Clip, copied (with Zederia's window open) |
 | Esc | Close what is open over the page; with nothing open, leave the clip player's full screen |
 | Left, Right | Computer keys an octave down, up |
 | Down, Up | Computer keys softer, harder |
@@ -980,22 +985,22 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Stop | Stops the clip, and the playhead goes back to where it started; pressed again, to the clip's start. |
 | Full screen | Shows the clip player over the whole window, with a large piano roll; this button or Esc comes back. |
 | Clip Slot | Which of the eight clips plays. |
+| Piano roll | Click adds a note; drag to move, the right edge for length, the lower strip for velocity. Right-click removes; Ctrl+drag selects. |
 | Import MIDI | Put a clip from the factory or your Clips folder, or any Standard MIDI File, into this clip slot (or drop a file on the page). |
 | Export MIDI | Save this clip as a Standard MIDI File. |
-| Piano roll | Click adds a note; drag to move, the right edge for length, the lower strip for velocity. Right-click removes; Ctrl+drag selects. |
+| Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
 | Drag to host | Drag from here into your host's arrangement to drop the clip as MIDI. |
 | Quantize | Snap note starts (the selected notes, or all) to a grid. |
 | Clip Loop | Repeats the clip. |
 | Global MIDI Out | Sends notes made by the arpeggiator, chord tools and clip player to the host. |
 | Global MIDI Thru | Passes incoming MIDI on to the host unchanged. |
-| Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
 | BPM | The clip's own tempo: Play uses it without a host tempo, or with Sync off. It goes out with the MIDI file. Drag, wheel or double-click to type. |
-| Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
-| Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
-| Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
-| Copy clip | Copies this slot's clip: Paste clip puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
-| Paste clip | Replaces this slot's clip with the one copied. |
 | Bars | The clip's length: the piano roll grows it for notes past the end and shrinks it back, not below this. Drag, wheel or double-click to type. |
+| Snap | The note value that notes snap to as they are added, moved and stretched; the grid shows it. |
+| Copy clip | Copies this slot's clip: Paste beside it puts it in another slot or Zederia, and Ctrl+V pastes it into FL Studio's piano roll. |
+| Paste clip | Replaces this slot's clip with the one copied. |
+| Copy notes | Copies the selected notes, or all of them when none is selected (Ctrl+C; Ctrl+X cuts them). |
+| Paste notes | Pastes the copied notes at the playhead, the yellow line (Ctrl+V); Ctrl+B duplicates the selection. |
 | Piano roll | Click adds a note, dragging places it; drag a note to move it, its right edge to stretch it. Right-click removes; Ctrl+drag selects. |
 | Vertical zoom | Drag up or down to make the keys and their rows taller or shorter (Alt+wheel over the rows does too). Double-click fits the clip's notes. |
 

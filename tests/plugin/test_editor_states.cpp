@@ -1478,6 +1478,96 @@ TEST_CASE("editor: the piano roll says which note and place are under the pointe
     }
 }
 
+TEST_CASE("editor: the clip slots mark the ones that hold clips, and the one that plays", "[editor][play][fullscreen]") {
+    Rig rig;
+    rig.processor.session().edit("Clips", [](zed::Patch& p) {
+        p.clips[0] = steps(2, 8);
+        p.clips[4] = steps(1, 1);
+        return true;
+    });
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    auto* slots = visibleWithParam<zui::Segmented>(*rig.editor, "clip.slot");
+    REQUIRE(slots != nullptr);
+    REQUIRE(slots->markOf);
+    const auto marks = [&] {
+        rig.frames(1);
+        juce::String out;
+        for (int i = 0; i < 8; ++i)
+            out << slots->markOf(i);
+        return out;
+    };
+    CHECK(marks() == "10001000");
+    // The clip player has no power switch any more: nothing of it is drawn as off.
+    CHECK_FALSE(slots->bypassed());
+    auto* loop = visibleWithParam<zui::Toggle>(*rig.editor, "clip.loop");
+    REQUIRE(loop != nullptr);
+    CHECK_FALSE(loop->bypassed());
+    // The line under them says what the chosen slot holds, and follows an edit.
+    const auto says = [&](const juce::String& text) {
+        rig.frames(1);
+        for (auto* c : all<zui::Caption>(play.clipCard()))
+            if (c->text() == text)
+                return true;
+        return false;
+    };
+    CHECK(says("Steps, 2 bars, 8 notes"));
+    // The clip that plays has its mark lit.
+    play.togglePlay();
+    rig.frames(2);
+    CHECK(marks() == "20001000");
+    play.stopPlay();
+    rig.frames(2);
+    CHECK(marks() == "10001000");
+    // A note drawn in an empty slot marks it, and taking it back clears the mark.
+    rig.processor.session().setValue(idx("clip.slot"), 3);
+    CHECK(says("This slot is empty."));
+    auto& roll = play.pianoRoll();
+    const juce::Point<float> spot(static_cast<float>(roll.getWidth()) * 0.5f, static_cast<float>(roll.getHeight()) * 0.4f);
+    roll.mouseDown(mouse(roll, spot));
+    roll.mouseUp(mouse(roll, spot));
+    CHECK(marks() == "10101000");
+    CHECK(says("Clip 3, 1 bar, 1 note"));
+    rig.processor.session().undo();
+    CHECK(marks() == "10001000");
+}
+
+TEST_CASE("editor: the clip player's controls stand in named groups that keep their full names for screen readers", "[editor][play][fullscreen]") {
+    Rig rig(nullptr, false, true); // inside a host: Sync shows too
+    rig.editor->showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(rig.editor->page(ZederiaEditor::Play));
+    rig.frames(2);
+    // On the page Copy to DAW is at hand beside Drag to host, and the piano roll has the card's height.
+    auto* toHost = widgetTitled(play, "Copy to DAW");
+    REQUIRE(toHost != nullptr);
+    CHECK(zui::visibleWithin(*toHost, rig.editor));
+    auto* slots = visibleWithParam<zui::Segmented>(*rig.editor, "clip.slot");
+    REQUIRE(slots != nullptr);
+    CHECK(play.pianoRoll().getY() == slots->getY());
+    const int onPage = play.pianoRoll().getHeight();
+    CHECK(onPage >= play.clipCard().getHeight() - 28 - 12);
+    play.setFullScreen(true);
+    rig.frames(2);
+    CHECK(play.pianoRoll().getY() <= 28 + 6 + 90); // the controls take two rows and their names
+    // Short words under a group's name; the whole name for a screen reader.
+    for (const auto& [title, text] : {std::pair{"Copy notes", "Copy"}, std::pair{"Paste notes", "Paste"}, std::pair{"Copy clip", "Copy"}, std::pair{"Paste clip", "Paste"},
+                                      std::pair{"Clear clip", "Clear"}, std::pair{"Snap", "Snap 1/16"}}) {
+        INFO(title);
+        auto* button = dynamic_cast<zui::Button*>(widgetTitled(play, title));
+        REQUIRE(button != nullptr);
+        CHECK(button->text() == text);
+        CHECK(zui::visibleWithin(*button, rig.editor));
+        CHECK(button->getBottom() < play.pianoRoll().getY());
+    }
+    play.setFullScreen(false);
+    rig.frames(2);
+    auto* clear = dynamic_cast<zui::Button*>(widgetTitled(play, "Clear clip"));
+    REQUIRE(clear != nullptr);
+    CHECK(clear->text() == "Clear clip");
+    CHECK(play.pianoRoll().getHeight() == onPage);
+}
+
 TEST_CASE("editor: a double-click on the overview shows the whole clip again", "[editor][play][fullscreen][zoom]") {
     Rig rig;
     rig.processor.session().edit("A clip", [](zed::Patch& p) {

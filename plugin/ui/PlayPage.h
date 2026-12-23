@@ -11,6 +11,8 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <bitset>
+
 namespace zui {
 
 class StepLane;
@@ -122,6 +124,7 @@ private:
     mutable zed::Clip clipCache_;
     mutable int cacheSlot_ = -1, cacheGeneration_ = -1;
     int seenSlot_ = -1, seenGeneration_ = -1, seenPlay_ = -1;
+    std::bitset<8> filled_; // the slots whose clips have notes
     juce::Component* dragButton_ = nullptr;
     bool draggingOut_ = false;
     bool full_ = false;

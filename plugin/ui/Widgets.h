@@ -326,6 +326,9 @@ public:
     bool hasVisibleLabel() const override { return showLabel || labelledBy.isNotEmpty(); }
     bool showLabel = true;
     std::vector<juce::String> names; // display names; empty: from the parameter
+    // Whether a choice holds something (a clip slot with notes), when that is worth telling: 0 for
+    // nothing, 1 for a mark under its name, 2 for one in the lamp's colour (its clip plays).
+    std::function<int(int index)> markOf;
 
 protected:
     juce::AccessibilityRole role() const override { return juce::AccessibilityRole::comboBox; }
