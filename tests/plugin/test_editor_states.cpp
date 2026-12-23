@@ -1266,6 +1266,9 @@ TEST_CASE("editor: the piano roll's vertical zoom makes the keys taller or short
     auto* roll = &play->pianoRoll();
     CHECK(zoom->getRight() == roll->getWidth() - 4); // at the top right, over the scroll bar, as in FL Studio
     CHECK(zoom->getY() == 4);
+    // A click there reaches it, not the roll under it or a part over it (asked of the page: the editor
+    // itself is not visible without a window).
+    CHECK(play->getComponentAt(play->getLocalPoint(zoom, zoom->getLocalBounds().getCentre())) == zoom);
 
     const auto height = [&] { return zoom->createAccessibilityHandler()->getValueInterface()->getCurrentValue(); };
     // The key at `y` of the rows, read off the keyboard beside them.
