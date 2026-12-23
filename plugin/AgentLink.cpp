@@ -2,9 +2,11 @@
 
 #include "PluginProcessor.h"
 #include "Session.h"
+#include "ui/NoteClipboard.h"
 
 #include "zederia/Version.h"
 #include "zederia/link/JsonLimits.h"
+#include "zederia/params/Registry.h"
 #include "zederia/patch/PatchIO.h"
 #include "zederia/render/OfflineRenderer.h"
 #include "zederia/util/Math.h"
@@ -261,6 +263,33 @@ bool AgentLink::revertAgentSession() {
     return true;
 }
 
+// The clip player as an agent sees it: the chosen slot's clip and whether it plays, the latest copy a paste
+// would take, and from the open window what it shows.
+J AgentLink::clipPlayerState() const {
+    const auto& reg = zed::Registry::get();
+    const int slot = std::clamp(static_cast<int>(p_.plainValue(reg.indexOf("clip.slot"))), 1, zed::kNumClips);
+    const zed::Clip clip = p_.clip(slot - 1);
+    const auto& engine = p_.engine();
+    J state = {{"slot", slot},
+               {"clip",
+                {{"name", clip.name},
+                 {"bars", clip.bars},
+                 {"beats_per_bar", clip.beatsPerBar},
+                 {"tempo", clip.tempo},
+                 {"notes", clip.notes.size()},
+                 {"markers", clip.markers.size()}}},
+               {"playing", engine.clipPlaying()},
+               {"loop", p_.plainValue(reg.indexOf("clip.loop")) >= 0.5},
+               {"host_playing", p_.hostPlaying()},
+               {"copied_from", zui::copiedFrom()},
+               {"window_open", window_ != nullptr}};
+    if (const double at = engine.clipPosition(); at >= 0.0)
+        state["position"] = at;
+    if (window_ != nullptr)
+        window_->describeClipPlayer(state);
+    return state;
+}
+
 std::string AgentLink::run(const J& request) {
     const std::string method = request.value("method", "");
     std::string client = request.value("client", "agent");
@@ -353,6 +382,43 @@ std::string AgentLink::run(const J& request) {
         p_.audition(notes, static_cast<float>(zed::dbToGain(std::clamp(cap, -60.0, 0.0))));
         note(client, client + ": audition (" + std::to_string(notes.size()) + " notes)", false);
         return ok({{"played", notes.size()}});
+    }
+    if (method == "clip_player") {
+        if (!perms.readPatch)
+            return failure("reading the patch is switched off, and the clip player with it", "the user can allow it on the AGENT page").dump();
+        const std::string action = params.value("action", "status");
+        if (action == "status") {
+            note(client, "", false);
+            return ok(clipPlayerState());
+        }
+        if (action == "view") {
+            if (!perms.editPatch)
+                return failure("editing is switched off, and changing what the window shows with it", "the user can allow it on the AGENT page").dump();
+            if (window_ == nullptr)
+                return failure("Zederia's window is closed: there is nothing to show the clip in", "ask the user to open Zederia's window in the host").dump();
+            std::string error;
+            if (!window_->showClipPlayer(params.value("view", J::object()), error))
+                return failure(error, "change the view asked for; the action status tells the one that shows", "/action").dump();
+            note(client, client + ": showed the clip player", false);
+            return ok(clipPlayerState());
+        }
+        if (action == "copied") {
+            const auto copied = zui::copiedNotes(window_ != nullptr ? window_->component() : nullptr);
+            if (copied.problem.isNotEmpty())
+                return failure(copied.problem.toStdString(), "tell the user: this is theirs to do", "/action").dump();
+            J state = clipPlayerState();
+            J notes = J::array();
+            for (const auto& n : copied.data.notes)
+                notes.push_back({{"start", n.start}, {"length", n.length}, {"key", n.key}, {"velocity", n.velocity}});
+            state["copied"] = {{"from", copied.from}, {"pending", copied.pending}, {"notes", std::move(notes)}};
+            if (copied.midi) {
+                state["copied"]["tempo"] = copied.data.tempo;
+                state["copied"]["beats_per_bar"] = copied.data.beatsPerBar;
+            }
+            note(client, copied.pending ? "" : client + ": read the copied notes", false);
+            return ok(std::move(state));
+        }
+        return failure("unknown clip player action \"" + action + "\"", "use zederia-mcp from the same Zederia version", "/action").dump();
     }
     if (method == "note") {
         // What agents did outside this instance (work in headless sessions, files they saved), reported

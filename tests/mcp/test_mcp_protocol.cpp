@@ -27,7 +27,7 @@ TEST_CASE("mcp: the catalogue: order, names, annotations and schemas the validat
                                            "apply_patch", "set_params", "set_modulation", "set_shape", "history", "create_wavetable",
                                            "edit_wavetable", "list_wavetables", "list_presets", "load_preset", "save_preset", "tag_presets",
                                            "render_audio", "analyze_audio", "compare_audio", "audition", "theory", "write_clip",
-                                           "get_clip", "edit_markers", "export_pack"};
+                                           "get_clip", "edit_markers", "clip_player", "export_pack"};
     REQUIRE(plan.size() == kTools);
     const J list = rig.server.toolList();
     REQUIRE(list.size() == plan.size());
@@ -55,7 +55,7 @@ TEST_CASE("mcp: the catalogue: order, names, annotations and schemas the validat
     std::map<std::string, bool> destructive;
     for (const auto& t : list)
         destructive[t["name"]] = t["annotations"]["destructiveHint"];
-    for (const char* undoable : {"apply_patch", "set_params", "set_modulation", "set_shape", "history", "load_preset", "edit_markers"})
+    for (const char* undoable : {"apply_patch", "set_params", "set_modulation", "set_shape", "history", "load_preset", "edit_markers", "clip_player"})
         CHECK_FALSE(destructive[undoable]);
     for (const char* lasting : {"close_session", "tag_presets", "edit_wavetable"})
         CHECK(destructive[lasting]);
@@ -583,6 +583,8 @@ TEST_CASE("mcp: markers name places in a clip, stay when its notes are rewritten
     e = wrong(json(R"([{"op": "delete", "marker": "1"}])"));
     CHECK(anyPath(e, "/operations/0/op"));
     CHECK(texts(inSlot(2)["markers"]) == "1@1.1.1|Drop@3.1.1|Drop@3.1.1");
+    e = rig.error("clip_player", {{"target", t}}); // the user's own, on their screen
+    CHECK(anyText(e, "edit_markers"));
     e = rig.error("edit_markers", {{"operations", json(R"([{"op": "clear"}])")}});
     CHECK(anyText(e, "which clip"));
     e = rig.error("edit_markers", {{"clip_id", id}, {"slot", 2}, {"operations", json(R"([{"op": "clear"}])")}});

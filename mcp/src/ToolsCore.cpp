@@ -150,7 +150,7 @@ std::vector<ToolDef> buildTools(Bridge& bridge) {
         "apply_patch",     "set_params",     "set_modulation", "set_shape",    "history",        "create_wavetable",
         "edit_wavetable",  "list_wavetables", "list_presets", "load_preset",   "save_preset",    "tag_presets",
         "render_audio",    "analyze_audio",  "compare_audio", "audition",      "theory",         "write_clip",
-        "get_clip",        "edit_markers",   "export_pack"};
+        "get_clip",        "edit_markers",   "clip_player",   "export_pack"};
     std::vector<ToolDef> sorted;
     for (const auto& name : order)
         for (auto& t : all)

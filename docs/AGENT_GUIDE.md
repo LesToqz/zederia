@@ -203,7 +203,8 @@ working material. `get_patch` returns it (`form: "diff"` gives only what differs
 `clip` player (eight clips). The clip plays only when the user presses Play (or Alt) on the PLAY
 page: the host's transport and notes never start it, and `clip.on`, `clip.trigger` and
 `clip.latch` are retired (they do nothing since 1.1.0). `write_clip` with `target` and `slot`
-puts a clip into the clip player; `activate: true` also makes it the slot Play plays. The clip
+puts a clip into the clip player; `activate: true` also makes it the slot Play plays, and
+`clip_player` shows the user a place in it (section 9). The clip
 follows the host's tempo while `clip.sync` is on (the default); off, or without a host tempo (the
 Standalone), it plays at the clip's own `tempo`.
 
@@ -380,6 +381,23 @@ Things to know about the measurements:
   - A clip written again without `markers` keeps the ones it has, the user's included
     (`markers_kept` says how many); `"markers": []` removes them.
   - The `.mid` files of `render_audio` and `export_pack` have them as MIDI markers.
+- `clip_player` is the clip player of a live instance as the user has it in front of them:
+  - `status` (the default) tells the chosen slot, whether its clip plays and where, the playhead, the
+    beats and keys in view, and what the user has selected: `selected_notes` are places in the list
+    that `get_clip` returns, `selected_marker` is a marker. "Make these louder" is about those notes:
+    change them in the list and write the clip again.
+  - `view` shows the user a place. `{"action": "view", "from_beat": 16, "to_beat": 32, "low_key": "C3",
+    "high_key": "C5"}` opens the piano roll in full screen there; `row_height` (6 to 64 pixels, 18 to
+    begin with) sets its vertical zoom alone, `playhead` puts the yellow line where Play starts, `slot`
+    chooses another clip, and `"full_screen": false` goes back to the page. The answer says what shows
+    now. It moves what is on the user's screen, so keep it for when they want to be shown something.
+  - `copied` reads the notes the user copied last and `paste` puts them into the clip at the playhead
+    (or at `beat`), as one undo step; with `"replace": true` they take the place of its notes. They come
+    from Zederia's piano roll, from FL Studio's after Ctrl+C there, or as MIDI from any other program.
+    So a user in FL Studio can press Ctrl+C and ask you to harmonise what they copied. FL hands over
+    all notes of the channel, and its piano roll's menu opens for a moment while it does.
+  - It does not play: that stays the user's Play. `audition` plays notes or a stored clip through the
+    instance.
 - Note names in every tool are scientific: C4 is MIDI note 60 (middle C), as the analysis gives
   them. Zederia's own piano roll names notes as its host does, so a user reads other names there:
   in FL Studio middle C is C5, in Ableton Live, Bitwig Studio, Cubase, Nuendo, Studio One and
@@ -438,7 +456,7 @@ Things to know about the measurements:
 ## 11. Permissions and files
 
 - The user sets on the AGENT page what agents may do:
-  - read the patch and edit it;
+  - read the patch and edit it (showing a place with `clip_player` counts as editing);
   - write inside Zederia's folders (on);
   - write in allowed folders (off until the user adds one);
   - audition through the speakers (level-capped);

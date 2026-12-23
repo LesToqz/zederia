@@ -3,8 +3,8 @@
 #include "ContentMenu.h"
 #include "FileClipboard.h"
 #include "HostPianoRoll.h"
+#include "NoteClipboard.h"
 
-#include "zederia/midi/MidiFile.h"
 #include "zederia/params/ValueText.h"
 #include "zederia/patch/ClipMarkers.h"
 
@@ -575,37 +575,6 @@ void afterDelay(int ms, std::function<void()> work) {
         if (work != nullptr)
             juce::MessageManager::callAsync(std::exchange(work, nullptr));
     });
-}
-
-// The notes that Copy notes, Ctrl+C and Ctrl+X took, from the first one's start (beat 0): one
-// clipboard for every piano roll in the process, so notes go between slots and between the
-// Zederias in one host.
-//
-// Notes come from outside as well: a Standard MIDI File any program put on the system clipboard, and in
-// FL Studio what its own piano roll copied last, which FL keeps to itself until it is asked
-// (ui/HostPianoRoll.h). A paste takes the latest copy, wherever it was made.
-struct NoteClipboard {
-    std::vector<zed::ClipNote> notes;
-    std::uint32_t sequence = 0; // the system clipboard's when they were copied: a later one is a later copy
-    // Ctrl+C or Ctrl+X in FL Studio's piano roll since: its window, and the system clipboard's sequence then.
-    void* hostRoll = nullptr;
-    bool hostCut = false;
-    std::uint32_t hostSequence = 0;
-
-    enum class Latest { Nothing, Notes, System, HostRoll, HostCut };
-    Latest latest() const {
-        const bool midi = midiWaiting();
-        const auto now = clipboardSequence();
-        if (hostRoll != nullptr && !(midi && now != hostSequence))
-            return hostCut ? Latest::HostCut : Latest::HostRoll;
-        if (midi && now != sequence)
-            return Latest::System;
-        return notes.empty() ? Latest::Nothing : Latest::Notes;
-    }
-};
-NoteClipboard& noteClipboard() {
-    static NoteClipboard board;
-    return board;
 }
 
 constexpr float kRollInset = 4.0f;
@@ -1255,6 +1224,50 @@ public:
         clampView();
         repaint();
     }
+    // What the view shows, and views to show, in the clip's own terms (for agents): a stretch of it across the
+    // view, and the keys whose rows are whole in it.
+    struct Shown {
+        double fromBeat = 0.0, toBeat = 0.0;
+        int lowKey = 0, highKey = 0;
+        float rowHeight = 0.0f;
+    };
+    Shown shown() const {
+        const auto m = mapFor(page_.clip());
+        const double rows = static_cast<double>(m.grid.getHeight()) / static_cast<double>(m.rowH);
+        return {m.beat(m.grid.getX()), m.beat(m.grid.getRight()), juce::jlimit(0, 127, static_cast<int>(std::ceil(m.topKey - rows - 1.0e-6))),
+                juce::jlimit(0, 127, static_cast<int>(std::floor(m.topKey + 1.0e-6)) - 1), m.rowH};
+    }
+    void showBeats(double from, double to) {
+        pxPerBeat = clampZoom(static_cast<double>(areas().grid.getWidth()) / std::max(0.25, to - from));
+        viewBeat = from;
+        clampView();
+        repaint();
+    }
+    void showKeys(int low, int high) {
+        const auto a = areas();
+        rowH = std::floor(juce::jlimit(kFewestRowPixels, kMostRowPixels, a.grid.getHeight() / static_cast<float>(high - low + 1)));
+        topKey = (low + high + 1) * 0.5 + rowsInView(a) * 0.5;
+        clampView();
+        repaint();
+    }
+    void showRowHeight(float height) { sizeRows(heldNotes(), height); }
+    // Another slot's clip, or full screen just opened: the view fits it. True when it did, or the clip is another.
+    bool followClip() {
+        const int slot = page_.clipSlot();
+        const bool newSlot = slot != shownSlot_;
+        if (newSlot) {
+            shownSlot_ = slot;
+            endNaming(false);
+            selected.clear();
+            marker_.reset();
+            startBeat_ = 0.0; // another clip plays from its start
+        }
+        if (!full_ || !(fitPending_ || newSlot))
+            return newSlot;
+        fitPending_ = true;
+        fitView();
+        return true;
+    }
     // How many rows a notch of the wheel or an arrow of the scroll bar moves: about 54 px.
     int rowsAStep() const { return std::max(1, juce::roundToInt(54.0f / rowH)); }
     void scrollRows(int rows) {
@@ -1271,23 +1284,7 @@ public:
     // --- Frames ------------------------------------------------------------------------------------------
     bool tick() override {
         dirty_.clear();
-        bool all = false;
-        const int slot = page_.clipSlot();
-        const bool newSlot = slot != shownSlot_;
-        if (newSlot) {
-            shownSlot_ = slot;
-            endNaming(false);
-            selected.clear();
-            marker_.reset();
-            startBeat_ = 0.0; // another clip plays from its start
-            all = true;
-        }
-        // Full screen opens, and each clip shows, fitted to the view.
-        if (full_ && (fitPending_ || newSlot)) {
-            fitPending_ = true;
-            fitView();
-            all = true;
-        }
+        bool all = followClip(); // full screen opens, and each clip shows, fitted to the view
         const auto& c = page_.clip();
         auto& engine = ctx_.processor.engine();
         const double position = engine.clipPosition();
@@ -2617,6 +2614,21 @@ public:
         return menu;
     }
 
+    // The playhead at `beat`, and a run of Play with it: at a press, and as a drag moves it on.
+    void movePlayhead(double beat, bool pressed) {
+        const double before = startBeat_;
+        setStartBeat(beat);
+        auto& engine = ctx_.processor.engine();
+        if (engine.clipPlaying() && (pressed || startBeat_ != before))
+            engine.playClip(startBeat_);
+    }
+    // The chosen marker, or null.
+    const zed::ClipMarker* selectedMarker() const {
+        const auto& c = page_.clip();
+        const int chosen = chosenMarker(c);
+        return chosen >= 0 ? &c.markers[static_cast<std::size_t>(chosen)] : nullptr;
+    }
+
 private:
     enum class Mode { None, Move, Length, Velocity, Erase, Select, Window, WindowStart, WindowEnd, Scroll, Split, Keys, Playhead, Marker, Pan, KeyZoom };
 
@@ -2866,20 +2878,12 @@ private:
             marker_ = renamed;
     }
 
-    // The playhead at the beat under `x`, on the snap's grid unless Alt is held. A run of Play goes there
-    // with it: at the press, and as a drag moves it on.
+    // The playhead at the beat under `x`, on the snap's grid unless Alt is held.
     void placePlayhead(float x, const juce::ModifierKeys& mods, bool pressed) {
         double beat = std::max(0.0, mapFor(shownClip()).beat(x));
         if (grid > 0.0 && !mods.isAltDown())
             beat = std::round(beat / grid) * grid;
         movePlayhead(beat, pressed);
-    }
-    void movePlayhead(double beat, bool pressed) {
-        const double before = startBeat_;
-        setStartBeat(beat);
-        auto& engine = ctx_.processor.engine();
-        if (engine.clipPlaying() && (pressed || startBeat_ != before))
-            engine.playClip(startBeat_);
     }
 
     void beginEdit() {
@@ -3419,10 +3423,6 @@ juce::String PlayPage::pointerText() const {
     return r.top + " " + r.bottom;
 }
 
-namespace {
-const char* const kCutInHost = "FL Studio keeps notes it cut to itself: undo the cut there, press Ctrl+C, then paste here.";
-} // namespace
-
 bool PlayPage::copyNotes(juce::String& message, bool cut) {
     const int count = roll_->copyNotes(cut);
     message = count > 0 ? roll_->said(count, cut ? "Cut" : "Copied") + " Paste (Ctrl+V) puts them at the playhead." : roll_->said(0, "Copied");
@@ -3435,17 +3435,11 @@ bool PlayPage::pasteNotes(juce::String& message) {
     case Latest::HostCut: message = kCutInHost; return false;
     case Latest::HostRoll: return fetchHostNotes([](PlayPage& page) { page.pasteAtPlayhead(); }, message);
     case Latest::System: {
-        std::vector<zed::ClipNote> notes;
-        zed::midi::FileInfo info;
-        std::string error;
-        if (!zed::midi::readNotes(midiOnClipboard(), notes, info, error) || notes.empty()) {
+        const auto notes = clipboardMidiNotes().notes;
+        if (notes.empty()) {
             message = "The clipboard's MIDI data has no notes.";
             return false;
         }
-        // They keep their place in the bar: whole empty bars before them go, as FL Studio pastes.
-        const double bar = static_cast<double>(std::max(1, info.beatsPerBar)), before = std::floor(notes.front().start / bar + 1.0e-6) * bar;
-        for (auto& n : notes)
-            n.start -= before;
         const int count = roll_->pasteNotes(notes);
         message = count > 0 ? roll_->said(count, "Pasted") : juce::String("The clip has no room for these notes.");
         return count > 0;
@@ -3520,19 +3514,15 @@ void PlayPage::hostCopied(char key, void* focus) {
 // FL Studio's notes, copied there with Ctrl+C, brought to the system clipboard, and then `paste`.
 bool PlayPage::fetchHostNotes(std::function<void(PlayPage&)> paste, juce::String& message) {
     const auto arrived = [safe = juce::Component::SafePointer<PlayPage>(this), paste = std::move(paste)](bool copied) {
-        if (copied)
-            noteClipboard().hostRoll = nullptr; // they are on the system clipboard now, for the next paste too
         if (safe == nullptr)
             return;
-        if (auto* peer = safe->getPeer())
-            pianoroll::toFront(pianoroll::pluginFrame(peer->getNativeHandle()));
         if (copied)
             paste(*safe);
         else if (safe->ctx_.notify)
-            safe->ctx_.notify("FL Studio did not hand over its notes: choose File > Copy to MIDI clipboard in its piano roll's menu, then paste.");
+            safe->ctx_.notify(kHostNotesRefused);
     };
-    if (!pianoroll::copyAllNotes(noteClipboard().hostRoll, arrived)) {
-        message = "Open FL Studio's piano roll with the notes to copy, then paste again.";
+    if (!zui::fetchHostNotes(this, arrived)) {
+        message = kHostRollClosed;
         return false;
     }
     message = "Taking the notes from FL Studio's piano roll.";
@@ -3857,6 +3847,59 @@ void PlayPage::loadState(const nlohmann::json& state) {
         setFullScreen(state.value("clip_full_screen", false));
     } catch (const std::exception&) { // a value of another kind: the defaults stay
     }
+}
+
+// For agents (AgentLink), in the clip's own terms: beats, keys as MIDI numbers.
+void PlayPage::describeView(nlohmann::json& state) const {
+    const auto rounded = [](double v) { return std::round(v * 1000.0) / 1000.0; };
+    const auto now = roll_->shown();
+    state["full_screen"] = full_;
+    state["playhead"] = rounded(playhead());
+    state["view"] = {{"from_beat", rounded(now.fromBeat)}, {"to_beat", rounded(now.toBeat)}, {"low_key", now.lowKey}, {"high_key", now.highKey},
+                     {"row_height", rounded(static_cast<double>(now.rowHeight))}};
+    state["selected_notes"] = roll_->selected;
+    if (const auto* marker = roll_->selectedMarker())
+        state["selected_marker"] = {{"beat", marker->beat}, {"text", marker->text}};
+}
+
+namespace {
+bool scrollsOrZooms(const nlohmann::json& view) {
+    return view.contains("from_beat") || view.contains("to_beat") || view.contains("low_key") || view.contains("high_key") || view.contains("row_height");
+}
+} // namespace
+
+bool PlayPage::canShow(const nlohmann::json& view, std::string& error) {
+    if (scrollsOrZooms(view) && !view.value("full_screen", true)) {
+        error = "the small piano roll on the page always shows the whole clip: it scrolls and zooms in full screen only";
+        return false;
+    }
+    if (view.contains("from_beat") && view.contains("to_beat") && !(view["to_beat"].get<double>() - view["from_beat"].get<double>() >= 0.25)) {
+        error = "the view must be at least a sixteenth long: to_beat after from_beat";
+        return false;
+    }
+    return true;
+}
+
+void PlayPage::showView(const nlohmann::json& view) {
+    const auto has = [&view](const char* key) { return view.contains(key); };
+    setFullScreen(view.value("full_screen", full_ || scrollsOrZooms(view)));
+    // The slot chosen a moment ago and full screen's own first view come before the view asked for.
+    roll_->followClip();
+    roll_->repaint();
+    if (has("row_height"))
+        roll_->showRowHeight(view["row_height"].get<float>());
+    if (has("low_key") && has("high_key")) {
+        const int low = juce::jlimit(0, 127, view["low_key"].get<int>()), high = juce::jlimit(0, 127, view["high_key"].get<int>());
+        roll_->showKeys(std::min(low, high), std::max(low, high));
+    }
+    if (has("from_beat") || has("to_beat")) {
+        // One end alone moves the view there and keeps its zoom.
+        const auto now = roll_->shown();
+        const double from = view.value("from_beat", has("to_beat") ? view["to_beat"].get<double>() - (now.toBeat - now.fromBeat) : now.fromBeat);
+        roll_->showBeats(from, view.value("to_beat", from + now.toBeat - now.fromBeat));
+    }
+    if (has("playhead"))
+        roll_->movePlayhead(view["playhead"].get<double>(), true);
 }
 
 void PlayPage::mouseDrag(const juce::MouseEvent& e) {

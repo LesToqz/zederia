@@ -1,11 +1,17 @@
 #include "Tools.h"
 
 #include "zederia/music/Theory.h"
-#include "zederia/patch/ClipMarkers.h"
 #include "zederia/params/Registry.h"
 #include "zederia/params/ValueText.h"
+#include "zederia/patch/ClipMarkers.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace zmcp {
 
@@ -80,6 +86,43 @@ void editMarkers(zed::Clip& clip, const J& operations) {
             }
         }
     }
+}
+
+// The notes that a paste in a live instance would take. FL Studio hands over its own a moment after it is
+// asked, so the instance is asked again until they are there.
+J copiedNotes(Bridge& bridge, const std::string& target, Call& call) {
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        call.checkCancelled();
+        J state = bridge.liveRequest(target, "clip_player", {{"action", "copied"}}, call);
+        if (!state["copied"].value("pending", false))
+            return state;
+        if (std::chrono::steady_clock::now() - start > std::chrono::seconds(10))
+            fail("/action", "FL Studio has not handed over its notes", "ask the user to choose File > Copy to MIDI clipboard in its piano roll's menu, then try again");
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    }
+}
+
+// The copied notes into a clip, from `beat` on, as the user's Ctrl+V: past the end they make the clip longer, by
+// whole bars. With `replace` in place of its notes, and the clip is as long as they need (or as was set for it).
+void pasteNotes(zed::Clip& clip, const J& copied, double beat, bool replace) {
+    if (replace) {
+        clip.notes.clear();
+        clip.tempo = copied.value("tempo", clip.tempo);
+        clip.beatsPerBar = copied.value("beats_per_bar", clip.beatsPerBar);
+    }
+    if (clip.notes.size() + copied["notes"].size() > static_cast<std::size_t>(zed::kMaxClipNotes))
+        fail("/action", "the clip has no room for these notes: it holds " + std::to_string(zed::kMaxClipNotes), "paste into another slot, or with replace: true");
+    double end = 0.0;
+    for (const auto& n : copied["notes"]) {
+        clip.notes.push_back({n.value("start", 0.0) + beat, n.value("length", 0.25), n.value("key", 60), n.value("velocity", 0.8)});
+        end = std::max(end, clip.notes.back().start + clip.notes.back().length);
+    }
+    const double fit = std::clamp(std::ceil(end / std::max(1, clip.beatsPerBar) - 1.0e-9), 1.0, 256.0);
+    if (replace)
+        clip.bars = std::max(clip.minBars, fit);
+    else if (end > clip.lengthBeats() + 1.0e-9)
+        clip.bars = std::max(clip.bars, fit);
 }
 
 std::string keyNoteName(int n) { return music::pitchClassName(n % 12, tFlats) + std::to_string(n / 12 - 1); }
@@ -451,6 +494,127 @@ void addMusicTools(std::vector<ToolDef>& tools, Bridge& bridge) {
                          }
                          out.summary = clip.markers.empty() ? std::string("The clip has no markers.")
                                                             : "The clip has " + std::to_string(clip.markers.size()) + " marker(s): " + list + ".";
+                         return out;
+                     }});
+
+    // --- clip_player ---
+    tools.push_back({"clip_player", "Look at and show the clip player",
+                     "The clip player of a live instance, as the user has it in front of them. status: the chosen slot, whether its clip "
+                     "plays and where, the playhead (the yellow line where Play starts), the stretch and the keys in view, and which notes "
+                     "(places in get_clip's list) or marker the user has selected. view: shows the user a place: opens the piano roll in "
+                     "full screen and scrolls and zooms it to from_beat..to_beat and low_key..high_key, or makes the rows taller or shorter "
+                     "with row_height; playhead moves the yellow line. copied: the notes the user copied last, in Zederia's piano roll, in "
+                     "FL Studio's (Ctrl+C there; its piano roll's menu opens for a moment) or as MIDI in any program. paste: puts those into "
+                     "the clip, as one undo step. Playing the clip is left to the user; audition plays notes through the instance.",
+                     schema(R"json({"type":"object","additionalProperties":false,"required":["target"],"properties":{
+                        "target":{"type":"string","description":"a \"live:...\" instance"},
+                        "action":{"enum":["status","view","copied","paste"],"description":"default status"},
+                        "slot":{"type":"integer","minimum":1,"maximum":8,"description":"view: choose this slot and show its clip; paste: into this slot (default: the chosen one)"},
+                        "full_screen":{"type":"boolean","description":"view: the large piano roll (default when it scrolls or zooms), or false for the page"},
+                        "from_beat":{"type":"number","minimum":0,"maximum":4096,"description":"view: the beat at the left edge"},
+                        "to_beat":{"type":"number","minimum":0,"maximum":4096,"description":"view: the beat at the right edge"},
+                        "low_key":{"type":["integer","string"],"description":"view, with high_key: the lowest key to show, a MIDI number or a name (C4 is 60)"},
+                        "high_key":{"type":["integer","string"]},
+                        "row_height":{"type":"number","minimum":6,"maximum":64,"description":"view: the vertical zoom, a row's height in pixels at 100 % (18 to begin with)"},
+                        "playhead":{"type":"number","minimum":0,"maximum":4096,"description":"view: move the playhead here, in beats"},
+                        "beat":{"type":"number","minimum":0,"maximum":4096,"description":"paste: where, in beats (default: the playhead)"},
+                        "replace":{"type":"boolean","description":"paste: in place of the clip's notes (default: beside them)"}}})json"),
+                     schema(R"json({"type":"object","required":["target","action","slot","clip","playing","window_open"],"properties":{
+                        "target":{"type":"string"},"action":{"type":"string"},"slot":{"type":"integer"},"clip":{"type":"object"},
+                        "playing":{"type":"boolean"},"position":{"type":"number"},"loop":{"type":"boolean"},"host_playing":{"type":"boolean"},
+                        "window_open":{"type":"boolean"},"page":{"type":"string"},"full_screen":{"type":"boolean"},"playhead":{"type":"number"},
+                        "view":{"type":"object","required":["from_beat","to_beat","low_key","high_key","row_height"]},
+                        "selected_notes":{"type":"array","items":{"type":"integer"}},"selected_marker":{"type":"object"},
+                        "copied_from":{"enum":["nothing","zederia","midi","fl_studio"]},
+                        "copied":{"type":"object","required":["from","notes"]},
+                        "pasted":{"type":"object","required":["notes","slot","beat","from"]}}})json"),
+                     false, false, false, [&bridge](const J& a, Call& call) {
+                         const std::string t = argString(a, "target"), action = argString(a, "action", "status");
+                         if (!Bridge::isLive(t))
+                             fail("/target", "only a live instance has a clip player to look at", "for a headless session use get_clip, write_clip and edit_markers");
+                         bridge.checkTarget(t);
+                         // An argument of another action means the action was forgotten: say so rather than ignore it.
+                         static const std::vector<std::pair<const char*, const char*>> uses = {
+                             {"full_screen", "view"}, {"from_beat", "view"}, {"to_beat", "view"}, {"low_key", "view"}, {"high_key", "view"},
+                             {"row_height", "view"}, {"playhead", "view"}, {"beat", "paste"}, {"replace", "paste"}};
+                         for (const auto& [name, use] : uses)
+                             if (a.contains(name) && action != use)
+                                 fail(std::string("/") + name, std::string(name) + " goes with action " + use + ", not " + action, std::string("add \"action\": \"") + use + "\"");
+                         if (a.contains("slot") && action != "view" && action != "paste")
+                             fail("/slot", "slot goes with action view or paste, not " + action, "get_clip reads the clip in any slot");
+
+                         ToolOutput out;
+                         J state;
+                         const auto keyArgument = [&](const char* name) { return noteArg(a[name], std::string("/") + name); };
+                         if (action == "view") {
+                             if (a.contains("low_key") != a.contains("high_key"))
+                                 fail(a.contains("low_key") ? "/high_key" : "/low_key", "the keys to show need both ends", "give low_key and high_key, or row_height alone");
+                             if (a.contains("low_key") && a.contains("row_height"))
+                                 fail("/row_height", "low_key and high_key set the rows' height already", "give either the keys or row_height");
+                             J view = J::object();
+                             for (const char* name : {"full_screen", "from_beat", "to_beat", "row_height", "playhead"})
+                                 if (a.contains(name))
+                                     view[name] = a[name];
+                             if (a.contains("low_key")) {
+                                 view["low_key"] = keyArgument("low_key");
+                                 view["high_key"] = keyArgument("high_key");
+                             }
+                             if (a.contains("slot")) {
+                                 if (!bridge.liveRequest(t, "clip_player", {{"action", "status"}}, call).value("window_open", false))
+                                     fail("/target", "Zederia's window is closed: there is nothing to show the clip in", "ask the user to open Zederia's window in the host");
+                                 const int slot = argInt(a, "slot", 1);
+                                 bridge.edit(t, call, "Clip slot " + std::to_string(slot), [slot](Patch& p) { p.set("clip.slot", static_cast<double>(slot)); });
+                             }
+                             state = bridge.liveRequest(t, "clip_player", {{"action", "view"}, {"view", view}}, call);
+                         } else if (action == "copied" || action == "paste") {
+                             state = copiedNotes(bridge, t, call);
+                             const J copied = state["copied"];
+                             state.erase("copied");
+                             const std::size_t count = copied["notes"].size();
+                             if (action == "copied") {
+                                 J notes = copied["notes"];
+                                 for (auto& n : notes)
+                                     n["note"] = zed::noteName(n["key"].get<int>());
+                                 out.structured["copied"] = {{"from", copied["from"]}, {"notes", notes}};
+                                 for (const char* name : {"tempo", "beats_per_bar"})
+                                     if (copied.contains(name))
+                                         out.structured["copied"][name] = copied[name];
+                             } else {
+                                 if (count == 0)
+                                     fail("/action", "there are no copied notes to paste", "the user copies them first: Ctrl+C in Zederia's or FL Studio's piano roll, or MIDI from any program");
+                                 const int slot = argInt(a, "slot", state.value("slot", 1));
+                                 const bool replace = argBool(a, "replace", false);
+                                 const double beat = argNumber(a, "beat", replace || slot != state.value("slot", 1) ? 0.0 : state.value("playhead", 0.0));
+                                 bridge.edit(t, call, "Paste " + std::to_string(count) + " notes into clip " + std::to_string(slot),
+                                             [&](Patch& p) { pasteNotes(p.clips[static_cast<std::size_t>(slot - 1)], copied, beat, replace); });
+                                 state = bridge.liveRequest(t, "clip_player", {{"action", "status"}}, call);
+                                 out.structured["pasted"] = {{"notes", count}, {"slot", slot}, {"beat", beat}, {"from", copied["from"]}};
+                             }
+                         } else {
+                             state = bridge.liveRequest(t, "clip_player", {{"action", "status"}}, call);
+                         }
+                         out.structured.update(state);
+                         out.structured["target"] = t;
+                         out.structured["action"] = action;
+
+                         const auto number = [](const J& v) {
+                             char text[32];
+                             std::snprintf(text, sizeof text, "%.4g", v.get<double>());
+                             return std::string(text);
+                         };
+                         const J& clip = state["clip"];
+                         out.summary = "Clip slot " + std::to_string(state.value("slot", 1)) + (clip.value("name", "").empty() ? "" : " (\"" + clip.value("name", "") + "\")") + ": " +
+                                       std::to_string(clip.value("notes", 0)) + " notes over " + number(clip["bars"]) + " bar(s), " + (state.value("playing", false) ? "playing" : "not playing") + ".";
+                         if (state.contains("view"))
+                             out.summary += " " + std::string(state.value("full_screen", false) ? "Full screen shows" : "The page shows") + " beats " + number(state["view"]["from_beat"]) + " to " +
+                                            number(state["view"]["to_beat"]) + ", keys " + zed::noteName(state["view"]["low_key"].get<int>()) + " to " + zed::noteName(state["view"]["high_key"].get<int>()) + ".";
+                         else if (!state.value("window_open", false))
+                             out.summary += " Zederia's window is closed.";
+                         if (out.structured.contains("copied"))
+                             out.summary = std::to_string(out.structured["copied"]["notes"].size()) + " copied note(s), from " + out.structured["copied"]["from"].get<std::string>() + ".";
+                         if (out.structured.contains("pasted"))
+                             out.summary = "Pasted " + std::to_string(out.structured["pasted"]["notes"].get<std::size_t>()) + " notes into clip " +
+                                           std::to_string(out.structured["pasted"]["slot"].get<int>()) + " at beat " + number(out.structured["pasted"]["beat"]) + ".";
                          return out;
                      }});
 }

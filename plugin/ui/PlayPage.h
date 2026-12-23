@@ -78,6 +78,12 @@ public:
     juce::Component& stepLane();
     juce::Component& clipCard();
     bool importClipFile(const juce::File& file, juce::String& error);
+    // What the piano roll shows, and a view to show, for agents (AgentLink::Window): beats, keys and pixels, as
+    // the server's clip_player tool takes them. A view that scrolls or zooms opens full screen. canShow says
+    // whether a view can be, and what is wrong with it; showView is for a page that shows.
+    void describeView(nlohmann::json& state) const;
+    static bool canShow(const nlohmann::json& view, std::string& error);
+    void showView(const nlohmann::json& view);
     // The clip as a MIDI file: Export MIDI with its markers (as MIDI's own marker events), Drag to host
     // without, as Copy to DAW: a host's piano roll takes the notes.
     bool exportClipFile(const juce::File& file, bool markers = true);

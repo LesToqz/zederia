@@ -51,7 +51,7 @@ inline fs::path freshRoot(const std::string& tag) {
 }
 
 // How many tools the catalogue has: the clients' tests see all of them.
-inline constexpr std::size_t kTools = 27;
+inline constexpr std::size_t kTools = 28;
 
 struct Rig {
     fs::path root;

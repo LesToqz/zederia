@@ -3,10 +3,17 @@
 // in the instance as undo steps labelled with the client's name and can be undone and reverted.
 #include "../mcp/McpTestUtil.h"
 #include "AgentLink.h"
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Session.h"
+#include "ui/FileClipboard.h"
+#include "ui/NoteClipboard.h"
+#include "ui/PlayPage.h"
+
+#include "FakeFlStudio.h" // after JUCE: Windows' own headers define words it uses
 
 #include "zederia/link/Link.h"
+#include "zederia/midi/MidiFile.h"
 #include "zederia/rt/AudioThreadGuard.h"
 #include "zederia/util/Math.h"
 
@@ -277,6 +284,296 @@ TEST_CASE("live link: the pipe wants the instance's token", "[plugin][live][agen
     CHECK(q.agentLink().enabled());
     q.agentLink().setEnabled(false, error);
 }
+
+#ifdef _WIN32
+namespace {
+
+// An instance with Agent Link on, its window when a test opens it, and an agent's calls to it. While a call
+// waits, the message loop runs as the host's does.
+struct LiveRig {
+    fs::path root;
+    ZederiaProcessor p;
+    std::unique_ptr<juce::AudioProcessorEditor> window;
+    std::unique_ptr<zmcp::Bridge> bridge;
+    std::unique_ptr<zmcp::Server> server;
+    zmcp::LegacyChannel channel;
+    std::string live;
+    int id = 1;
+
+    explicit LiveRig(const std::string& tag) : root(freshRoot(tag)) {
+        p.setPlayConfigDetails(0, 2, 48000.0, 256);
+        p.prepareToPlay(48000.0, 256);
+        std::string error;
+        REQUIRE(p.agentLink().setEnabled(true, error));
+        zmcp::Bridge::Config config;
+        config.userDir = (root / "user").string();
+        config.factoryDir = (root / "factory").string();
+        bridge = std::make_unique<zmcp::Bridge>(config);
+        server = std::make_unique<zmcp::Server>(*bridge);
+        live = "live:" + p.agentLink().discovery().instanceId;
+    }
+    ~LiveRig() {
+        window.reset();
+        std::string error;
+        p.agentLink().setEnabled(false, error);
+    }
+    ZederiaEditor& open() {
+        window.reset(p.createEditor());
+        return dynamic_cast<ZederiaEditor&>(*window);
+    }
+    J call(const std::string& tool, J args) {
+        args["target"] = live;
+        const J request = {{"jsonrpc", "2.0"}, {"id", id++}, {"method", "tools/call"}, {"params", {{"name", tool}, {"arguments", args}, {"_meta", Rig::meta()}}}};
+        auto future = std::async(std::launch::async, [&] {
+            zmcp::RequestInfo info;
+            return server->handle(request, &channel, info)["result"];
+        });
+        while (future.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+            p.serviceMessageThread();
+            ztest::pumpMessages();
+        }
+        return future.get();
+    }
+    J ok(const std::string& tool, const J& args) {
+        const J r = call(tool, args);
+        INFO(tool << " " << args.dump() << ": " << r.dump().substr(0, 3000));
+        REQUIRE(r.value("isError", true) == false);
+        for (const auto& problem : zmcp::validate(server->findTool(tool)->output, r["structuredContent"]))
+            FAIL_CHECK(tool << " output " << problem.path << ": " << problem.problem);
+        return r["structuredContent"];
+    }
+    J error(const std::string& tool, const J& args) {
+        const J r = call(tool, args);
+        INFO(tool << " " << args.dump() << ": " << r.dump().substr(0, 2000));
+        REQUIRE(r.value("isError", false) == true);
+        const J errors = J::parse(r["content"][1]["text"].get<std::string>())["errors"];
+        for (const auto& e : errors)
+            CHECK_FALSE(e.value("fix", "").empty());
+        return errors;
+    }
+    std::string undo() { return p.session().history().undoLabel(); }
+    bool logged(const std::string& action) {
+        const auto lines = p.agentLink().activity();
+        return std::any_of(lines.begin(), lines.end(), [&](const auto& e) { return e.action == action; });
+    }
+};
+
+} // namespace
+
+TEST_CASE("live link: an agent sees the clip player as the user has it, and shows a place in it", "[plugin][live][agent][clip_player]") {
+    LiveRig r("clip_view");
+    const auto status = [&] { return r.ok("clip_player", J::object()); };
+    const auto view = [&](J args) {
+        args["action"] = "view";
+        return r.ok("clip_player", args);
+    };
+    const auto refused = [&](const J& args) { return r.error("clip_player", args); };
+    const auto about = [](const J& v, double expected) { return std::abs(v.get<double>() - expected) < 0.02; };
+    J notes = J::array();
+    for (int i = 0; i < 32; ++i)
+        notes.push_back({{"start", i * 0.5}, {"length", 0.25}, {"key", 48 + i % 24}});
+    r.ok("write_clip", {{"name", "riff"}, {"bars", 8}, {"tempo", 120}, {"notes", notes}, {"slot", 2}, {"markers", {{{"bar", 3}, {"text", "Chorus"}}}}});
+
+    // The window closed: the clip and the transport, and nothing to show a place in.
+    J s = status();
+    CHECK(s["action"] == "status");
+    CHECK(s["slot"] == 1);
+    CHECK(s["clip"]["notes"] == 0);
+    CHECK(s["playing"] == false);
+    CHECK(s["window_open"] == false);
+    CHECK_FALSE(s.contains("view"));
+    for (const J& args : {J{{"action", "view"}, {"from_beat", 0}, {"to_beat", 4}}, J{{"action", "view"}, {"slot", 2}}})
+        CHECK(anyText(refused(args), "window is closed"));
+    CHECK(status()["slot"] == 1); // a refused call chooses no slot either
+
+    // Open, on another page: the agent brings the clip player up, on the place it means.
+    auto& editor = r.open();
+    s = status();
+    CHECK(s["window_open"] == true);
+    CHECK(s["page"] == "synth");
+    s = view({{"slot", 2}, {"from_beat", 8}, {"to_beat", 16}, {"low_key", "C3"}, {"high_key", 71}});
+    CHECK(s["page"] == "play");
+    CHECK(s["full_screen"] == true);
+    CHECK(s["slot"] == 2);
+    CHECK(s["clip"] == J{{"name", "riff"}, {"bars", 8.0}, {"beats_per_bar", 4}, {"tempo", 120.0}, {"notes", 32}, {"markers", 1}});
+    CHECK(about(s["view"]["from_beat"], 8.0));
+    CHECK(about(s["view"]["to_beat"], 16.0));
+    CHECK(s["view"]["low_key"].get<int>() <= 48);
+    CHECK(s["view"]["high_key"].get<int>() >= 71);
+    CHECK(s["view"]["high_key"].get<int>() - s["view"]["low_key"].get<int>() <= 26); // and hardly more
+    CHECK(r.undo() == "Tests: Clip slot 2");
+    CHECK(r.logged("Tests: showed the clip player"));
+    // It stays there: the first frame after another slot was chosen does not fit the view again.
+    const J there = s["view"];
+    for (int i = 0; i < 5; ++i)
+        editor.tickFrame();
+    CHECK(status()["view"] == there);
+    // The vertical zoom on its own, and one end on its own: the rest stays.
+    s = view({{"row_height", 40}});
+    CHECK(s["view"]["row_height"] == 40.0);
+    CHECK(about(s["view"]["from_beat"], 8.0));
+    s = view({{"from_beat", 0}});
+    CHECK(about(s["view"]["to_beat"], 8.0));
+    s = view({{"to_beat", 12}});
+    CHECK(about(s["view"]["from_beat"], 4.0));
+    CHECK(about(s["view"]["to_beat"], 12.0));
+    CHECK(s["view"]["row_height"] == 40.0);
+    s = view({{"row_height", 6}});
+    CHECK(s["view"]["high_key"].get<int>() - s["view"]["low_key"].get<int>() > 60);
+    // The playhead, for the user's Play.
+    s = view({{"playhead", 8}});
+    CHECK(s["playhead"] == 8.0);
+    auto& play = dynamic_cast<zui::PlayPage&>(editor.page(ZederiaEditor::Play));
+    CHECK(play.playhead() == 8.0);
+    CHECK(s["playing"] == false); // which only the user presses
+    // What the user has selected: "make these louder" is about these notes.
+    const juce::ModifierKeys ctrl(juce::ModifierKeys::ctrlModifier);
+    CHECK(play.pianoRoll().keyPressed(juce::KeyPress('A', ctrl, 0)));
+    s = status();
+    REQUIRE(s["selected_notes"].size() == 32);
+    CHECK(s["selected_notes"][31] == 31);
+    CHECK_FALSE(s.contains("selected_marker"));
+    play.setPlayhead(0.0);
+    CHECK(play.pianoRoll().keyPressed(juce::KeyPress(juce::KeyPress::rightKey, ctrl, 0)));
+    s = status();
+    CHECK(s["selected_marker"] == J{{"beat", 8.0}, {"text", "Chorus"}});
+    CHECK(s["selected_notes"].empty());
+    // While the clip plays, where it is.
+    play.togglePlay();
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 40; ++i)
+        r.p.processBlock(buffer, midi);
+    s = status();
+    CHECK(s["playing"] == true);
+    CHECK(about(s["position"], 8.0 + 40.0 * 256.0 / 24000.0));
+    play.togglePlay();
+    r.p.processBlock(buffer, midi);
+    // Back to the page, whose small roll shows the whole clip.
+    s = view({{"full_screen", false}});
+    CHECK(s["full_screen"] == false);
+    CHECK(about(s["view"]["from_beat"], 0.0));
+    CHECK(about(s["view"]["to_beat"], 32.0));
+
+    // What an agent gets wrong. None of it moves the user's window.
+    editor.showPage(ZederiaEditor::Fx);
+    CHECK(anyPath(refused({{"from_beat", 4}}), "/from_beat")); // the action forgotten
+    CHECK(anyPath(refused({{"action", "paste"}, {"row_height", 20}}), "/row_height"));
+    CHECK(anyPath(refused({{"slot", 2}}), "/slot"));
+    CHECK(anyPath(refused({{"action", "view"}, {"low_key", 60}}), "/high_key"));
+    CHECK(anyPath(refused({{"action", "view"}, {"low_key", 60}, {"high_key", 72}, {"row_height", 20}}), "/row_height"));
+    CHECK(anyPath(refused({{"action", "view"}, {"low_key", "H9"}, {"high_key", 72}}), "/low_key"));
+    CHECK(anyText(refused({{"action", "view"}, {"from_beat", 8}, {"to_beat", 8}}), "sixteenth"));
+    CHECK(anyText(refused({{"action", "view"}, {"from_beat", 8}, {"full_screen", false}}), "whole clip"));
+    CHECK(anyPath(refused({{"action", "play"}}), "/action"));
+    CHECK(editor.currentPage() == ZederiaEditor::Fx);
+    CHECK_FALSE(play.fullScreen());
+    // The AGENT page's switches: without editing an agent may look, without reading not even that.
+    std::string error;
+    zed::link::Permissions perms;
+    perms.editPatch = false;
+    REQUIRE(zed::link::savePermissions(perms, error));
+    CHECK(anyText(refused({{"action", "view"}, {"playhead", 0}}), "switched off"));
+    CHECK(status()["slot"] == 2);
+    perms.readPatch = false;
+    REQUIRE(zed::link::savePermissions(perms, error));
+    CHECK(anyText(refused(J::object()), "switched off"));
+    REQUIRE(zed::link::savePermissions(zed::link::Permissions{}, error));
+    // The window closed again.
+    r.window.reset();
+    s = status();
+    CHECK(s["window_open"] == false);
+    CHECK_FALSE(s.contains("view"));
+}
+
+TEST_CASE("live link: an agent reads and pastes the notes the user copied, FL Studio's too", "[plugin][live][agent][clip_player][flpaste][clipboard]") {
+    LiveRig r("clip_paste");
+    auto& editor = r.open();
+    editor.showPage(ZederiaEditor::Play);
+    auto& play = dynamic_cast<zui::PlayPage&>(editor.page(ZederiaEditor::Play));
+    const auto copied = [&] { return r.ok("clip_player", {{"action", "copied"}})["copied"]; };
+    const auto paste = [&](J args) {
+        args["action"] = "paste";
+        return r.ok("clip_player", args)["pasted"];
+    };
+    const auto refused = [&](const char* action) { return r.error("clip_player", {{"action", action}}); };
+    const auto notes = [&](int slot) { return r.p.clip(slot - 1).notes; };
+    zui::noteClipboard() = {};
+    juce::SystemClipboard::copyTextToClipboard("nothing to paste");
+    CHECK(copied() == J{{"from", "nothing"}, {"notes", J::array()}});
+    CHECK(anyText(refused("paste"), "no copied notes"));
+
+    // MIDI from any program: an empty bar before the notes goes, as when the user pastes. Reading changes nothing.
+    zed::Clip source;
+    source.bars = 2;
+    source.tempo = 98.0;
+    source.notes = {{5.0, 0.5, 60, 0.5}, {6.0, 0.5, 63, 1.0}};
+    REQUIRE(zui::copyClipToClipboard("", zed::midi::clipToFile(source), {}) != 0);
+    J c = copied();
+    CHECK(c["from"] == "midi");
+    CHECK(c["tempo"].get<double>() == Approx(98.0).margin(0.01));
+    CHECK(c["beats_per_bar"] == 4);
+    REQUIRE(c["notes"].size() == 2);
+    CHECK(c["notes"][0]["start"] == 1.0);
+    CHECK(c["notes"][0]["note"] == "C4");
+    CHECK(notes(1).empty());
+    CHECK(r.logged("Tests: read the copied notes"));
+    // At the playhead, beside the notes there; past the end the clip gets longer. One step to undo.
+    play.setPlayhead(4.0);
+    CHECK(paste(J::object()) == J{{"notes", 2}, {"slot", 1}, {"beat", 4.0}, {"from", "midi"}});
+    REQUIRE(notes(1).size() == 2);
+    CHECK(notes(1)[0].start == 5.0);
+    CHECK(r.p.clip(0).bars == 2.0);
+    CHECK(r.undo() == "Tests: Paste 2 notes into clip 1");
+    CHECK(paste({{"beat", 0}})["beat"] == 0.0);
+    CHECK(notes(1).size() == 4);
+    CHECK(paste({{"slot", 3}})["beat"] == 0.0); // another slot has no playhead of its own
+    CHECK(notes(3).size() == 2);
+    // In place of the clip's notes, with the copy's tempo; the markers are the user's and stay.
+    r.ok("edit_markers", {{"slot", 1}, {"operations", {{{"op", "add"}, {"beat", 2}}}}});
+    paste({{"replace", true}});
+    CHECK(notes(1).size() == 2);
+    CHECK(notes(1)[0].start == 1.0);
+    CHECK(r.p.clip(0).bars == 1.0);
+    CHECK(r.p.clip(0).tempo == Approx(98.0).margin(0.01));
+    CHECK(r.p.clip(0).markers.size() == 1);
+    REQUIRE(r.p.session().undo());
+    CHECK(notes(1).size() == 4);
+    // Copied in Zederia's own piano roll: from the first note's start.
+    juce::String message;
+    REQUIRE(play.copyNotes(message));
+    c = copied();
+    CHECK(c["from"] == "zederia");
+    CHECK(c["notes"].size() == 4);
+    CHECK(c["notes"][0]["start"] == 4.0); // the clip's own order: the first added, four beats after the first to sound
+
+    // Ctrl+C in FL Studio's piano roll: looking does not trouble FL, taking the notes asks it for them.
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    source.notes = {{0.75, 0.5, 83, 0.8}, {1.75, 0.5, 80, 0.8}, {2.75, 0.5, 77, 0.8}};
+    fl.midi = zed::midi::clipToFile(source);
+    editor.hostClipboardKey('C', fl.scroller);
+    CHECK(r.ok("clip_player", J::object())["copied_from"] == "fl_studio");
+    CHECK(fl.menuOpened == 0);
+    CHECK(paste({{"slot", 5}}) == J{{"notes", 3}, {"slot", 5}, {"beat", 0.0}, {"from", "fl_studio"}});
+    CHECK(fl.menuOpened == 1);
+    CHECK(fl.openMenus() == 0);
+    REQUIRE(notes(5).size() == 3);
+    CHECK(notes(5)[2].key == 77);
+    CHECK(notes(5)[2].start == 2.75);
+    CHECK(copied()["from"] == "fl_studio"); // on the clipboard by now, and FL's still
+    CHECK(fl.menuOpened == 1);
+    // FL does not hand them over, or it was a cut: the agent hears what the user can do, and the clip stays.
+    fl.fileMenuHeight = 247;
+    editor.hostClipboardKey('C', fl.roll);
+    CHECK(anyText(refused("paste"), "Copy to MIDI clipboard"));
+    CHECK(fl.openMenus() == 0);
+    editor.hostClipboardKey('X', fl.roll);
+    CHECK(anyText(refused("copied"), "cut"));
+    CHECK(notes(1).size() == 4);
+    zui::noteClipboard() = {};
+}
+#endif
 
 TEST_CASE("live link: a client cannot raise the audition cap the user set", "[plugin][live][agent][safety]") {
     freshRoot("cap");

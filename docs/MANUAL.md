@@ -394,6 +394,9 @@ the agent tools. They work in sessions of their own, or on this instance while y
 - **Activity** lists what agents did, here and in their own sessions. **Revert agent session**
   brings back the sound from before the first agent edit, as one undo step. Every agent change is
   also a named step in History.
+- In the **clip player** agents work with what you see: they write clips, add and rename its markers,
+  know which notes you have selected, open its piano roll at the place they mean and paste the notes
+  you copied, in FL Studio's piano roll too. Only you start the clip.
 - **Permissions for every agent on this computer**: reading and editing the patch, writing in
   Zederia's folders, writing in folders you allow, auditioning through the speakers below a level
   cap, and reading samples in folders you allow.
