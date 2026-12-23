@@ -712,18 +712,19 @@ Zederia updates itself from this repository's GitHub releases. There is no serve
 account: publishing a release on GitHub is what offers it to every user.
 
 **When you drive Zederia with its tools**: none of them looks for an update or starts one. That stays
-the user's click. If they ask, tell them: the icon beside the menu in the top bar
-looks for a newer version when clicked (since 1.1.2), and lights up as a download arrow when there is
-one. Versions before 1.1.1 have no updates in them: the newest installer has to be run by hand once.
+the user's click. If they ask, tell them: the icon beside the menu in the top bar looks for a newer
+version when clicked, and lights up as a download arrow when there is one. A copy that never
+shows that icon is too old to update itself: the newest installer has to be run by hand once.
 `get_status` names the version of the server (`server`, `version`), which is installed with Zederia.
 Do not download or run an installer for them.
 
-The rest of this section is for agents that work on Zederia's source.
+The rest of this section is for agents that work on Zederia's source. `<version>` stands for a
+release's number, three numbers with dots between them.
 
 ### The way of an update
 
 ```
-release on GitHub (tag v1.1.3, ZederiaSetup-1.1.3.exe)
+release on GitHub (tag v<version>, file ZederiaSetup-<version>.exe)
    |   GitHub works out the file's size and SHA-256 ("digest")
    v
 api.github.com/repos/LesToqz/zederia/releases/latest     asked once a day, or by a click on the icon
@@ -732,7 +733,7 @@ api.github.com/repos/LesToqz/zederia/releases/latest     asked once a day, or by
 the icon lights up  ->  popup: What's new, Update now
    |   Update now asks GitHub again, then downloads from github.com/LesToqz/zederia/releases/download/
    v
-%LOCALAPPDATA%\Zederia\updates\ZederiaSetup-1.1.3.exe     kept only when size and SHA-256 match
+%LOCALAPPDATA%\Zederia\updates\ZederiaSetup-<version>.exe     kept only when size and SHA-256 match
    |   Start installer: checked once more and held, so that nothing can replace it
    v
 the installer, with Windows' administrator prompt  ->  the user closes the host and goes on
@@ -744,9 +745,9 @@ One unauthenticated `GET` to the `releases/latest` address, with nothing about t
 answer only these fields count:
 
 ```json
-{"tag_name": "v1.1.3", "draft": false, "prerelease": false,
- "assets": [{"name": "ZederiaSetup-1.1.3.exe", "size": 36291126, "digest": "sha256:<64 hex digits>",
-   "browser_download_url": "https://github.com/LesToqz/zederia/releases/download/v1.1.3/ZederiaSetup-1.1.3.exe"}]}
+{"tag_name": "v<version>", "draft": false, "prerelease": false,
+ "assets": [{"name": "ZederiaSetup-<version>.exe", "size": <bytes>, "digest": "sha256:<64 hex digits>",
+   "browser_download_url": "https://github.com/LesToqz/zederia/releases/download/v<version>/ZederiaSetup-<version>.exe"}]}
 ```
 
 The release is offered only when all of it holds: neither a draft nor a pre-release; the numbers in
