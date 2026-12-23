@@ -822,11 +822,13 @@ Milestone 7:
   - Checked by four new and three changed test cases on canned answers, in pictures at text sizes 100, 120 and 150 % (no audit findings), and for real in the Standalone's window against GitHub: 1.1.1 was up to date, and a temporary build that took itself for 1.1.0 found 1.1.1 with one click. Nothing was downloaded there: that part is unchanged since 1.1.1. Not tried in FL Studio.
   - Tests: 466 of 467 in the full run; `interface cost while animating` missed again (2.91 % against 2 %, the same 38,897 px a frame) and passed three times out of three alone (1.7 to 1.8 %).
 
+- Release 1.1.2 prepared on 2026-12-23 on branch `check-for-updates`: installer `ZederiaSetup-1.1.2.exe` (36,291,126 bytes, SHA-256 `B99E6A4AD63C6FC51B633666F4DD7E7856D24D334FA8BF88EEA2B86102AE53DF`; not tagged or published, and not run here). It holds the four pieces of work above that say "not released yet": the clip player's look and vertical zoom, notes from FL Studio's piano roll and the middle mouse button, the markers with two more agent tools, and the icon that looks for updates. Release notes and README are 1.1.2's. The website says 28 tools and has the clip player's new look (Lofi Sevenths in Amber Cathedral with two markers, from `zederia-cli ui-snapshot --page play-full` at 200 %); its version, links, date and SHA-256 follow when the release is out.
+  - The packaged VST3, CLAP, Standalone, `zederia-mcp` and `zederia-cli` report 1.1.2. Tests: 466 of 467 in the full run; `interface cost while animating` read 2.12 % against 2 % there and 1.6 to 1.7 % in three runs alone. Not run: `scripts/test-installer.ps1` (it needs an administrator's shell), pluginval and clap-validator (not on this machine).
+
 ## Next
-- With the first release after 1.1.1, follow an update to its end from the VST3 plug-in in FL Studio.
+- Publish 1.1.2 once the user says so (`BUILD.md`, Publishing a release). Then follow an update from the installed 1.1.1 to its end, from the VST3 plug-in in FL Studio.
 - Paste notes from FL Studio's piano roll with an installed build: the menu's blink, Zederia's window in front again afterwards, and Ctrl+V twice in a row.
 - In FL Studio with an installed build: the markers' right-click menu and typing a name (the keyboard goes back to FL after it), and an agent's `clip_player` paste of notes copied in FL's piano roll. Then whether FL takes marker events in a pasted clip.
-- With the next release: the release notes and the website still say 26 agent tools; they are 28.
 - Listen to the factory presets in a host and work through the rest of the host checklist (Measurements): the CLAP plug-in, a small audio buffer, automation drawn by hand, the downloaded installer with SmartScreen, an uninstall from Settings by hand.
 - Fix what that turns up in the next version: rebuild with `scripts/package.ps1`, run `scripts/test-installer.ps1`.
 - Code signing, when a certificate is bought: sign the programs and the installer through Inno Setup's `SignTool` directive (the release notes then lose their SmartScreen section).
