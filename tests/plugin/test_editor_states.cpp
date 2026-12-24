@@ -713,6 +713,89 @@ TEST_CASE("editor: the workshop keeps the frame and the drawing shape in view th
     CHECK_FALSE(buttons[3]->toggled());
 }
 
+#ifdef _WIN32
+TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {
+    // It wrote over a table of the same name without a word: the other table was gone, and every
+    // oscillator and preset that used it played the new one.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    rig.frames(2);
+    zui::Button* save = nullptr;
+    for (auto* b : all<zui::Button>(table))
+        if (b->text() == "Save table")
+            save = b;
+    REQUIRE(save != nullptr);
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    const auto answer = [&](int result) {
+        REQUIRE(window() != nullptr);
+        window()->exitModalState(result);
+        ztest::pumpMessages();
+        rig.frames(2);
+    };
+    const auto saveAs = [&](const juce::String& name) {
+        save->onClick();
+        REQUIRE(window() != nullptr);
+        REQUIRE(window()->getTextEditor("name") != nullptr);
+        window()->getTextEditor("name")->setText(name);
+        answer(1);
+    };
+    const juce::File file = rig.userFolder.getChildFile("Wavetables").getChildFile("Growl.wav");
+    const auto bytes = [&] {
+        juce::MemoryBlock data;
+        file.loadFileAsData(data);
+        return data;
+    };
+    const auto osc = [&](int o) {
+        const Patch p = rig.processor.snapshot();
+        return p.tables[static_cast<std::size_t>(o)] + (p.tableData[static_cast<std::size_t>(o)] ? " edited" : "");
+    };
+    const auto thin = [](zed::Wavetable& t) { return zed::thinFrames(t, 2); };
+
+    // A new name: saved at once, and the oscillator plays it by that name.
+    saveAs("Growl");
+    CHECK(window() == nullptr);
+    REQUIRE(file.existsAsFile());
+    CHECK(osc(0) == "user:Growl");
+    const auto first = bytes();
+
+    // Another oscillator's table under that name (Windows does not tell capitals apart): asked first.
+    table.setOsc(1);
+    table.apply("Thin frames", thin);
+    REQUIRE(osc(1) == " edited");
+    saveAs("growl");
+    REQUIRE(window() != nullptr);
+    CHECK(window()->getName() == "Replace table");
+    CHECK(bytes() == first);
+    answer(0); // Cancel: the file and the oscillator stay as they were
+    CHECK(window() == nullptr);
+    CHECK(bytes() == first);
+    CHECK(osc(1) == " edited");
+    saveAs("Growl");
+    REQUIRE(window() != nullptr);
+    const auto hash = [&](int o) { return rig.processor.engine().table(o)->hash(); };
+    const auto playedBefore = hash(0);
+    answer(1); // Replace
+    CHECK(window() == nullptr);
+    CHECK(bytes() != first);
+    CHECK(osc(1) == "user:Growl");
+    // Osc 1, which plays Growl by name, plays the new one at once, not first when the project opens again.
+    CHECK(osc(0) == "user:Growl");
+    CHECK(hash(0) != playedBefore);
+    CHECK(hash(0) == hash(1));
+
+    // The first oscillator's own table, edited and saved under its name again: other sounds may use it.
+    const auto second = bytes();
+    table.setOsc(0);
+    table.apply("Thin frames", [](zed::Wavetable& t) { return zed::thinFrames(t, 3); });
+    saveAs("Growl");
+    REQUIRE(window() != nullptr);
+    CHECK(bytes() == second);
+    answer(1);
+    CHECK(bytes() != second);
+}
+#endif
+
 TEST_CASE("editor: the step lane shows the stored pattern neutral, its bypass, and the step that sounds", "[editor][play]") {
     Rig rig("arp_fx.zpreset"); // its arpeggiator is on
     rig.editor->showPage(ZederiaEditor::Play);

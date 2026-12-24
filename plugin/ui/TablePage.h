@@ -63,6 +63,8 @@ private:
     void showResynthMenu();
     void showExportMenu();
     void saveTableAs();
+    juce::File tableFile(const juce::String& name) const; // in the person's Wavetables folder
+    void saveTable(const juce::String& name); // over a table of that name, if there is one: saveTableAs asks first
     void applyFormula();
     void layoutRightTab();
     void updateTools();

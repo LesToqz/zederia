@@ -1416,32 +1416,54 @@ void TablePage::saveTableAs() {
     dialog->addTextEditor("name", str(table_->name.empty() ? "My Table" : table_->name), "Name");
     dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this, dialog](int result) {
-        if (result != 1)
+    juce::Component::SafePointer<TablePage> safe(this);
+    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog](int result) {
+        if (result != 1 || safe == nullptr)
             return;
         const juce::String name = juce::File::createLegalFileName(dialog->getTextEditorContents("name").trim());
         if (name.isEmpty())
             return;
-        zed::Wavetable table = *table_;
-        table.name = name.toStdString();
-        const auto bytes = zed::encodeWavetable(table);
-        const juce::File file = juce::File(ctx_.processor.library().userDir().empty() ? ctx_.prefs.userContentFolder().getFullPathName()
-                                                                                         : str(ctx_.processor.library().userDir()))
-                                    .getChildFile("Wavetables").getChildFile(name + ".wav");
-        file.getParentDirectory().createDirectory();
-        if (!file.replaceWithData(bytes.data(), bytes.size())) {
-            if (ctx_.notify)
-                ctx_.notify("Could not write " + file.getFullPathName());
+        if (!safe->tableFile(name).existsAsFile()) {
+            safe->saveTable(name);
             return;
         }
-        const std::string ref = "user:" + name.toStdString();
-        ctx_.session.edit("Save table " + name, [&](zed::Patch& p) {
-            p.tables[static_cast<std::size_t>(osc_)] = ref;
-            p.tableData[static_cast<std::size_t>(osc_)] = {};
-            return true;
-        });
-        reload();
+        // Presets and oscillators play a saved table by its name, so replacing one always asks first.
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                         .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                         .withTitle("Replace table")
+                                         .withMessage("\"" + name + "\" is in your Wavetables folder already. Replace it? Every oscillator and preset that uses it plays the new table then.")
+                                         .withButton("Replace", 1)
+                                         .withButton("Cancel", 0),
+                                     [safe, name](int replace) {
+                                         if (replace == 1 && safe != nullptr)
+                                             safe->saveTable(name);
+                                     });
     }), false);
+}
+
+juce::File TablePage::tableFile(const juce::String& name) const {
+    return ctx_.userFolder().getChildFile("Wavetables").getChildFile(name + ".wav");
+}
+
+void TablePage::saveTable(const juce::String& name) {
+    zed::Wavetable table = *table_;
+    table.name = name.toStdString();
+    const auto bytes = zed::encodeWavetable(table);
+    const juce::File file = tableFile(name);
+    file.getParentDirectory().createDirectory();
+    if (!file.replaceWithData(bytes.data(), bytes.size())) {
+        if (ctx_.notify)
+            ctx_.notify("Could not write " + file.getFullPathName());
+        return;
+    }
+    ctx_.processor.tableFileReplaced(file);
+    const std::string ref = "user:" + name.toStdString();
+    ctx_.session.edit("Save table " + name, [&](zed::Patch& p) {
+        p.tables[static_cast<std::size_t>(osc_)] = ref;
+        p.tableData[static_cast<std::size_t>(osc_)] = {};
+        return true;
+    });
+    reload();
 }
 
 namespace {
