@@ -1013,6 +1013,21 @@ TEST_CASE("updates: the preferences switch the check off and on", "[updates][edi
     auto* row = window.preference("Updates");
     REQUIRE(row != nullptr);
     CHECK(row->text() == "Checked once a day"); // on unless switched off
+    const std::function<zui::Caption*(juce::Component&)> version = [&version](juce::Component& in) -> zui::Caption* {
+        for (auto* child : in.getChildren()) {
+            if (auto* caption = dynamic_cast<zui::Caption*>(child); caption != nullptr && caption->getTitle().startsWith("Version "))
+                return caption;
+            if (auto* found = version(*child))
+                return found;
+        }
+        return nullptr;
+    };
+    const auto* running = version(window.editor->content());
+    REQUIRE(running != nullptr);
+    CHECK(running->isShowing() == row->isShowing());
+    CHECK(running->text() == juce::String("Zederia ") + zed::kVersion);
+    CHECK(running->getParentComponent()->getLocalBounds().contains(running->getBounds()));
+    CHECK(running->getY() > row->getBottom());
     window.editor->context().prefs.helpStrip = true;
     window.editor->applyLayout();
     window.editor->helpStrip().show(row->helpTitle, row->helpText); // one line: it has to fit

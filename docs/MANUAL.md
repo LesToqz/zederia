@@ -423,7 +423,7 @@ Mouse wheel (scroll the page, change values, or fine changes), Double-click (res
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
 preset, Offline quality, the default author for saved presets, Content folder, Agent link, and
-Updates.
+Updates. The last line says which version of Zederia is running.
 
 ### Updates
 
