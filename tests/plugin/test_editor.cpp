@@ -847,6 +847,73 @@ TEST_CASE("editor: the library searches, sorts, edits in bulk, exports and impor
     juce::ignoreUnused(bright);
 }
 
+TEST_CASE("editor: a preset moved into a folder never replaces one of the same name there", "[editor][library]") {
+    // Move to folder deleted the preset of that name in the folder, for good and without a word.
+    Rig rig(nullptr, true);
+    rig.editor->showPage(ZederiaEditor::Library);
+    auto& lib = dynamic_cast<zui::LibraryPage&>(rig.editor->page(ZederiaEditor::Library));
+    juce::String told;
+    rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+    const juce::File presets = rig.userFolder.getChildFile("Presets"), tests = presets.getChildFile("Tests");
+    const juce::File pack = presets.getChildFile("User Presets").getChildFile("My Pack"), other = presets.getChildFile("User Presets").getChildFile("Other");
+    const auto rowOf = [&](const juce::File& file) {
+        for (int r = 0; r < lib.resultCount(); ++r)
+            if (juce::File(str(lib.result(r).path)) == file)
+                return r;
+        return -1;
+    };
+    const auto loaded = [](const juce::File& file) { return zed::loadPatch(file.loadFileAsString().toStdString()).patch; };
+
+    // Three sounds in files of the same name: one is in the pack, the other two move there together.
+    pack.createDirectory();
+    other.createDirectory();
+    REQUIRE(tests.getChildFile("pad.zpreset").copyFileTo(pack.getChildFile("bass.zpreset")));
+    REQUIRE(tests.getChildFile("lead.zpreset").copyFileTo(other.getChildFile("bass.zpreset")));
+    const juce::String there = pack.getChildFile("bass.zpreset").loadFileAsString();
+    const auto bass = loaded(tests.getChildFile("bass.zpreset")), lead = loaded(other.getChildFile("bass.zpreset"));
+    lib.rescan();
+    const int count = lib.resultCount();
+    lib.selectRow(rowOf(tests.getChildFile("bass.zpreset")));
+    lib.selectRow(rowOf(other.getChildFile("bass.zpreset")), true);
+    REQUIRE(lib.selectedRows().size() == 2);
+    CHECK(lib.moveTo(pack) == 2);
+    CHECK(lib.resultCount() == count);
+    CHECK(pack.getChildFile("bass.zpreset").loadFileAsString() == there);
+    CHECK_FALSE(tests.getChildFile("bass.zpreset").exists());
+    CHECK_FALSE(other.getChildFile("bass.zpreset").exists());
+    // The two that moved have a number, in the file's name and in the preset's, and their sound as it was.
+    const juce::File second = pack.getChildFile("bass (2).zpreset"), third = pack.getChildFile("bass (3).zpreset");
+    REQUIRE(second.existsAsFile());
+    REQUIRE(third.existsAsFile());
+    CHECK(std::set<std::uint64_t>{zed::soundHash(loaded(second)), zed::soundHash(loaded(third))} ==
+          std::set<std::uint64_t>{zed::soundHash(bass), zed::soundHash(lead)});
+    CHECK(std::set<std::string>{loaded(second).meta.name + "|" + loaded(third).meta.name}.count(bass.meta.name + " (2)|" + lead.meta.name + " (3)") +
+              std::set<std::string>{loaded(second).meta.name + "|" + loaded(third).meta.name}.count(lead.meta.name + " (2)|" + bass.meta.name + " (3)") ==
+          1);
+    CHECK(told.contains("My Pack"));
+    CHECK(told.contains("2"));
+
+    // One preset: the message gives its new name.
+    REQUIRE(tests.getChildFile("arp_fx.zpreset").copyFileTo(other.getChildFile("bass.zpreset")));
+    lib.rescan();
+    lib.selectRow(rowOf(other.getChildFile("bass.zpreset")));
+    CHECK(lib.moveTo(pack) == 1);
+    CHECK(told.contains("\"" + str(loaded(pack.getChildFile("bass (4).zpreset")).meta.name) + "\""));
+
+    // Moved to the folder it is in: nothing happens to it.
+    told.clear();
+    lib.selectRow(rowOf(pack.getChildFile("bass.zpreset")));
+    CHECK(lib.moveTo(pack) == 0);
+    CHECK(pack.getChildFile("bass.zpreset").loadFileAsString() == there);
+    CHECK(pack.getNumberOfChildFiles(juce::File::findFiles) == 4);
+    // A name the folder does not have stays as it is.
+    const juce::String pluck = tests.getChildFile("pluck.zpreset").loadFileAsString();
+    lib.selectRow(rowOf(tests.getChildFile("pluck.zpreset")));
+    CHECK(lib.moveTo(other) == 1);
+    CHECK(other.getChildFile("pluck.zpreset").loadFileAsString() == pluck);
+    CHECK(told.isEmpty());
+}
+
 TEST_CASE("editor: the library opens with folded sections and uses one sidebar filter at a time", "[editor][library]") {
     Rig rig(nullptr, true);
     rig.editor->showPage(ZederiaEditor::Library);
