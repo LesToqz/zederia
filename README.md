@@ -1,6 +1,8 @@
 <p align="center">
-  <a href="https://lestoqz.github.io/zederia/"><img src="website/assets/img/zederia-preview.png" alt="Zederia's SYNTH page playing a pad: the wavetables sweep, the filter moves and the output scope runs"></a>
+  <a href="https://lestoqz.github.io/zederia/assets/video/zederia-promo-1440p60.mp4"><img src="website/assets/img/zederia-promo.webp" alt="Highlights of the Zederia video: the synth, Claude Code writing a song preset and its clips, the AGENT page's log, Copy to DAW, and the song playing in FL Studio"></a>
 </p>
+
+<p align="center"><a href="https://lestoqz.github.io/zederia/assets/video/zederia-promo-1440p60.mp4"><b>Watch the full video</b></a> (1 minute, with sound)</p>
 
 <h1 align="center">Zederia</h1>
 
