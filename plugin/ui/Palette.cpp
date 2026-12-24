@@ -5,6 +5,7 @@
 #include "../AgentLink.h"
 #include "../PluginProcessor.h"
 #include "../Updater.h"
+#include "zederia/Version.h"
 
 namespace zui {
 
@@ -212,6 +213,10 @@ PrefsPanel::PrefsPanel(Context& ctx) : ctx_(ctx) {
         Prefs::get().save();
     };
     addAndMakeVisible(author);
+    version.setText("Zederia " + juce::String(zed::kVersion));
+    version.setTitle("Version " + juce::String(zed::kVersion));
+    version.justification = juce::Justification::centred; // as the values above it
+    addAndMakeVisible(version);
 }
 
 void PrefsPanel::addRow(const juce::String& label, const juce::String& help, std::function<juce::String()> current, std::function<void(Button&)> change) {
@@ -281,6 +286,10 @@ void PrefsPanel::resized() {
     area.removeFromTop(4);
     line = area.removeFromTop(28);
     offlineQuality->setBounds(line.withTrimmedLeft(0).removeFromLeft(labelW + 300).reduced(0, 2));
+    area.removeFromTop(4);
+    line = area.removeFromTop(28);
+    line.removeFromLeft(labelW);
+    version.setBounds(line.removeFromLeft(300).reduced(0, 2));
 }
 
 void PrefsPanel::paint(juce::Graphics& g) {
@@ -298,6 +307,7 @@ void PrefsPanel::paint(juce::Graphics& g) {
         area.removeFromTop(2);
     }
     drawText(g, "Default author", area.removeFromTop(28).toFloat().withWidth(165.0f), kTextBody, t.textDim);
+    drawText(g, "Version", version.getBounds().toFloat().withX(area.toFloat().getX()).withWidth(165.0f), kTextBody, t.textDim);
 }
 
 } // namespace zui

@@ -64,6 +64,7 @@ private:
     std::vector<std::unique_ptr<Row>> rows_;
     std::unique_ptr<ChoiceBox> offlineQuality;
     TextField author{"Your name, for new presets", "Default author"};
+    Caption version{"", kTextBody, false}; // the version that runs
     Button close{"", Glyph::Close};
 };
 
