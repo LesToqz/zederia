@@ -1,5 +1,5 @@
 // Zederia's website: the tour of the pages, the client tabs, copy buttons, the preview, the latest
-// release and the repository's numbers from GitHub's API. Every page works without it: the HTML
+// release and the repository's numbers from GitHub's API, and the count of visits. Every page works without it: the HTML
 // already holds release 1.1.3, and everything the script folds away is shown.
 (() => {
   'use strict';
@@ -155,4 +155,20 @@
   if (document.querySelector('[data-repo]')) {
     getJson(api).then((r) => fill({ updated: day(r.pushed_at) })).catch(() => {});
   }
+
+  // --- Counting visits and clicks on the installer, without cookies --------------------------------------
+  // supabase/migrations has the other end, which says what is kept. The key is a publishable one: it is
+  // meant to be in a page and can only call track(). While both are empty nothing is sent.
+  const stats = { url: '', key: '' };
+  const track = (event) => {
+    if (!stats.url || !stats.key || location.hostname !== 'lestoqz.github.io' || navigator.webdriver) return;
+    fetch(`${stats.url}/rest/v1/rpc/track`, {
+      method: 'POST',
+      headers: { apikey: stats.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event }),
+      keepalive: true, // the click's own request outlives the page
+    }).catch(() => {});
+  };
+  track('visit');
+  document.querySelectorAll('a[data-release="url"]').forEach((a) => a.addEventListener('click', () => track('download')));
 })();
