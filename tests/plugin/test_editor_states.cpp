@@ -24,6 +24,7 @@
 #include "ui/TablePage.h"
 #include "zederia/link/Link.h"
 #include "zederia/midi/MidiFile.h"
+#include "zederia/patch/PatchIO.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -663,6 +664,108 @@ TEST_CASE("editor: the MOD page's actions follow the routes, the search and the 
     rig.snapshot("mod_two_routes_focused");
     mod.muteButton().onClick();
     CHECK(rig.processor.routes()[0].mute);
+}
+
+TEST_CASE("editor: a tick on the MOD page stays with its route when others come and go", "[editor][mod]") {
+    // Ticks were kept by place: when a route above went, each moved on to the next route, and Remove
+    // selected then removed one that was never ticked.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Mod);
+    auto& mod = dynamic_cast<zui::ModPage&>(rig.editor->page(ZederiaEditor::Mod));
+    auto& session = rig.processor.session();
+    const auto& reg = Registry::get();
+    session.addRoute("lfo1", idx("filter1.cutoff"), 0.4);
+    session.addRoute("env2", idx("osc1.position"), 0.3);
+    session.addRoute("macro1", idx("osc1.fine"), 0.2);
+    session.addRoute("macro2", idx("osc2.position"), 0.1);
+    rig.frames(2);
+    using S = std::vector<std::string>;
+    const auto sources = [&] {
+        S out;
+        for (const auto& r : rig.processor.routes())
+            out.push_back(r.source);
+        return out;
+    };
+    // The ticked routes by their source: what the bulk actions take, and what the rows' boxes show.
+    const auto ticked = [&] {
+        S out, shown;
+        const S names = sources();
+        for (const int r : mod.selectedRoutes())
+            out.push_back(names.at(static_cast<std::size_t>(r)));
+        for (std::size_t r = 0; r < names.size(); ++r)
+            for (auto* b : all<zui::Button>(mod))
+                if (b->getTitle() == "Select route " + juce::String(static_cast<int>(r) + 1) && b->toggled())
+                    shown.push_back(names[r]);
+        CHECK(shown == out);
+        return out;
+    };
+    REQUIRE(sources() == S{"lfo1", "env2", "macro1", "macro2"});
+    mod.setSelected(1, true);
+    mod.setSelected(3, true);
+    REQUIRE(ticked() == S{"env2", "macro2"});
+
+    // The first route goes, comes back with an undo and goes again: the ticks stay where they were set.
+    session.removeRoute(0);
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    session.undo();
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    session.redo();
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    // So does the route in the inspector.
+    mod.focusRoute(2);
+    session.removeRoute(1); // Macro 1, which has no tick
+    rig.frames(2);
+    CHECK(rig.ctx().focusRoute == 1);
+    CHECK(ticked() == S{"env2", "macro2"});
+    // A ticked route that goes itself takes its tick along, and comes back without one.
+    session.removeRoute(0);
+    rig.frames(2);
+    CHECK(ticked() == S{"macro2"});
+    CHECK(mod.removeButton().text() == "Remove selected");
+    session.undo();
+    rig.frames(2);
+    CHECK(sources() == S{"env2", "macro2"});
+    CHECK(ticked() == S{"macro2"});
+
+    // An effect that leaves the rack takes its routes with it.
+    const auto chorus = reg.effectIndex("chorus");
+    session.edit("Add Chorus", [&](Patch& p) { return p.insertFxSlot(0, 0, chorus); });
+    session.addRoute("lfo3", reg.fxSlotMix(0, 0), 0.2);
+    session.addRoute("lfo4", idx("osc3.position"), 0.2);
+    rig.frames(2);
+    REQUIRE(sources() == S{"env2", "macro2", "lfo3", "lfo4"});
+    mod.setSelected(3, true);
+    session.edit("Remove Chorus", [&](Patch& p) { return p.removeFxSlot(0, 0); });
+    rig.frames(2);
+    CHECK(sources() == S{"env2", "macro2", "lfo4"});
+    CHECK(ticked() == S{"macro2", "lfo4"});
+
+    // An agent sends the whole patch back as text: the routes it left alone are the same routes.
+    auto edited = loadPatch(savePatch(rig.processor.snapshot())).patch;
+    keepRouteIds(edited, rig.processor.snapshot()); // as the agent link does
+    edited.set("filter1.cutoff", 500.0);
+    REQUIRE(session.applyAgentState("agent: edit", "agent", edited, false));
+    rig.frames(2);
+    CHECK(ticked() == S{"macro2", "lfo4"});
+    // Remove selected removes the ticked routes and no other.
+    mod.removeButton().onClick();
+    rig.frames(2);
+    CHECK(sources() == S{"env2"});
+    CHECK(ticked().empty());
+    CHECK_FALSE(mod.removeButton().isEnabled());
+
+    // Another sound has other routes: no tick carries over, not even to the same route of the same preset.
+    REQUIRE(rig.processor.loadPatchJson(zedtest::readText(zedtest::dataPath("patches/bass.zpreset"))).ok());
+    rig.frames(2);
+    REQUIRE_FALSE(rig.processor.routes().empty());
+    CHECK(ticked().empty());
+    mod.setSelected(0, true);
+    REQUIRE(rig.processor.loadPatchJson(zedtest::readText(zedtest::dataPath("patches/bass.zpreset"))).ok());
+    rig.frames(2);
+    CHECK(ticked().empty());
 }
 
 TEST_CASE("editor: the workshop keeps the frame and the drawing shape in view through a stroke and its undo", "[editor][table]") {

@@ -26,7 +26,7 @@ bool Context::refresh() {
     }
     bool same = next.size() == routes_.size();
     for (std::size_t i = 0; same && i < next.size(); ++i)
-        same = next[i].route == routes_[i].route;
+        same = next[i].route == routes_[i].route && next[i].route.id.value == routes_[i].route.id.value;
     routes_ = std::move(next);
     if (!same)
         ++routeGeneration_;
