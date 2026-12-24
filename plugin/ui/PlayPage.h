@@ -92,10 +92,10 @@ public:
     bool copyClip(juce::String& message);
     // Copy to DAW: the clip on the system clipboard as Copy clip puts it, for any host or folder to
     // paste, and in FL Studio in the piano roll of Zederia's own channel (ui/HostPianoRoll.h): FL shows
-    // it on that channel, and the clip is dropped there asynchronously.
+    // it on that channel, and the clip is added to the notes there asynchronously.
     bool copyClipForHost(juce::String& message);
     // Ctrl+V, C or X in the host's window `focus` (ui/HostKeys.h). In FL Studio's piano roll a Ctrl+V
-    // drops the clip copied last there (asynchronously), while the clipboard still holds that copy;
+    // adds the clip copied last to the notes there (asynchronously), while the clipboard still holds that copy;
     // a copy made in the piano roll gives FL its own paste back. True takes the key from the host.
     bool hostClipboardKey(char key, void* focus);
     // The file a clip goes out as (Drag to host, Copy to DAW): named after the clip.
@@ -111,9 +111,9 @@ private:
     // file (ui/FileClipboard.h). False when it is empty or the clipboard could not take it.
     bool putClipOnClipboard();
     void pasteInto(void* pianoRoll, int waitedMs);
-    void dropWhenShown(int attempt);
+    void dropWhenShown(const juce::String& where, int attempt);
     bool fetchHostNotes(std::function<void(PlayPage&)> paste, juce::String& message);
-    bool dropCopy(void* pianoRoll);
+    bool dropCopy(void* pianoRoll, const juce::String& where);
     bool dropping_ = false; // a drop on FL Studio's piano roll is under way (FL runs its message loop in it)
 
     // The clip last put on the clipboard, as it was then: what a Ctrl+V in FL Studio's piano roll

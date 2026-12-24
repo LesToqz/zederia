@@ -1442,26 +1442,51 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     {
         ztest::FakeFlStudio fl;
         REQUIRE(fl.ready());
+        juce::String told;
+        rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+        const auto dropped = [&](int drops) { // waits for that many drops, and a while for one too many
+            for (int round = 0; round < 40 && fl.target.drops < drops; ++round)
+                ztest::pumpMessages();
+            for (int round = 0; round < 10; ++round)
+                ztest::pumpMessages();
+            return fl.target.drops == drops;
+        };
+        // The pattern has notes: the clip's come beside them, every time.
+        std::vector<int> pattern = {31, 33};
+        fl.pattern = pattern;
+        const auto withClip = [&] {
+            for (const auto& n : rig.processor.clip(2).notes)
+                pattern.push_back(n.key);
+            return pattern;
+        };
+        const juce::String notes = "(" + juce::String(static_cast<int>(rig.processor.clip(2).notes.size())) + " notes)";
         REQUIRE(play.copyClipForHost(message));
-        CHECK(fl.target.drops == 1);
+        CHECK(message.contains("FL Studio's piano roll"));
+        CHECK(dropped(1));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
-        CHECK(message.contains("FL Studio's piano roll"));
-        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to FL Studio's piano roll " + notes + ".");
+        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well, as a host reads it
+        REQUIRE(zui::filesOnClipboard().size() == 1);
+        juce::MemoryBlock copied;
+        REQUIRE(juce::File(zui::filesOnClipboard()[0]).loadFileAsData(copied));
+        CHECK(copied.getSize() == rig.processor.exportClip(2).size());
 
         // Copy clip, then Ctrl+V in FL's piano roll: the copy is dropped there, from the message loop.
         REQUIRE(play.copyClip(message));
         CHECK(play.hostClipboardKey('V', fl.scroller));
         CHECK(fl.target.drops == 1);
-        ztest::pumpMessages();
-        CHECK(fl.target.drops == 2);
+        CHECK(dropped(2));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to FL Studio's piano roll " + notes + ".");
         // Elsewhere in FL Studio its own paste stays; in the piano roll again, pasted again.
         CHECK_FALSE(play.hostClipboardKey('V', fl.playlist));
         CHECK(play.hostClipboardKey('V', fl.roll));
-        ztest::pumpMessages();
-        CHECK(fl.target.drops == 3);
+        CHECK(dropped(3));
+        CHECK(fl.pattern == withClip());
         // Notes copied in FL's piano roll: Ctrl+V pastes those, FL's own.
         CHECK_FALSE(play.hostClipboardKey('C', fl.roll));
         CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
@@ -1484,22 +1509,24 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
         CHECK(message.contains("this channel's piano roll"));
         CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
         CHECK(fl.target.drops == 3); // not yet: FL shows the piano roll first
-        for (int round = 0; round < 40 && fl.target.drops == 3; ++round)
-            ztest::pumpMessages();
-        for (int round = 0; round < 20; ++round) // long enough for any second drop to come
-            ztest::pumpMessages();
-        CHECK(fl.target.drops == 4);
+        CHECK(dropped(4));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to this channel's piano roll " + notes + ".");
         // Copy clip and Ctrl+V in FL's piano roll, FL's loop running in the drop: one drop.
         REQUIRE(play.copyClip(message));
         CHECK(play.hostClipboardKey('V', fl.roll));
-        for (int round = 0; round < 40 && fl.target.drops == 4; ++round)
-            ztest::pumpMessages();
-        for (int round = 0; round < 20; ++round)
-            ztest::pumpMessages();
-        CHECK(fl.target.drops == 5);
+        CHECK(dropped(5));
+        CHECK(fl.pattern == withClip());
         fl.target.loopInDrop = 0;
+        // An import window Zederia does not know stays open, and the help line says what to do in it.
+        fl.importLooks = ztest::FakeFlStudio::Looks::Taller;
+        fl.personAfter = 700;
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        CHECK(dropped(6));
+        CHECK(told.contains("Blend with existing data"));
+        CHECK(fl.pattern == withClip());
         rig.editor->removeFromDesktop();
     }
 #endif
@@ -2875,7 +2902,7 @@ TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Co
     CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
     juce::MemoryBlock dropped;
     REQUIRE(juce::File(fl.target.files[0]).loadFileAsData(dropped));
-    const auto clipFile = rig.processor.exportClip(0);
+    const auto clipFile = midi::withEmptyTrack(rig.processor.exportClip(0)); // so that FL asks, and adds the notes
     CHECK(dropped.getSize() == clipFile.size());
     CHECK(std::memcmp(dropped.getData(), clipFile.data(), clipFile.size()) == 0);
 }

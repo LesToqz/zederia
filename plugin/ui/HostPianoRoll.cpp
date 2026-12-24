@@ -9,6 +9,7 @@
 #include <ole2.h>
 #include <shlobj.h>
 #ifdef _MSC_VER
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
@@ -390,6 +391,196 @@ private:
     std::size_t closing_ = 0;
 };
 
+// --- Its import window --------------------------------------------------------------------------------
+
+// FL Studio's "Import MIDI data" window. For a file of several tracks it opens as the file is dropped, and
+// puts the notes in the place of those the pattern has unless "Blend with existing data" is on, which it is
+// not when the window opens. So that is switched on here, "Import time signatures" off (it would leave a
+// marker in the pattern), and the window accepted: by clicks posted to it, as MenuCopy works the menu.
+//
+// Its switches are drawn in the window, not windows of their own: they are found by their places, as parts
+// of its size, and known by their looks. Only a window of the shape known, with one lamp lit and three dark
+// in those places, is touched, and it is accepted once the lamps show what was asked for. Else it stays open
+// for the person to answer: nothing is ever imported over the pattern's notes without that.
+class ImportAnswer final : private juce::Timer {
+public:
+    static ImportAnswer& get() {
+        static ImportAnswer answer;
+        return answer;
+    }
+    bool start(std::function<void(Taken)> done) {
+        if (step_ != Step::Idle || importWindow() != nullptr)
+            return false;
+        done_ = std::move(done);
+        dropping_ = true;
+        go(Step::Opening);
+        startTimer(10);
+        return true;
+    }
+    // The drop's call is back: a window that has not opened by now opens soon, or not at all.
+    void dropped(bool taken) {
+        dropping_ = false;
+        if (!taken) {
+            stopTimer();
+            step_ = Step::Idle;
+            done_ = nullptr;
+        } else if (step_ == Step::Opening) {
+            go(Step::Opening);
+        }
+    }
+
+private:
+    enum class Step { Idle, Opening, Looking, Switches, Accept };
+    struct Colour {
+        int r = 0, g = 0, b = 0;
+    };
+    struct Lamps {
+        Colour blend, realign, signatures, silent;
+    };
+    // The middles of its lamps and of its Accept button in FL Studio 2026, as parts of the window (386 x 290
+    // at 100 %).
+    static constexpr double kLampX = 0.0534, kSilentX = 0.4541, kBlendY = 0.6228, kRealignY = 0.6940, kSignaturesY = 0.7676, kAcceptX = 0.8945,
+                            kAcceptY = 0.9170, kShape = 386.0 / 290.0;
+
+    static BOOL CALLBACK findImport(HWND window, LPARAM found) {
+        if (!ownProcess(window) || IsWindowVisible(window) == 0 || classOf(window) != "TMIDIImportForm")
+            return TRUE;
+        *reinterpret_cast<HWND*>(found) = window;
+        return FALSE;
+    }
+    static HWND importWindow() {
+        HWND found = nullptr;
+        EnumWindows(findImport, reinterpret_cast<LPARAM>(&found));
+        return found;
+    }
+
+    static int apart(const Colour& a, const Colour& b) {
+        return std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+    }
+    // The colour the window shows about a place in it, read off its surface (none of FL's code runs).
+    static Colour colourAt(HDC window, int width, int height, double x, double y) {
+        const int reach = std::max(1, width / 190), side = 2 * reach + 1;
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof info.bmiHeader;
+        info.bmiHeader.biWidth = side;
+        info.bmiHeader.biHeight = -side;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        Colour out;
+        HDC memory = CreateCompatibleDC(window);
+        HBITMAP bitmap = CreateDIBSection(window, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (memory != nullptr && bitmap != nullptr && bits != nullptr) {
+            const HGDIOBJ before = SelectObject(memory, bitmap);
+            BitBlt(memory, 0, 0, side, side, window, juce::roundToInt(x * width) - reach, juce::roundToInt(y * height) - reach, SRCCOPY);
+            GdiFlush();
+            const auto* pixels = static_cast<const std::uint8_t*>(bits);
+            for (int i = 0; i < side * side; ++i) {
+                out.b += pixels[i * 4];
+                out.g += pixels[i * 4 + 1];
+                out.r += pixels[i * 4 + 2];
+            }
+            out = {out.r / (side * side), out.g / (side * side), out.b / (side * side)};
+            SelectObject(memory, before);
+        }
+        if (bitmap != nullptr)
+            DeleteObject(bitmap);
+        if (memory != nullptr)
+            DeleteDC(memory);
+        return out;
+    }
+    bool knownShape() const {
+        RECT r{};
+        GetWindowRect(window_, &r);
+        return std::abs(static_cast<double>(r.right - r.left) / std::max(1L, r.bottom - r.top) - kShape) <= 0.02;
+    }
+    Lamps lamps() const {
+        Lamps out;
+        RECT r{};
+        GetWindowRect(window_, &r);
+        const int w = r.right - r.left, h = r.bottom - r.top;
+        if (HDC dc = GetWindowDC(window_)) {
+            out = {colourAt(dc, w, h, kLampX, kBlendY), colourAt(dc, w, h, kLampX, kRealignY), colourAt(dc, w, h, kLampX, kSignaturesY),
+                   colourAt(dc, w, h, kSilentX, kSignaturesY)};
+            ReleaseDC(window_, dc);
+        }
+        return out;
+    }
+    // A click on a place in the window, posted to the part of it there (the switches are in a panel).
+    void click(double x, double y) const {
+        RECT r{};
+        GetWindowRect(window_, &r);
+        POINT at{r.left + juce::roundToInt(x * (r.right - r.left)), r.top + juce::roundToInt(y * (r.bottom - r.top))};
+        POINT inside = at;
+        ScreenToClient(window_, &inside);
+        const HWND part = ChildWindowFromPointEx(window_, inside, CWP_SKIPINVISIBLE);
+        const HWND to = part != nullptr ? part : window_;
+        ScreenToClient(to, &at);
+        const LPARAM place = MAKELPARAM(at.x, at.y);
+        PostMessageW(to, WM_LBUTTONDOWN, MK_LBUTTON, place);
+        PostMessageW(to, WM_LBUTTONUP, 0, place);
+    }
+
+    void go(Step step) {
+        step_ = step;
+        since_ = juce::Time::getMillisecondCounter();
+    }
+    bool longerThan(std::uint32_t ms) const { return juce::Time::getMillisecondCounter() - since_ > ms; }
+
+    void timerCallback() override {
+        if (step_ == Step::Opening) {
+            window_ = importWindow();
+            if (window_ == nullptr)
+                return !dropping_ && longerThan(700) ? finish(Taken::Unasked) : void();
+            go(Step::Looking);
+        }
+        if (importWindow() != window_) // accepted here, or closed by the person
+            return finish(step_ == Step::Accept ? Taken::Added : Taken::Asked);
+        const Lamps now = lamps();
+        const auto alike = [](const Colour& a, const Colour& b) { return apart(a, b) <= kAlike; };
+        switch (step_) {
+        case Step::Looking: {
+            if (!knownShape()) // another window (it has a moment to take its size)
+                return longerThan(300) ? finish(Taken::Asked) : void();
+            const bool dark = alike(now.blend, now.realign) && alike(now.blend, now.silent) && alike(now.realign, now.silent);
+            if (!dark || apart(now.signatures, now.realign) < kUnlike) // other lamps, or not drawn yet
+                return longerThan(kPatienceMs) ? finish(Taken::Asked) : void();
+            lit_ = now.signatures;
+            dark_ = now.realign;
+            click(kLampX, kBlendY);
+            click(kLampX, kSignaturesY);
+            return go(Step::Switches);
+        }
+        case Step::Switches: // the lamps fade over to their new looks
+            if (!alike(now.blend, lit_) || !alike(now.signatures, dark_) || !alike(now.realign, dark_) || !alike(now.silent, dark_))
+                return longerThan(kPatienceMs) ? finish(Taken::Asked) : void();
+            click(kAcceptX, kAcceptY);
+            return go(Step::Accept);
+        case Step::Accept: return longerThan(kPatienceMs) ? finish(Taken::Asked) : void();
+        case Step::Opening:
+        case Step::Idle: return;
+        }
+    }
+    void finish(Taken how) {
+        stopTimer();
+        step_ = Step::Idle;
+        window_ = nullptr;
+        juce::MessageManager::callAsync([done = std::exchange(done_, nullptr), how] {
+            if (done != nullptr)
+                done(how);
+        });
+    }
+
+    static constexpr int kAlike = 32, kUnlike = 64; // of 255, in the channel that differs most
+    static constexpr std::uint32_t kPatienceMs = 4000; // it takes half a second to one; more on a busy computer
+    Step step_ = Step::Idle;
+    HWND window_ = nullptr;
+    Colour lit_, dark_;
+    bool dropping_ = false;
+    std::function<void(Taken)> done_;
+    std::uint32_t since_ = 0;
+};
+
 } // namespace
 
 void* open() {
@@ -405,6 +596,8 @@ void* containing(void* nativeWindow) {
             return window;
     return nullptr;
 }
+
+namespace {
 
 bool drop(void* pianoRoll, const juce::File& midiFile) {
     const auto roll = static_cast<HWND>(pianoRoll);
@@ -432,6 +625,16 @@ bool drop(void* pianoRoll, const juce::File& midiFile) {
     data->Release();
     target->Release();
     return dropped;
+}
+
+} // namespace
+
+bool addNotes(void* pianoRoll, const juce::File& midiFile, std::function<void(Taken)> done) {
+    if (GetAsyncKeyState(VK_SHIFT) < 0 || !ImportAnswer::get().start(std::move(done)))
+        return false;
+    const bool taken = drop(pianoRoll, midiFile);
+    ImportAnswer::get().dropped(taken);
+    return taken;
 }
 
 void* pluginFrame(void* nativeWindow) {
@@ -470,7 +673,7 @@ bool copyAllNotes(void*, std::function<void(bool)>) { return false; }
 void toFront(void*) {}
 void* open() { return nullptr; }
 void* containing(void*) { return nullptr; }
-bool drop(void*, const juce::File&) { return false; }
+bool addNotes(void*, const juce::File&, std::function<void(Taken)>) { return false; }
 void* pluginFrame(void*) { return nullptr; }
 bool showSelectedChannel(void*) { return false; }
 

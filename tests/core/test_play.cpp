@@ -704,6 +704,29 @@ TEST_CASE("play: a clip from a MIDI file plays back what the file holds", "[play
     }
 }
 
+TEST_CASE("play: a clip's MIDI file with an empty track beside the notes holds the same clip", "[play][clip][midi]") {
+    Clip clip;
+    clip.name = "Riff";
+    clip.bars = 2;
+    clip.tempo = 98.0;
+    clip.key = "D minor";
+    clip.notes = {{0.5, 1.0, 62, 0.8}, {4.0, 2.0, 69, 0.5}};
+    const auto one = midi::clipToFile(clip);
+    const auto two = midi::withEmptyTrack(one);
+    CHECK(std::vector<std::uint8_t>(one.begin() + 8, one.begin() + 12) == std::vector<std::uint8_t>{0, 0, 0, 1}); // format 0, one track
+    CHECK(std::vector<std::uint8_t>(two.begin() + 8, two.begin() + 12) == std::vector<std::uint8_t>{0, 1, 0, 2}); // format 1, two
+    Clip fromOne, fromTwo;
+    std::string error;
+    REQUIRE(midi::clipFromFile(one, fromOne, error));
+    REQUIRE(midi::clipFromFile(two, fromTwo, error));
+    CHECK(fromTwo == fromOne);
+    CHECK(fromTwo.notes.size() == 2);
+    // What is not a MIDI file stays what it is.
+    const std::vector<std::uint8_t> text = {'n', 'o', 't', 'e', 's', ' ', 'o', 'f', ' ', 'a', ' ', 's', 'o', 'n', 'g'};
+    CHECK(midi::withEmptyTrack(text) == text);
+    CHECK(midi::withEmptyTrack({}).empty());
+}
+
 TEST_CASE("play: a clip's markers go to a MIDI file and back, and change nothing that plays", "[play][clip][midi][markers]") {
     Clip clip;
     clip.bars = 4;

@@ -5,6 +5,7 @@
 #include "HostPianoRoll.h"
 #include "NoteClipboard.h"
 
+#include "zederia/midi/MidiFile.h"
 #include "zederia/params/ValueText.h"
 #include "zederia/patch/ClipMarkers.h"
 
@@ -3276,7 +3277,7 @@ PlayPage::PlayPage(Context& ctx) : Page(ctx) {
             ctx_.notify(message);
     };
     pasteNotesButton_->onClick = [this] { pasteAtPlayhead(); };
-    copyHostButton_->setHelp("Copy to DAW", "In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI "
+    copyHostButton_->setHelp("Copy to DAW", "In FL Studio, adds the clip to this channel's piano roll, opening it. Elsewhere, copies it as a MIDI "
                                             "file to paste into a host or a folder.");
     copyClipButton_->setHelp("Copy clip", "Copies this slot's clip: Paste beside it puts it in another slot or Zederia, and Ctrl+V pastes it into FL "
                                           "Studio's piano roll.");
@@ -3719,22 +3720,35 @@ void PlayPage::pasteInto(void* pianoRoll, int waitedMs) {
         });
         return;
     }
-    const bool pasted = dropCopy(pianoRoll);
-    if (ctx_.notify)
-        ctx_.notify(pasted ? "Pasted clip " + juce::String(hostCopy_.slot + 1) + " in FL Studio's piano roll (" + juce::String(hostCopy_.notes) + " notes)."
-                           : juce::String("FL Studio's piano roll did not take the clip: drag it there with Drag to host."));
+    const juce::Component::SafePointer<PlayPage> safe(this);
+    if (!dropCopy(pianoRoll, "FL Studio's piano roll") && safe != nullptr && ctx_.notify)
+        ctx_.notify("FL Studio's piano roll did not take the clip: try again, or use Drag to host (FL then replaces the notes there).");
 }
 
-// The clip as it was copied (it may have changed since, and its file been written again), dropped on
-// FL Studio's piano roll. Never while another drop is under way: FL runs its message loop as it takes
-// one, and work waiting there must not drop again inside it.
-bool PlayPage::dropCopy(void* pianoRoll) {
+// The clip as it was copied (it may have changed since), added to the notes in FL Studio's piano roll
+// (`where`, for the message that says so). Its file has an empty track beside the notes: FL asks how to
+// import such a file, where one of a single track would replace the pattern's notes. Never while another
+// drop is under way: FL runs its message loop as it takes one, and work waiting there must not drop again
+// inside it.
+bool PlayPage::dropCopy(void* pianoRoll, const juce::String& where) {
     const auto& copy = hostCopy_;
-    if (dropping_ || copy.midi.empty() || !copy.file.getParentDirectory().createDirectory().wasOk() ||
-        !copy.file.replaceWithData(copy.midi.data(), copy.midi.size()))
+    const juce::File file = copy.file.getParentDirectory().getChildFile("FL Studio").getChildFile(copy.file.getFileName());
+    const auto midi = zed::midi::withEmptyTrack(copy.midi);
+    if (dropping_ || copy.midi.empty() || !file.getParentDirectory().createDirectory().wasOk() || !file.replaceWithData(midi.data(), midi.size()))
         return false;
-    const juce::ScopedValueSetter<bool> busy(dropping_, true);
-    return pianoroll::drop(pianoRoll, copy.file);
+    const juce::String clip = "clip " + juce::String(copy.slot + 1), notes = " (" + juce::String(copy.notes) + " notes)";
+    const juce::Component::SafePointer<PlayPage> safe(this); // FL's import window may keep the call for as long as it is open
+    dropping_ = true;
+    const bool taken = pianoroll::addNotes(pianoRoll, file, [safe, clip, notes, where](pianoroll::Taken how) {
+        if (safe == nullptr || safe->ctx_.notify == nullptr)
+            return;
+        safe->ctx_.notify(how == pianoroll::Taken::Added   ? "Added " + clip + " to " + where + notes + "."
+                          : how == pianoroll::Taken::Asked ? "FL Studio asks how to import " + clip + ": switch on Blend with existing data to keep the notes that are there."
+                                                           : "Put " + clip + " in " + where + notes + ". If notes there are gone, Ctrl+Z in FL Studio brings them back.");
+    });
+    if (safe != nullptr)
+        safe->dropping_ = false;
+    return taken;
 }
 
 bool PlayPage::copyClipForHost(juce::String& message) {
@@ -3754,13 +3768,14 @@ bool PlayPage::copyClipForHost(juce::String& message) {
     auto* peer = getPeer();
     if (void* frame = pianoroll::pluginFrame(peer != nullptr ? peer->getNativeHandle() : nullptr)) {
         pianoroll::showSelectedChannel(frame);
-        dropWhenShown(0);
+        dropWhenShown("this channel's piano roll", 0);
         message = "Putting clip " + slot + " in this channel's piano roll.";
         return true;
     }
     // A piano roll open in this process without FL's frame around Zederia: the clip goes there.
-    if (void* roll = pianoroll::open(); roll != nullptr && dropCopy(roll)) {
-        message = "Put clip " + slot + " in FL Studio's piano roll (" + juce::String(static_cast<int>(clip().notes.size())) + " notes).";
+    if (pianoroll::open() != nullptr) {
+        dropWhenShown("FL Studio's piano roll", 0);
+        message = "Putting clip " + slot + " in FL Studio's piano roll.";
         return true;
     }
     if (juce::PluginHostType().isFruityLoops())
@@ -3773,21 +3788,18 @@ bool PlayPage::copyClipForHost(juce::String& message) {
 // Copy to DAW in FL Studio, after F7: the clip copied (as it was then) dropped on the piano roll as soon
 // as FL shows it, looking again for about a second; then the clipboard is the way left. Each look is a
 // message of its own (afterDelay), and a drop under way makes the next look wait.
-void PlayPage::dropWhenShown(int attempt) {
-    afterDelay(attempt == 0 ? 60 : 80, [safe = juce::Component::SafePointer<PlayPage>(this), attempt] {
+void PlayPage::dropWhenShown(const juce::String& where, int attempt) {
+    afterDelay(attempt == 0 ? 60 : 80, [safe = juce::Component::SafePointer<PlayPage>(this), where, attempt] {
         if (safe == nullptr)
             return;
         auto& page = *safe;
         const juce::String slot(page.hostCopy_.slot + 1);
         if (!page.dropping_) {
-            if (void* roll = pianoroll::open(); roll != nullptr && page.dropCopy(roll)) {
-                if (page.ctx_.notify)
-                    page.ctx_.notify("Put clip " + slot + " in this channel's piano roll (" + juce::String(page.hostCopy_.notes) + " notes).");
-                return;
-            }
+            if (void* roll = pianoroll::open(); (roll != nullptr && page.dropCopy(roll, where)) || safe == nullptr)
+                return; // dropCopy says how it went
         }
         if (attempt < 12) {
-            page.dropWhenShown(attempt + 1);
+            page.dropWhenShown(where, attempt + 1);
             return;
         }
         if (page.ctx_.notify)

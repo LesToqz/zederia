@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 
 namespace zed::midi {
 namespace {
@@ -365,6 +366,20 @@ std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter, bool
     putBe(file, static_cast<std::uint32_t>(track.size()), 4);
     file.insert(file.end(), track.begin(), track.end());
     return file;
+}
+
+std::vector<std::uint8_t> withEmptyTrack(std::span<const std::uint8_t> file) {
+    std::vector<std::uint8_t> out(file.begin(), file.end());
+    static constexpr std::uint8_t header[] = {'M', 'T', 'h', 'd', 0, 0, 0, 6};
+    if (out.size() < 14 || !std::equal(std::begin(header), std::end(header), out.begin()))
+        return out;
+    const int tracks = out[10] * 256 + out[11] + 1;
+    out[8] = 0;
+    out[9] = 1; // format 1: tracks side by side
+    out[10] = static_cast<std::uint8_t>(tracks / 256);
+    out[11] = static_cast<std::uint8_t>(tracks % 256);
+    out.insert(out.end(), {'M', 'T', 'r', 'k', 0, 0, 0, 4, 0x00, 0xFF, 0x2F, 0x00});
+    return out;
 }
 
 } // namespace zed::midi

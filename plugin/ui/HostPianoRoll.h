@@ -2,8 +2,9 @@
 // the notes it copied itself, from a clipboard of its own, and takes notes from elsewhere as a MIDI
 // file dropped on its piano roll. A plug-in runs in FL Studio's process, on its interface thread, so
 // Zederia finds that window and hands it the clip's MIDI file as a drag of the file there ends (the
-// same calls, to the drop target the window registered): FL adds the notes to the pattern the piano
-// roll shows. Elsewhere (another host, a bridged plug-in, another system) there is no such window,
+// same calls, to the drop target the window registered). FL puts a dropped file's notes in the place of
+// those the pattern has, unless its import window is told to blend them, so Zederia has that window open
+// and tells it so. Elsewhere (another host, a bridged plug-in, another system) there is no such window,
 // and nothing is found.
 #pragma once
 
@@ -20,9 +21,20 @@ void* open();
 // itself), or null.
 void* containing(void* nativeWindow);
 
-// Drops `midiFile` on the piano roll, near the start of its note grid; true when the piano roll took
-// it. The piano roll must be a window of this thread.
-bool drop(void* pianoRoll, const juce::File& midiFile);
+// How FL Studio took a file's notes.
+enum class Taken {
+    Added,  // with those the pattern has
+    Asked,  // its import window is open for the person to answer: it is not the window known here
+    Unasked // without its import window, over whatever the pattern had
+};
+
+// Adds the notes of `midiFile` to the pattern the piano roll shows: drops it near the start of the note
+// grid and answers the import window FL Studio opens for a file of several tracks (one of a single track
+// FL imports at once, over the notes that are there: see zed::midi::withEmptyTrack). True when the piano
+// roll took the file; `done` then comes once from the message loop, which FL also runs inside the drop.
+// The piano roll must be a window of this thread. False, and nothing dropped, while another file is under
+// way, and while Shift is held, with which FL opens no import window.
+bool addNotes(void* pianoRoll, const juce::File& midiFile, std::function<void(Taken)> done);
 
 // FL Studio's window around a plug-in's own (a TPluginForm, titled with the channel's name), from the
 // plug-in's native window, or null.
