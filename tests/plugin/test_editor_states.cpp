@@ -714,6 +714,116 @@ TEST_CASE("editor: the workshop keeps the frame and the drawing shape in view th
 }
 
 #ifdef _WIN32
+TEST_CASE("editor: the workshop works on the frames picked with Ctrl and leaves those between them", "[editor][table]") {
+    // Frames picked with Ctrl counted as the whole run from the first to the last: Delete, Crop, Duplicate,
+    // Process and the formula took the frames between them too, which were not selected.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    auto& session = rig.processor.session();
+    auto five = std::make_shared<zed::Wavetable>();
+    for (int f = 1; f <= 5; ++f) { // each frame a level of its own, 0.1 to 0.5, to tell them apart
+        five->frames.emplace_back();
+        five->frames.back().fill(static_cast<float>(f) * 0.1f);
+    }
+    table.replaceTable(five, "Five frames");
+    rig.frames(2);
+    using V = std::vector<int>;
+    using Picked = std::set<int>;
+    const auto levels = [&] {
+        V out;
+        for (const auto& f : table.table().frames)
+            out.push_back(juce::roundToInt(f[0] * 10.0f));
+        return out;
+    };
+    const auto undo = [&] {
+        REQUIRE(session.undo());
+        rig.frames(2);
+        REQUIRE(levels() == V{1, 2, 3, 4, 5});
+    };
+    juce::Component* strip = nullptr;
+    for (auto* w : all<zui::Widget>(table))
+        if (w->getTitle() == "Frames")
+            strip = w;
+    REQUIRE(strip != nullptr);
+    // A click on one frame, then Ctrl and a click on another.
+    const auto pick = [&](int first, int second) {
+        for (const auto& [frame, mods] : {std::pair{first, 0}, std::pair{second, static_cast<int>(juce::ModifierKeys::ctrlModifier)}}) {
+            const juce::Point<float> at(static_cast<float>(frame * strip->getWidth() / static_cast<int>(table.table().size()) + 20), 20.0f);
+            strip->mouseDown(mouse(*strip, at, juce::ModifierKeys(mods | juce::ModifierKeys::leftButtonModifier)));
+            strip->mouseUp(mouse(*strip, at, juce::ModifierKeys(mods)));
+        }
+        REQUIRE(table.selection() == Picked{first, second});
+    };
+    const auto button = [&](const juce::String& text) {
+        for (auto* b : all<zui::Button>(table))
+            if (b->text() == text)
+                return b;
+        return static_cast<zui::Button*>(nullptr);
+    };
+    const auto press = [&](const juce::String& text) {
+        auto* b = button(text);
+        REQUIRE(b != nullptr);
+        b->onClick();
+        rig.frames(2);
+    };
+    REQUIRE(levels() == V{1, 2, 3, 4, 5});
+
+    pick(0, 2);
+    press("Delete");
+    CHECK(levels() == V{2, 4, 5});
+    CHECK(table.selection().size() == 1); // no other frame is left selected in their places
+    undo();
+    pick(3, 1);
+    CHECK(strip->keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)));
+    rig.frames(2);
+    CHECK(levels() == V{1, 3, 5});
+    CHECK(table.selection().size() == 1);
+    undo();
+    pick(4, 1);
+    press("Crop");
+    CHECK(levels() == V{2, 5});
+    undo();
+    // A copy follows its frame, and the same frames stay selected.
+    pick(0, 2);
+    press("Duplicate");
+    CHECK(levels() == V{1, 1, 2, 3, 3, 4, 5});
+    CHECK(table.selection() == Picked{0, 3});
+    undo();
+    // Frames next to each other are copied as one run, as before.
+    table.setFrame(1);
+    table.setFrame(2, true);
+    press("Duplicate");
+    CHECK(levels() == V{1, 2, 3, 2, 3, 4, 5});
+    CHECK(table.selection() == Picked{1, 2});
+    undo();
+
+    // Process > Flip polarity, the menu's fourth action.
+    pick(0, 2);
+    button("Process")->onClick();
+    auto* menu = juce::Component::getCurrentlyModalComponent();
+    REQUIRE(menu != nullptr);
+    for (int i = 0; i < 4; ++i)
+        menu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+    menu->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+    ztest::pumpMessages();
+    rig.frames(2);
+    CHECK(zui::str(session.history().label(session.history().current())).startsWith("Flip polarity"));
+    CHECK(levels() == V{-1, 2, -3, 4, 5});
+    undo();
+
+    // The formula, on the selection: it writes its frames at full level.
+    pick(1, 4);
+    for (auto* field : all<zui::TextField>(table))
+        if (field->getTitle() == "Formula")
+            field->setText("0.7", false);
+    press("All frames"); // to This frame
+    press("This frame"); // to Selection
+    press("Apply");
+    CHECK(levels() == V{1, 10, 3, 4, 10});
+    undo();
+}
+
 TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {
     // It wrote over a table of the same name without a word: the other table was gone, and every
     // oscillator and preset that used it played the new one.

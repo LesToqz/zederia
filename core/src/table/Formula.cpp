@@ -477,8 +477,7 @@ bool applyFormula(Wavetable& table, const FormulaRequest& request, std::string& 
     if (table.frames.empty())
         table.frames.push_back(Frame{});
     const int count = table.size();
-    const int first = std::max(request.scope.first, 0);
-    const int last = request.scope.last < 0 ? count - 1 : std::min(request.scope.last, count - 1);
+    const std::vector<int> frames = selectedFrames(table, request.scope);
     const Frame selected = table.frames[static_cast<std::size_t>(std::clamp(request.selectedFrame, 0, count - 1))];
     const auto clean = [](double v, double limit) { return std::isfinite(v) ? std::clamp(v, -limit, limit) : 0.0; };
     // `rand` is noise fixed for each position: the same in every frame, different per seed.
@@ -488,7 +487,7 @@ bool applyFormula(Wavetable& table, const FormulaRequest& request, std::string& 
     };
 
     if (request.domain == FormulaDomain::Wave) {
-        for (int f = first; f <= last; ++f) {
+        for (const int f : frames) {
             Frame& frame = table.frames[static_cast<std::size_t>(f)];
             FormulaVars v;
             v.seed = request.seed;
@@ -507,7 +506,7 @@ bool applyFormula(Wavetable& table, const FormulaRequest& request, std::string& 
         }
     } else {
         const Harmonics selectedHarmonics = analyzeFrame(selected);
-        for (int f = first; f <= last; ++f) {
+        for (const int f : frames) {
             Frame& frame = table.frames[static_cast<std::size_t>(f)];
             const Harmonics existing = analyzeFrame(frame);
             Harmonics out;
@@ -547,7 +546,7 @@ bool applyFormula(Wavetable& table, const FormulaRequest& request, std::string& 
         }
     }
     if (request.normalize)
-        processFrames(table, {first, last}, ProcessOp::NormalizeEach);
+        processFrames(table, request.scope, ProcessOp::NormalizeEach);
     return true;
 }
 

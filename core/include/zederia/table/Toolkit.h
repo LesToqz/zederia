@@ -7,27 +7,35 @@
 
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace zed {
 
-// A run of key frames, both ends included. `last` < 0 means "to the end of the table".
+// The key frames an operation works on: a run, both ends included (`last` < 0 means "to the end of
+// the table"), or, when `picked` lists any, just those frames (chosen one by one, with gaps).
 struct FrameSelection {
     int first = 0;
     int last = -1;
+    std::vector<int> picked = {};
 };
 inline FrameSelection allFrames() { return {0, -1}; }
 inline FrameSelection oneFrame(int index) { return {index, index}; }
+inline FrameSelection pickedFrames(std::vector<int> frames) {
+    return frames.empty() ? FrameSelection{1, 0} : FrameSelection{0, -1, std::move(frames)}; // none picked: no frame
+}
+// The frames of the table a selection means: in the table's order, each once.
+std::vector<int> selectedFrames(const Wavetable& table, const FrameSelection& selection);
 
 // --- Frames strip ------------------------------------------------------------------------------
 // All return false (and change nothing) when the request does not fit: an index outside the
 // table, more than 256 frames, or fewer than one.
 bool insertFrame(Wavetable& table, int at, const Frame& frame); // at == size() appends
-bool duplicateFrames(Wavetable& table, FrameSelection selection); // the copies follow the originals
-bool deleteFrames(Wavetable& table, FrameSelection selection);    // at least one frame must remain
+bool duplicateFrames(Wavetable& table, const FrameSelection& selection); // the copies follow the originals, run by run
+bool deleteFrames(Wavetable& table, const FrameSelection& selection);    // at least one frame must remain
 bool moveFrame(Wavetable& table, int from, int to);
 bool thinFrames(Wavetable& table, int keepEvery); // keeps frames 0, N, 2N, ...
-bool cropFrames(Wavetable& table, FrameSelection selection);
+bool cropFrames(Wavetable& table, const FrameSelection& selection); // keeps the selected frames, in their order
 void reverseFrames(Wavetable& table);
 
 // --- Wave view ---------------------------------------------------------------------------------
@@ -88,7 +96,7 @@ enum class ProcessOp {
     SampleRateReduce,    // n: steps per cycle
     AlignFundamental,    // rotates the cycle so its fundamental starts at zero phase
 };
-void processFrames(Wavetable& table, FrameSelection selection, ProcessOp op, int n = 0);
+void processFrames(Wavetable& table, const FrameSelection& selection, ProcessOp op, int n = 0);
 bool processOpFromName(std::string_view name, ProcessOp& out);
 
 // Each frame becomes two: its first half and its second half, each stretched to a full cycle.
@@ -127,7 +135,7 @@ bool sortKeyFromName(std::string_view name, SortKey& out);
 // Removes frames quieter than the threshold (relative to the loudest frame); returns how many.
 int trimSilentFrames(Wavetable& table, double thresholdDb = -60.0);
 // One single-cycle WAV file per selected frame.
-std::vector<std::vector<std::uint8_t>> exportSingleCycles(const Wavetable& table, FrameSelection selection,
+std::vector<std::vector<std::uint8_t>> exportSingleCycles(const Wavetable& table, const FrameSelection& selection,
                                                           TableSampleFormat format = TableSampleFormat::Float32);
 
 } // namespace zed
