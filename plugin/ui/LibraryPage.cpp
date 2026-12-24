@@ -320,7 +320,16 @@ LibraryPage::~LibraryPage() { table_.setModel(nullptr); }
 
 juce::File LibraryPage::presetsFolder() const { return ctx_.userFolder().getChildFile("Presets"); }
 
-void LibraryPage::rescan() {
+std::set<juce::String> LibraryPage::selectedFiles() const {
+    std::set<juce::String> out;
+    for (const int r : selectedRows())
+        out.insert(fileKey(str(result(r).path)));
+    return out;
+}
+
+void LibraryPage::rescan() { rescan(selectedFiles()); }
+
+void LibraryPage::rescan(const std::set<juce::String>& selected) {
     const juce::ScopedValueSetter<bool> quiet(selectingInCode_, true);
     problems_.clear();
     makeDefaultFolders(presetsFolder());
@@ -342,7 +351,7 @@ void LibraryPage::rescan() {
     if (folderFilter_.isNotEmpty() && !folders_.contains(folderFilter_, true))
         folderFilter_.clear();
     rebuildFacets();
-    filter();
+    filter(selected);
 }
 
 void LibraryPage::setQuery(const juce::String& text) {
@@ -365,7 +374,7 @@ bool LibraryPage::inFolder(const zed::PresetInfo& p) const {
     return f.equalsIgnoreCase(folderFilter_) || f.startsWithIgnoreCase(folderFilter_ + "/");
 }
 
-void LibraryPage::filter() {
+void LibraryPage::filter(const std::set<juce::String>& selected) {
     const juce::ScopedValueSetter<bool> quiet(selectingInCode_, true);
     juce::String text = search_.getText();
     if (facetFilter_.isNotEmpty() && facetFilter_ != "recent")
@@ -388,6 +397,11 @@ void LibraryPage::filter() {
         zed::sortPresets(presets_, results_, sort_, descending_, secondary_);
     }
     table_.updateContent();
+    juce::SparseSet<int> rows; // of the presets selected: what the list no longer shows is not selected any more
+    for (int r = 0; r < resultCount() && !selected.empty(); ++r)
+        if (selected.count(fileKey(str(result(r).path))) > 0)
+            rows.addRange({r, r + 1});
+    table_.setSelectedRows(rows, juce::dontSendNotification);
     table_.repaint();
     refreshDetail();
     refreshEmpty();
@@ -825,6 +839,7 @@ int LibraryPage::setFavourite(bool favourite) {
 int LibraryPage::moveTo(const juce::File& folder) {
     int n = 0;
     juce::StringArray renamed;
+    std::set<juce::String> selected = selectedFiles(); // the presets that move stay so in the folder
     folder.createDirectory();
     for (const int r : selectedRows()) {
         zed::PresetInfo p = result(r);
@@ -842,6 +857,8 @@ int LibraryPage::moveTo(const juce::File& folder) {
         if (!file.moveFileTo(target))
             continue;
         ++n;
+        selected.erase(fileKey(str(p.path)));
+        selected.insert(fileKey(target.getFullPathName()));
         if (number.isNotEmpty()) {
             p.path = target.getFullPathName().toStdString();
             rewrite(p, [&](zed::PatchMeta& m) { m.name += number.toStdString(); });
@@ -852,7 +869,7 @@ int LibraryPage::moveTo(const juce::File& folder) {
         ctx_.notify(renamed.size() == 1 ? folder.getFileName() + " had a preset of that name already, so the one you moved is now \"" + renamed[0] + "\"."
                                         : folder.getFileName() + " had presets of the same names already, so " + juce::String(renamed.size()) +
                                               " of those you moved have a number after their name now.");
-    rescan();
+    rescan(selected);
     return n;
 }
 

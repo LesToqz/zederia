@@ -914,6 +914,63 @@ TEST_CASE("editor: a preset moved into a folder never replaces one of the same n
     CHECK(told.isEmpty());
 }
 
+TEST_CASE("editor: the library's selection stays with its presets when the list changes", "[editor][library]") {
+    // It was kept by row: another order, a search or a move put it on other presets, and tags, ratings and
+    // Move to folder then went to those.
+    Rig rig(nullptr, true);
+    rig.editor->showPage(ZederiaEditor::Library);
+    auto& lib = dynamic_cast<zui::LibraryPage&>(rig.editor->page(ZederiaEditor::Library));
+    const juce::File tests = rig.userFolder.getChildFile("Presets").getChildFile("Tests");
+    lib.rescan();
+    REQUIRE(lib.resultCount() == 6);
+    using Names = std::set<std::string>;
+    const auto selected = [&] {
+        Names out;
+        for (const int r : lib.selectedRows())
+            out.insert(juce::File(str(lib.result(r).path)).getFileNameWithoutExtension().toStdString());
+        return out;
+    };
+    const auto select = [&](const Names& names) {
+        lib.table().deselectAllRows();
+        for (int r = 0; r < lib.resultCount(); ++r)
+            if (names.count(juce::File(str(lib.result(r).path)).getFileNameWithoutExtension().toStdString()) > 0)
+                lib.selectRow(r, true);
+    };
+    select({"bass", "pluck"});
+    REQUIRE(selected() == Names{"bass", "pluck"});
+    // Another order, forwards and backwards.
+    for (const auto key : {zed::PresetSort::Name, zed::PresetSort::Type, zed::PresetSort::Modified})
+        for (const bool descending : {true, false}) {
+            lib.setSort(key, descending);
+            CHECK(selected() == Names{"bass", "pluck"});
+        }
+    // A search: what it hides is no longer selected, and does not come back selected.
+    lib.setQuery("type:pluck");
+    CHECK(selected() == Names{"pluck"});
+    lib.setQuery("");
+    CHECK(selected() == Names{"pluck"});
+    // An edit that puts the preset elsewhere in the list, and the folders read again.
+    lib.setSort(zed::PresetSort::Rating, true);
+    CHECK(lib.setRating(5) == 1);
+    CHECK(selected() == Names{"pluck"});
+    CHECK(lib.result(0).meta.rating == 5);
+    lib.rescan();
+    CHECK(selected() == Names{"pluck"});
+    // A preset that moves stays selected under its new name, not the one it met there.
+    const juce::File pack = rig.userFolder.getChildFile("Presets").getChildFile("User Presets").getChildFile("My Pack");
+    pack.createDirectory();
+    REQUIRE(tests.getChildFile("pad.zpreset").copyFileTo(pack.getChildFile("pluck.zpreset")));
+    lib.setSort(zed::PresetSort::Name, false);
+    lib.rescan();
+    for (int r = 0; r < lib.resultCount(); ++r)
+        if (juce::File(str(lib.result(r).path)) == tests.getChildFile("pluck.zpreset"))
+            lib.selectRow(r);
+    CHECK(lib.moveTo(pack) == 1);
+    CHECK(selected() == Names{"pluck (2)"});
+    // None of it loads a preset.
+    CHECK(rig.processor.session().currentPreset() == juce::File());
+}
+
 TEST_CASE("editor: the library opens with folded sections and uses one sidebar filter at a time", "[editor][library]") {
     Rig rig(nullptr, true);
     rig.editor->showPage(ZederiaEditor::Library);
