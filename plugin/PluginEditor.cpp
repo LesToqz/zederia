@@ -866,13 +866,7 @@ void ZederiaEditor::savePresetAs() {
                                         if (chosen == juce::File() || dialogPointer == nullptr)
                                             return;
                                         if (chosen != presets && !chosen.isAChildOf(presets)) {
-                                            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
-                                                                             .withIconType(juce::MessageBoxIconType::InfoIcon)
-                                                                             .withTitle("Choose a folder inside Presets")
-                                                                             .withMessage("The library shows presets saved in " + presets.getFullPathName() +
-                                                                                          ". Choose that folder or one inside it.")
-                                                                             .withButton("OK", 1),
-                                                                         [](int) {});
+                                            LibraryPage::sayOutside(presets);
                                             return;
                                         }
                                         if (auto* where = dialogPointer->getComboBoxComponent("location"))

@@ -46,7 +46,7 @@ public:
     int removeTag(const juce::String& tag);
     int setRating(int stars);
     int setFavourite(bool favourite);
-    int moveTo(const juce::File& folder);
+    int moveTo(const juce::File& folder); // a folder inside Presets; another one is refused
     bool exportPack(const juce::File& file, const juce::String& name);
     // Imports a .zpack file or a folder of presets into the user folder; presets whose sound is
     // already in the library are skipped. Returns how many were added; `skipped` counts duplicates.
@@ -68,6 +68,9 @@ public:
     // or a full path inside it; nothing typed means User Presets. Unsafe parts ("..") are dropped
     // and names made legal; a full path outside `presets` gives an error and juce::File().
     static juce::File resolveLocation(const juce::File& presets, const juce::String& typed, juce::String& error);
+
+    // Says that a folder outside `presets` is not one of the library's.
+    static void sayOutside(const juce::File& presets);
 
     // The folder the results are limited to ("" for all), as a path relative to Presets.
     void setFolder(const juce::String& relative);
@@ -112,6 +115,7 @@ private:
     class EmptyView;
     std::unique_ptr<EmptyView> empty_;
     bool rewrite(const zed::PresetInfo& info, const std::function<void(zed::PatchMeta&)>& change);
+    void sayFactoryStays(const juce::String& keep, const juce::String& instead) const;
     void showModules();
     void newFolder();
     bool inFolder(const zed::PresetInfo& p) const;

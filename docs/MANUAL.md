@@ -384,8 +384,10 @@ Presets from the factory (`Factory`) and your own (`Yours`).
 - **Search** takes words and `field:value` filters such as `type:bass tag:warm genre:house
   author:me rating:3 fav`.
 - **With presets selected**: ratings, tags, favourites, moving, pack export and Blend (a new
-  sound between two presets). Moving never replaces a preset: when the folder has one of the same
-  name, the one that moves gets a number after its name.
+  sound between two presets). Factory presets keep their ratings, tags and folders: those edits change
+  only yours. A preset moves to any folder inside the Presets folder, where the library shows it, and
+  never replaces another: when the folder has one of the same name, the one that moves gets a number
+  after its name.
 - **Import pack** reads a `.zpack` file or a folder of presets into `User Presets/<pack name>`;
   sounds already in the library are skipped. **Find duplicates** selects presets that sound the
   same. **Module presets** save or load a single module (an oscillator, a filter, an envelope, an

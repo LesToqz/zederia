@@ -149,6 +149,15 @@ juce::File LibraryPage::resolveLocation(const juce::File& presets, const juce::S
     return folder;
 }
 
+void LibraryPage::sayOutside(const juce::File& presets) {
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                     .withIconType(juce::MessageBoxIconType::InfoIcon)
+                                     .withTitle("Choose a folder inside Presets")
+                                     .withMessage("The library shows presets saved in " + presets.getFullPathName() + ". Choose that folder or one inside it.")
+                                     .withButton("OK", 1),
+                                 [](int) {});
+}
+
 // --- The empty results -----------------------------------------------------------------------------------
 
 // In front of the list while it has no rows: what is empty, what to do about it and the action
@@ -787,25 +796,47 @@ bool LibraryPage::rewrite(const zed::PresetInfo& info, const std::function<void(
     return file.replaceWithData(text.data(), text.size());
 }
 
+// A bulk edit leaves the factory presets in the selection as they are: this says so.
+void LibraryPage::sayFactoryStays(const juce::String& keep, const juce::String& instead) const {
+    int factory = 0;
+    const auto rows = selectedRows();
+    for (const int r : rows)
+        factory += result(r).factory ? 1 : 0;
+    if (factory == 0 || !ctx_.notify)
+        return;
+    ctx_.notify(factory == static_cast<int>(rows.size()) ? "Factory presets keep their " + keep + "; " + instead + " your own presets or copies."
+                                                         : counted(factory, "factory preset") + (factory == 1 ? " keeps its " : " keep their ") + keep + "; the others are changed.");
+}
+
 int LibraryPage::addTag(const juce::String& tag) {
     const std::string t = tag.trim().toLowerCase().toStdString();
-    if (t.empty())
+    if (t.empty()) {
+        if (ctx_.notify)
+            ctx_.notify("Type a tag in the box first.");
         return 0;
+    }
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) {
             if (std::find(m.tags.begin(), m.tags.end(), t) == m.tags.end())
                 m.tags.push_back(t);
         }) ? 1 : 0;
+    sayFactoryStays("tags", "tag");
     rescan();
     return n;
 }
 
 int LibraryPage::removeTag(const juce::String& tag) {
     const std::string t = tag.trim().toLowerCase().toStdString();
+    if (t.empty()) {
+        if (ctx_.notify)
+            ctx_.notify("Type a tag in the box first.");
+        return 0;
+    }
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) { std::erase(m.tags, t); }) ? 1 : 0;
+    sayFactoryStays("tags", "tag");
     rescan();
     return n;
 }
@@ -814,8 +845,7 @@ int LibraryPage::setRating(int stars) {
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) { m.rating = juce::jlimit(0, 5, stars); }) ? 1 : 0;
-    if (n == 0 && !selectedRows().empty() && ctx_.notify)
-        ctx_.notify("Factory presets keep their ratings; rate your own presets or copies.");
+    sayFactoryStays("ratings", "rate");
     rescan();
     return n;
 }
@@ -843,6 +873,10 @@ int LibraryPage::setFavourite(bool favourite) {
 }
 
 int LibraryPage::moveTo(const juce::File& folder) {
+    if (folder != presetsFolder() && !folder.isAChildOf(presetsFolder())) { // the library would lose sight of them
+        sayOutside(presetsFolder());
+        return 0;
+    }
     int n = 0;
     juce::StringArray renamed;
     std::set<juce::String> selected = selectedFiles(); // the presets that move stay so in the folder
@@ -872,6 +906,7 @@ int LibraryPage::moveTo(const juce::File& folder) {
             renamed.add(str(p.meta.name) + number);
         }
     }
+    sayFactoryStays("folders", "move");
     if (!renamed.isEmpty() && ctx_.notify)
         ctx_.notify(renamed.size() == 1 ? folder.getFileName() + " had a preset of that name already, so the one you moved is now \"" + renamed[0] + "\"."
                                         : folder.getFileName() + " had presets of the same names already, so " + juce::String(renamed.size()) +
@@ -999,7 +1034,9 @@ void LibraryPage::refreshDetail() {
                             (tags.isEmpty() ? juce::String() : ".  Tags: " + tags.joinIntoString(", ")));
     } else {
         detailTitle_.setText(juce::String(static_cast<int>(rows.size())) + " presets selected");
-        detailText_.setText("Tags, ratings, favourite, moving and export apply to all of them.");
+        const bool factory = std::any_of(rows.begin(), rows.end(), [this](int r) { return result(r).factory; });
+        detailText_.setText(factory ? "Tags, ratings and moving change yours only; favourite and export take all of them."
+                                    : "Tags, ratings, favourite, moving and export apply to all of them.");
     }
     favourite_.setToggled(p.meta.favourite);
     for (int i = 0; i < 5; ++i)
