@@ -714,3 +714,14 @@ TEST_CASE("editing: an incremental table build equals a full one and reuses unch
             CHECK(quickMs < fullMs);
     }
 }
+TEST_CASE("modules: a module's name is the one the interface shows", "[modules]") {
+    CHECK(moduleName("osc1") == "Osc 1");
+    CHECK(moduleName("lfo8") == "LFO 8");
+    CHECK(moduleName("texture") == "Texture");
+    CHECK(moduleName("clip3") == "clip 3");
+    CHECK(moduleName("arp_pattern12") == "arpeggiator pattern 12");
+    CHECK(moduleName("fx") == "effect rack");
+    CHECK(moduleName("fx.b2") == "effect B2");
+    CHECK(moduleName("clip99").empty());
+    CHECK(moduleName("nothing").empty());
+}

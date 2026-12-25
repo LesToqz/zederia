@@ -227,7 +227,7 @@ ModPage::ModPage(Context& ctx) : Page(ctx) {
         if (routes.empty())
             return;
         const bool mute = ctx_.route(routes.front()) != nullptr && !ctx_.route(routes.front())->route.mute;
-        ctx_.session.edit((mute ? "Mute " : "Unmute ") + juce::String(static_cast<int>(routes.size())) + " routes", [&](zed::Patch& p) {
+        ctx_.session.edit((mute ? "Mute " : "Unmute ") + counted(static_cast<int>(routes.size()), "route"), [&](zed::Patch& p) {
             for (auto& r : p.routes)
                 if (ticked_.count(r.id.value) > 0)
                     r.mute = mute;
@@ -239,7 +239,7 @@ ModPage::ModPage(Context& ctx) : Page(ctx) {
         const auto routes = selectedRoutes();
         if (routes.empty())
             return;
-        ctx_.session.edit("Remove " + juce::String(static_cast<int>(routes.size())) + " routes", [&](zed::Patch& p) {
+        ctx_.session.edit("Remove " + counted(static_cast<int>(routes.size()), "route"), [&](zed::Patch& p) {
             for (int r = static_cast<int>(p.routes.size()); --r >= 0;)
                 if (ticked_.count(p.routes[static_cast<std::size_t>(r)].id.value) > 0)
                     p.removeRoute(r);
@@ -453,7 +453,7 @@ void ModPage::rebuild() {
         rows_.back()->setSelectedLook(ticked(route));
         list_.addAndMakeVisible(*rows_.back());
     }
-    count_.setText(juce::String(static_cast<int>(shown_.size())) + " of " + juce::String(static_cast<int>(ctx_.routes().size())) + " routes, " +
+    count_.setText(juce::String(static_cast<int>(shown_.size())) + " of " + counted(static_cast<int>(ctx_.routes().size()), "route") + ", " +
                    juce::String(zed::kNumModRoutes - static_cast<int>(ctx_.routes().size())) + " free");
     layoutRows();
     focusRoute(focus);

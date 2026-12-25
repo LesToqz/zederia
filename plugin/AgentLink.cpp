@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Session.h"
+#include "Words.h"
 #include "ui/NoteClipboard.h"
 
 #include "zederia/Version.h"
@@ -381,7 +382,7 @@ std::string AgentLink::run(const J& request) {
         // A client may ask for a lower cap, never a higher one than the user set on the AGENT page.
         const double cap = std::min(perms.auditionCapDb, params.value("cap_db", perms.auditionCapDb));
         p_.audition(notes, static_cast<float>(zed::dbToGain(std::clamp(cap, -60.0, 0.0))));
-        note(client, client + ": audition (" + std::to_string(notes.size()) + " notes)", false);
+        note(client, client + ": audition (" + counted(static_cast<int>(notes.size()), "note").toStdString() + ")", false);
         return ok({{"played", notes.size()}});
     }
     if (method == "clip_player") {

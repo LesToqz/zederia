@@ -763,7 +763,7 @@ void ZederiaEditor::showMainMenu() {
                 files.push_back(f.getFullPathName().toStdString());
             std::sort(files.begin(), files.end());
             processor_.setProgramList(files);
-            help_->message(juce::String(static_cast<int>(files.size())) + " presets in the program list");
+            help_->message(counted(static_cast<int>(files.size()), "preset") + " in the program list");
         });
     });
     menu.addSubMenu("MIDI", midi);

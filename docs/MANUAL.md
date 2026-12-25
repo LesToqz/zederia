@@ -388,7 +388,8 @@ Presets from the factory (`Factory`) and your own (`Yours`).
 - **Import pack** reads a `.zpack` file or a folder of presets into `User Presets/<pack name>`;
   sounds already in the library are skipped. **Find duplicates** selects presets that sound the
   same. **Module presets** save or load a single module (an oscillator, a filter, an envelope, an
-  LFO, an effect, an arpeggiator pattern or a clip).
+  LFO, the arpeggiator, the effect rack and more). A single effect has presets of its own in its menu
+  on the FX page.
 
 ## 10. The AGENT page
 
@@ -1076,7 +1077,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Show in Explorer | Opens the selected folder (or the Presets folder) in Explorer. |
 | Rescan | Read the preset folders again. |
 | Find duplicates | Select presets whose sounds are identical. |
-| Module presets | Save one module (an oscillator, filter, envelope, LFO, effect, arpeggiator pattern or clip) as a preset, or load one into a module of the same kind. |
+| Module presets | Save one module (an oscillator, filter, envelope, LFO, the arpeggiator, the effect rack and more) as a preset, or load one into a module of the same kind. |
 | PRESETS, USER PRESETS, SHOW, TYPE, CHARACTER, GENRE | Expand this section. |
 
 ### The AGENT page

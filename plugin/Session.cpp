@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Prefs.h"
+#include "Words.h"
 #include "zederia/params/ValueText.h"
 #include "zederia/patch/Modules.h"
 
@@ -322,7 +323,7 @@ void Session::setRouteDest(int route, int destIndex) {
 void Session::replaceSource(const std::vector<int>& routes, const juce::String& source) {
     if (routes.empty() || !zed::Registry::get().isModSource(source.toStdString()))
         return;
-    edit("Replace source of " + juce::String(static_cast<int>(routes.size())) + " routes with " + sourceName(source), [&](zed::Patch& p) {
+    edit("Replace source of " + counted(static_cast<int>(routes.size()), "route") + " with " + sourceName(source), [&](zed::Patch& p) {
         for (const int r : routes)
             if (r >= 0 && r < static_cast<int>(p.routes.size()))
                 p.routes[static_cast<std::size_t>(r)].source = source.toStdString();
@@ -581,9 +582,8 @@ bool Session::copyModule(const juce::String& moduleId, const std::function<bool(
 
 bool Session::pasteModule(const juce::String& moduleId, juce::String& error) {
     const std::string text = clipboardText().toStdString();
-    const juce::String cls = str(zed::moduleClass(moduleId.toStdString()));
     std::vector<zed::Issue> issues;
-    const bool ok = edit("Paste " + str(zed::moduleClassName(cls.toStdString())) + " into " + moduleId,
+    const bool ok = edit("Paste into " + str(zed::moduleName(moduleId.toStdString())),
                          [&](zed::Patch& p) { return zed::pasteModule(text, p, moduleId.toStdString(), issues); });
     if (!ok && !issues.empty())
         error = str(issues.front().message) + " " + str(issues.front().fix);

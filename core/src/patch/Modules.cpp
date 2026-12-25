@@ -119,6 +119,19 @@ std::string moduleClassName(std::string_view cls) {
     return "Module";
 }
 
+std::string moduleName(std::string_view id) {
+    const std::string cls = moduleClass(id);
+    if (cls == "clip") return "clip " + std::string(id.substr(4));
+    if (cls == "arp_pattern") return "arpeggiator pattern " + std::string(id.substr(11));
+    if (cls == "fx_rack") return "effect rack";
+    if (cls == "fx_slot") return std::string("effect ") + static_cast<char>(id[3] - 'a' + 'A') + std::string(id.substr(4));
+    if (!cls.empty())
+        for (const auto& m : Registry::get().modules())
+            if (m.id == id)
+                return m.name;
+    return "";
+}
+
 std::string moduleDocumentClass(std::string_view json) {
     try {
         const J doc = J::parse(json);

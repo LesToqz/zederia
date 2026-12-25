@@ -70,6 +70,12 @@ juce::String fileKey(const juce::String& path) {
     return (juce::File::isAbsolutePath(path) ? juce::File(path).getFullPathName() : path).toLowerCase();
 }
 
+// A module's name as a menu item starts with it: "Osc 1", "Effect rack".
+juce::String moduleTitle(const char* id) {
+    const juce::String name = str(zed::moduleName(id));
+    return name.substring(0, 1).toUpperCase() + name.substring(1);
+}
+
 } // namespace
 
 // --- Folders -------------------------------------------------------------------------------------------
@@ -252,7 +258,7 @@ LibraryPage::LibraryPage(Context& ctx) : Page(ctx) {
                                  int skipped = 0;
                                  const int added = importPack(fc.getResult(), skipped);
                                  if (ctx_.notify)
-                                     ctx_.notify(juce::String(added) + " presets imported, " + juce::String(skipped) + " duplicates skipped.");
+                                     ctx_.notify(counted(added, "preset") + " imported, " + counted(skipped, "duplicate") + " skipped.");
                              });
     };
     newFolder_.setHelp("New folder", "Makes a folder inside the selected folder (inside User Presets when none is selected), for a pack of your own.");
@@ -278,9 +284,9 @@ LibraryPage::LibraryPage(Context& ctx) : Page(ctx) {
                         ++found;
                     }
         if (ctx_.notify)
-            ctx_.notify(groups.empty() ? juce::String("No duplicates.") : juce::String(static_cast<int>(groups.size())) + " groups of identical sounds; " + juce::String(found) + " presets selected.");
+            ctx_.notify(groups.empty() ? juce::String("No duplicates.") : counted(static_cast<int>(groups.size()), "group") + " of identical sounds; " + counted(found, "preset") + " selected.");
     };
-    modules_.setHelp("Module presets", "Save one module (an oscillator, filter, envelope, LFO, effect, arpeggiator pattern or clip) as a preset, or load one into a module of the same kind.");
+    modules_.setHelp("Module presets", "Save one module (an oscillator, filter, envelope, LFO, the arpeggiator, the effect rack and more) as a preset, or load one into a module of the same kind.");
     modules_.onClick = [this] { showModules(); };
     tagField_.onReturnKey = [this] { addTag(tagField_.getText()); };
     addTag_.onClick = [this] { addTag(tagField_.getText()); };
@@ -962,7 +968,7 @@ void LibraryPage::filesDropped(const juce::StringArray& files, int, int) {
         skippedTotal += skipped;
     }
     if (ctx_.notify)
-        ctx_.notify(juce::String(total) + " presets imported, " + juce::String(skippedTotal) + " duplicates skipped.");
+        ctx_.notify(counted(total, "preset") + " imported, " + counted(skippedTotal, "duplicate") + " skipped.");
 }
 
 void LibraryPage::refreshDetail() {
@@ -973,8 +979,8 @@ void LibraryPage::refreshDetail() {
     for (auto& s : stars_)
         s.setVisible(!rows.empty());
     if (rows.empty()) {
-        detailTitle_.setText(juce::String(resultCount()) + " of " + juce::String(static_cast<int>(presets_.size())) + " presets");
-        detailText_.setText(!problems_.empty() ? juce::String(static_cast<int>(problems_.size())) + " files could not be read."
+        detailTitle_.setText(juce::String(resultCount()) + " of " + counted(static_cast<int>(presets_.size()), "preset"));
+        detailText_.setText(!problems_.empty() ? counted(static_cast<int>(problems_.size()), "file") + " could not be read."
                             : resultCount() == 0 ? juce::String()
                                                  : juce::String("Click a preset to load it; Ctrl or Shift selects several to edit together."));
         favourite_.setToggled(false);
@@ -1006,11 +1012,11 @@ void LibraryPage::showModules() {
     static const char* const modules[] = {"osc1", "osc2", "osc3", "sub", "texture", "filter1", "filter2", "env1", "env2", "env3", "env4", "lfo1", "lfo2", "lfo3",
                                           "lfo4", "lfo5", "lfo6", "lfo7", "lfo8", "flux1", "flux2", "voice", "arp", "chord", "fx"};
     for (const char* m : modules) {
-        const juce::String id(m);
-        save.addItem(id, [this, id, folder] {
+        const juce::String id(m), name = moduleTitle(m);
+        save.addItem(name, [this, id, name, folder] {
             const std::string text = zed::copyModule(ctx_.processor.snapshot(), id.toStdString());
             const juce::String cls = str(zed::moduleClass(id.toStdString()));
-            auto chooser = std::make_shared<juce::FileChooser>("Save module preset", folder.getChildFile(str(zed::moduleClassName(cls.toStdString()))).getChildFile(id + ".zmodule"), "*.zmodule");
+            auto chooser = std::make_shared<juce::FileChooser>("Save module preset", folder.getChildFile(str(zed::moduleClassName(cls.toStdString()))).getChildFile(name + ".zmodule"), "*.zmodule");
             chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [chooser, text](const juce::FileChooser& fc) {
                 if (fc.getResult() != juce::File()) {
                     fc.getResult().getParentDirectory().createDirectory();
@@ -1026,9 +1032,9 @@ void LibraryPage::showModules() {
         juce::PopupMenu into;
         for (const char* m : modules)
             if (zed::moduleClass(m) == cls)
-                into.addItem(juce::String("Into ") + m, [this, text, m, file] {
+                into.addItem("Into " + moduleTitle(m), [this, text, m, file] {
                     std::vector<zed::Issue> issues;
-                    ctx_.session.edit("Load " + file.getFileNameWithoutExtension() + " into " + m, [&](zed::Patch& p) { return zed::pasteModule(text, p, m, issues); });
+                    ctx_.session.edit("Load " + file.getFileNameWithoutExtension() + " into " + str(zed::moduleName(m)), [&](zed::Patch& p) { return zed::pasteModule(text, p, m, issues); });
                     if (!issues.empty() && ctx_.notify)
                         ctx_.notify(str(issues.front().message));
                 });

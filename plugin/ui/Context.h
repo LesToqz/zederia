@@ -6,6 +6,7 @@
 #include "../PluginProcessor.h"
 #include "../Prefs.h"
 #include "../Session.h"
+#include "../Words.h"
 #include "Theme.h"
 
 #include "zederia/params/ValueText.h"

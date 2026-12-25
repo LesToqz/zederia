@@ -24,6 +24,9 @@ inline constexpr std::string_view kShapeFormat = "zederia.shape";
 std::string moduleClass(std::string_view moduleId);
 // A short name for the interface: "Oscillator", "LFO", "Effect slot" ...
 std::string moduleClassName(std::string_view moduleClass);
+// The name of one module, as the interface shows it: "Osc 1", "LFO 3", "effect rack", "effect A3",
+// "clip 3", "arpeggiator pattern 2"; "" when the id is not a module.
+std::string moduleName(std::string_view moduleId);
 
 // The module's section of the patch as a module document; "" when the id is not a module.
 std::string copyModule(const Patch& patch, std::string_view moduleId);

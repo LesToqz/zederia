@@ -537,7 +537,7 @@ public:
         const float x = plot.getX() + plot.getWidth() * (static_cast<float>(page_.frame()) + 0.5f) / static_cast<float>(frames);
         g.setColour(t.focus.withAlpha(0.7f));
         g.fillRect(x, plot.getY(), 1.0f, plot.getHeight());
-        drawText(g, juce::String(frames) + " frames x " + juce::String(harmonics) + " harmonics", area.reduced(10.0f, 6.0f).removeFromTop(14.0f), kTextSmall, t.textDim,
+        drawText(g, counted(frames, "frame") + " x " + juce::String(harmonics) + " harmonics", area.reduced(10.0f, 6.0f).removeFromTop(14.0f), kTextSmall, t.textDim,
                  juce::Justification::centredRight);
         drawFocus(g, area);
     }
@@ -764,7 +764,7 @@ private:
                 g.setColour(t.focus.withAlpha(0.7f));
                 for (const double m : w_.markers_) // the cycles found
                     g.fillRect(plot.getX() + plot.getWidth() * static_cast<float>(m / std::max(1, n)), plot.getY(), 1.0f, plot.getHeight());
-                drawText(g, "Source, with " + juce::String(static_cast<int>(w_.markers_.size())) + " cycle markers", source.reduced(8.0f, 2.0f).removeFromTop(14.0f),
+                drawText(g, "Source, with " + counted(static_cast<int>(w_.markers_.size()), "cycle marker"), source.reduced(8.0f, 2.0f).removeFromTop(14.0f),
                          kTextSmall, t.textDim);
             } else {
                 drawText(g, w_.image_ ? "Image" : "No file yet", source, kTextBody, t.textDim, juce::Justification::centred);
@@ -781,7 +781,7 @@ private:
                     g.setColour(t.sources.withAlpha(0.15f + 0.6f * (1.0f - depth)));
                     g.strokePath(framePath(table.frames[static_cast<std::size_t>(f)], box, 96), juce::PathStrokeType(1.0f));
                 }
-                drawText(g, "Result: " + juce::String(table.size()) + " frames", area.reduced(8.0f, 2.0f).removeFromTop(14.0f), kTextSmall, t.textDim);
+                drawText(g, "Result: " + counted(table.size(), "frame"), area.reduced(8.0f, 2.0f).removeFromTop(14.0f), kTextSmall, t.textDim);
             }
         }
 
@@ -863,7 +863,7 @@ private:
             }
             markers_ = report.markers;
             if (report.detectedHz > 0.0)
-                status_.setText(file_.getFileName() + ": " + juce::String(report.detectedHz, 1) + " Hz, " + juce::String(report.cyclesFound) + " cycles");
+                status_.setText(file_.getFileName() + ": " + juce::String(report.detectedHz, 1) + " Hz, " + counted(report.cyclesFound, "cycle"));
         }
         if (!ok) {
             status_.setText(str(error));
@@ -879,7 +879,7 @@ private:
         if (method_ == "pitch_tracked" || method_ == "fixed_cycles" || method_ == "spectral")
             table->morph = zed::MorphMode::Crossfade;
         if (markers_.empty() && method_ != "pitch_tracked" && method_ != "fixed_cycles")
-            status_.setText(file_.getFileName() + ": " + juce::String(table->size()) + " frames");
+            status_.setText(file_.getFileName() + ": " + counted(table->size(), "frame"));
         return table;
     }
 
