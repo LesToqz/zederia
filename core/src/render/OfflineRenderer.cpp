@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace zed {
 namespace {
@@ -35,6 +36,36 @@ void sortTimeline(std::vector<SeqEvent>& events) {
             return a.sample < b.sample;
         return a.event.type == MidiEvent::Type::NoteOff && b.event.type != MidiEvent::Type::NoteOff;
     });
+}
+
+// A note that ends where it starts (at the same tick of a MIDI file, say) ends a sample later: at equal
+// times the ends go first, so its end would come before its start and the note would never stop. The end
+// of an older note of the same key, struck again at this time, stays where it is. `events` in the order
+// they came, before sortTimeline().
+void endAfterStart(std::vector<SeqEvent>& events) {
+    struct Key {
+        std::int64_t at = -1;     // the time of its latest start
+        int older = 0, fresh = 0; // notes down that started before that time, and at it
+    };
+    std::vector<Key> keys(16 * 128);
+    for (SeqEvent& e : events) {
+        const bool on = e.event.type == MidiEvent::Type::NoteOn;
+        if (!on && e.event.type != MidiEvent::Type::NoteOff)
+            continue;
+        Key& key = keys[static_cast<std::size_t>((e.event.channel & 15) * 128 + (e.event.number & 127))];
+        if (e.sample != key.at) {
+            key.older += std::exchange(key.fresh, 0);
+            key.at = e.sample;
+        }
+        if (on) {
+            ++key.fresh;
+        } else if (key.older > 0) {
+            --key.older;
+        } else if (key.fresh > 0) {
+            --key.fresh;
+            ++e.sample;
+        }
+    }
 }
 
 } // namespace
@@ -313,6 +344,7 @@ bool sequenceFromMidiFile(std::span<const std::uint8_t> bytes, double sampleRate
         }
         out.push_back({static_cast<std::int64_t>(std::llround(seconds * sampleRate)), e.event});
     }
+    endAfterStart(out);
     sortTimeline(out);
     return true;
 }
