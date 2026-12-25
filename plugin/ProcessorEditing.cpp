@@ -338,7 +338,7 @@ void ZederiaProcessor::audition(const std::vector<zed::NoteSpec>& notes, float c
     for (const auto& n : notes) {
         const auto at = [&](double seconds) { return static_cast<int>(std::lround(std::max(0.0, seconds) * sampleRate_)); };
         plan->events.push_back(zed::MidiEvent::noteOn(at(n.start), n.note, static_cast<float>(n.velocity)));
-        plan->events.push_back(zed::MidiEvent::noteOff(at(n.start + n.duration), n.note));
+        plan->events.push_back(zed::MidiEvent::noteOff(std::max(at(n.start + n.duration), at(n.start) + 1), n.note)); // an end at its start would come first
     }
     std::stable_sort(plan->events.begin(), plan->events.end(), [](const zed::MidiEvent& a, const zed::MidiEvent& b) {
         return a.offset < b.offset || (a.offset == b.offset && a.type == zed::MidiEvent::Type::NoteOff && b.type != a.type);
