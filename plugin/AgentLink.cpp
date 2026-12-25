@@ -342,6 +342,7 @@ std::string AgentLink::run(const J& request) {
             if (!preAgent_)
                 preAgent_ = std::make_unique<zed::Patch>(current);
         }
+        zed::keepRouteIds(loaded.patch, current); // the whole patch came back: the routes it left alone are the same ones
         const std::string label = params.value("label", client + ": edit");
         const bool changed = session.applyAgentState(label, client, loaded.patch, params.value("preset", false));
         note(client, label, true);

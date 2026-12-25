@@ -127,12 +127,15 @@ TEST_CASE("live link: agent edits reach a playing instance, are labelled undo st
     CHECK(r["structuredContent"]["applied"] == false);
     CHECK(p.plainValue(cutoff) == Approx(900.0));
     r = call("set_modulation", {{"target", live}, {"routes", {{{"source", "lfo1"}, {"dest", "filter1.cutoff"}, {"amount", 0.3}}}}});
-    CHECK(p.routes().size() == 1);
+    REQUIRE(p.routes().size() == 1);
+    const auto route = p.routes()[0].id.value;
     r = call("write_clip", {{"name", "riff"}, {"bars", 1}, {"tempo", 120}, {"key", "C minor"}, {"notes", {{{"start", 0}, {"length", 1}, {"key", 60}}, {{"start", 1}, {"length", 1}, {"key", 63}}}},
                             {"target", live}, {"slot", 2}, {"activate", true}});
     REQUIRE(r["isError"] == false);
     const std::string clipId = r["structuredContent"]["clip_id"];
     CHECK(p.clip(1).notes.size() == 2); // the clip player has the agent's clip
+    REQUIRE(p.routes().size() == 1);
+    CHECK(p.routes()[0].id.value == route); // and the route it left alone is the same one: the MOD page keeps its tick
     CHECK(p.plainValue(zed::Registry::get().indexOf("clip.slot")) == 2.0); // activate: the slot Play plays
 
     // Undo through the agent, and by hand.

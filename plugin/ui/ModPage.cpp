@@ -228,36 +228,35 @@ ModPage::ModPage(Context& ctx) : Page(ctx) {
             return;
         const bool mute = ctx_.route(routes.front()) != nullptr && !ctx_.route(routes.front())->route.mute;
         ctx_.session.edit((mute ? "Mute " : "Unmute ") + juce::String(static_cast<int>(routes.size())) + " routes", [&](zed::Patch& p) {
-            for (const int r : routes)
-                if (r < static_cast<int>(p.routes.size()))
-                    p.routes[static_cast<std::size_t>(r)].mute = mute;
+            for (auto& r : p.routes)
+                if (ticked_.count(r.id.value) > 0)
+                    r.mute = mute;
             return true;
         });
     };
     remove_.setHelp("Remove selected", "Remove every selected route.");
     remove_.onClick = [this] {
-        auto routes = selectedRoutes();
+        const auto routes = selectedRoutes();
         if (routes.empty())
             return;
-        std::sort(routes.rbegin(), routes.rend());
         ctx_.session.edit("Remove " + juce::String(static_cast<int>(routes.size())) + " routes", [&](zed::Patch& p) {
-            for (const int r : routes)
-                if (r < static_cast<int>(p.routes.size()))
+            for (int r = static_cast<int>(p.routes.size()); --r >= 0;)
+                if (ticked_.count(p.routes[static_cast<std::size_t>(r)].id.value) > 0)
                     p.removeRoute(r);
             return true;
         });
-        selected_.clear();
+        ticked_.clear();
         updateActions();
     };
     selectAll_.setHelp("Select all", "Checks every route the list shows (with a search, the routes that match it); again to clear.");
     selectAll_.onClick = [this] {
-        if (allShownSelected())
-            for (const int r : shown_)
-                selected_.erase(r);
-        else
-            selected_.insert(shown_.begin(), shown_.end());
-        for (auto& r : rows_)
-            r->setSelectedLook(selected_.count(r->route()) > 0);
+        const bool tick = !allShownSelected();
+        for (const int route : shown_)
+            if (const auto* r = ctx_.route(route); r != nullptr && tick)
+                ticked_.insert(r->route.id.value);
+            else if (r != nullptr)
+                ticked_.erase(r->route.id.value);
+        showTicks();
         updateActions();
     };
     map_.setHelp("Mod map", "Every connection drawn over the SYNTH page at once.");
@@ -302,29 +301,44 @@ void ModPage::setSort(Sort sort) {
     rebuild();
 }
 
-std::vector<int> ModPage::selectedRoutes() const { return {selected_.begin(), selected_.end()}; }
+std::vector<int> ModPage::selectedRoutes() const {
+    std::vector<int> out;
+    for (const auto& r : ctx_.routes())
+        if (ticked_.count(r.route.id.value) > 0)
+            out.push_back(r.index);
+    return out;
+}
+
+bool ModPage::ticked(int route) const {
+    const auto* r = ctx_.route(route);
+    return r != nullptr && ticked_.count(r->route.id.value) > 0;
+}
+
+void ModPage::showTicks() {
+    for (auto& r : rows_)
+        r->setSelectedLook(ticked(r->route()));
+}
 
 void ModPage::setSelected(int route, bool selected) {
+    const auto* r = ctx_.route(route);
+    if (r == nullptr)
+        return;
     if (selected)
-        selected_.insert(route);
+        ticked_.insert(r->route.id.value);
     else
-        selected_.erase(route);
-    for (auto& r : rows_)
-        r->setSelectedLook(selected_.count(r->route()) > 0);
+        ticked_.erase(r->route.id.value);
+    showTicks();
     updateActions();
 }
 
 bool ModPage::allShownSelected() const {
     if (shown_.empty())
         return false;
-    for (const int r : shown_)
-        if (selected_.count(r) == 0)
-            return false;
-    return true;
+    return std::all_of(shown_.begin(), shown_.end(), [this](int r) { return ticked(r); });
 }
 
 void ModPage::updateActions() {
-    const int n = static_cast<int>(selected_.size());
+    const int n = static_cast<int>(ticked_.size());
     for (Button* b : {&replace_, &mute_, &remove_})
         b->setEnabledState(n > 0);
     replace_.setText(n > 1 ? "Replace source (" + juce::String(n) + ")" : juce::String("Replace source"));
@@ -356,6 +370,7 @@ void ModPage::focusRoute(int route) {
         r->repaint();
     }
     const auto* r = ctx_.route(route);
+    focusId_ = r != nullptr ? r->route.id.value : 0;
     if (r == nullptr) { // no details without a route to inspect
         curve_->setVisible(false);
         detailTitle_.setText({});
@@ -389,8 +404,9 @@ bool ModPage::reveal(const juce::String& module) {
 void ModPage::structureChanged() {
     juce::String signature;
     for (const auto& r : ctx_.routes())
-        signature << r.route.source << r.route.via << r.route.dest << (r.route.enabled ? 1 : 0) << (r.route.mute ? 1 : 0) << (r.route.solo ? 1 : 0)
-                  << static_cast<int>(r.route.polarity) << static_cast<int>(r.route.curve) << (r.route.viaInvert ? 1 : 0) << ";";
+        signature << juce::String(r.route.id.value) << ":" << r.route.source << r.route.via << r.route.dest << (r.route.enabled ? 1 : 0)
+                  << (r.route.mute ? 1 : 0) << (r.route.solo ? 1 : 0) << static_cast<int>(r.route.polarity) << static_cast<int>(r.route.curve)
+                  << (r.route.viaInvert ? 1 : 0) << ";";
     if (signature == signature_)
         return;
     signature_ = signature;
@@ -421,17 +437,26 @@ void ModPage::rebuild() {
         std::stable_sort(shown_.begin(), shown_.end(), [&](int a, int b) { return std::abs(ctx_.routeAmount(a)) > std::abs(ctx_.routeAmount(b)); });
     else if (order_ != Sort::Number)
         std::stable_sort(shown_.begin(), shown_.end(), [&](int a, int b) { return key(a) < key(b); });
+    // The ticks and the route in the inspector stay with their routes, wherever those are now. A route
+    // that is gone takes its tick along; the inspector then shows the one that has its place.
+    std::set<std::uint64_t> ids;
+    int focus = focus_ < static_cast<int>(ctx_.routes().size()) ? focus_ : -1;
+    for (const auto& r : ctx_.routes()) {
+        ids.insert(r.route.id.value);
+        if (r.route.id.value == focusId_)
+            focus = r.index;
+    }
+    std::erase_if(ticked_, [&](std::uint64_t id) { return ids.count(id) == 0; });
     rows_.clear();
-    for (std::erase_if(selected_, [&](int r) { return r >= static_cast<int>(ctx_.routes().size()); }); const int route : shown_) {
+    for (const int route : shown_) {
         rows_.push_back(std::make_unique<RouteRow>(ctx_, *this, route));
-        rows_.back()->setSelectedLook(selected_.count(route) > 0);
-        rows_.back()->focused = route == focus_;
+        rows_.back()->setSelectedLook(ticked(route));
         list_.addAndMakeVisible(*rows_.back());
     }
     count_.setText(juce::String(static_cast<int>(shown_.size())) + " of " + juce::String(static_cast<int>(ctx_.routes().size())) + " routes, " +
                    juce::String(zed::kNumModRoutes - static_cast<int>(ctx_.routes().size())) + " free");
     layoutRows();
-    focusRoute(focus_ < static_cast<int>(ctx_.routes().size()) ? focus_ : -1);
+    focusRoute(focus);
     updateActions();
 }
 

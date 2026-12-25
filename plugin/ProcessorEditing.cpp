@@ -219,6 +219,27 @@ void ZederiaProcessor::setTableLive(int osc, std::shared_ptr<const zed::Wavetabl
     generation_.fetch_add(1, std::memory_order_relaxed);
 }
 
+void ZederiaProcessor::tableFileReplaced(const juce::File& file) {
+    {
+        const juce::ScopedLock lock(documentLock_);
+        std::shared_ptr<const zed::TableData> table; // built once, for every oscillator that plays it
+        for (int osc = 0; osc < zed::kNumOscs; ++osc) {
+            const auto k = static_cast<std::size_t>(osc);
+            if (document_.tables[k].empty() || document_.tableData[k])
+                continue;
+            const std::string path = library_.tablePath(document_.tables[k]);
+            if (path.empty() || juce::File(juce::String::fromUTF8(path.c_str())) != file)
+                continue;
+            std::string error;
+            if (table == nullptr)
+                table = library_.loadTable(document_.tables[k], error);
+            if (table != nullptr)
+                engine_.setTable(osc, table);
+        }
+    }
+    generation_.fetch_add(1, std::memory_order_relaxed);
+}
+
 bool ZederiaProcessor::tableBuildPending() const { return tableBuilder_->busy(); }
 
 std::shared_ptr<const zed::Wavetable> ZederiaProcessor::editableTable(int osc) {

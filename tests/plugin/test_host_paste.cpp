@@ -5,15 +5,19 @@
 #include "FakeFlStudio.h"
 #include "ui/FileClipboard.h"
 #include "ui/HostPianoRoll.h"
+#include "zederia/midi/MidiFile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <tuple>
+
 #ifdef _WIN32
 
 namespace {
 
+// Each test has a name of its own: tests run beside each other.
 juce::File midiFile(const juce::String& name, const std::vector<std::uint8_t>& bytes) {
     const juce::File file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Zederia tests").getChildFile(name);
     file.getParentDirectory().createDirectory();
@@ -22,6 +26,27 @@ juce::File midiFile(const juce::String& name, const std::vector<std::uint8_t>& b
 }
 
 const std::vector<std::uint8_t> kMidi = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x03, 0xC0, 'M', 'T', 'r', 'k', 0, 0, 0, 4, 0, 0xFF, 0x2F, 0};
+
+// The MIDI file of a clip of these keys, a beat each.
+std::vector<std::uint8_t> notesFile(const std::vector<int>& keys) {
+    zed::Clip clip;
+    clip.bars = 2;
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        clip.notes.push_back({static_cast<double>(i), 1.0, keys[i], 0.8});
+    return zed::midi::clipToFile(clip);
+}
+
+// Adds the notes and waits for what came of it: how FL took them, or "refused".
+juce::String added(ztest::FakeFlStudio& fl, const juce::File& file) {
+    juce::StringArray said;
+    const bool taken = zui::pianoroll::addNotes(fl.roll, file, [&said](zui::pianoroll::Taken how) {
+        said.add(how == zui::pianoroll::Taken::Added ? "added" : how == zui::pianoroll::Taken::Asked ? "asked" : "unasked");
+    });
+    for (int round = 0; round < 40 && said.isEmpty() && taken; ++round)
+        ztest::pumpMessages();
+    ztest::pumpMessages(); // said once, never again
+    return taken ? said.joinIntoString(" ") : juce::String("refused") + said.joinIntoString(" ");
+}
 
 } // namespace
 
@@ -85,7 +110,7 @@ TEST_CASE("piano roll: a MIDI file is dropped on the start of the note grid, as 
     const juce::File file = midiFile("Lead Melody.mid", kMidi);
     const ULONG references = fl.target.references; // the target's own, and the system's while registered
 
-    REQUIRE(zui::pianoroll::drop(fl.roll, file));
+    CHECK(added(fl, file) == "unasked"); // a file of one track: FL opens no import window
     CHECK(fl.target.entered == 1);
     CHECK(fl.target.over == 1);
     CHECK(fl.target.drops == 1);
@@ -101,16 +126,91 @@ TEST_CASE("piano roll: a MIDI file is dropped on the start of the note grid, as 
 
     // A piano roll that refuses the file: the drag leaves it, and nothing is dropped.
     fl.target.accept = false;
-    CHECK_FALSE(zui::pianoroll::drop(fl.roll, file));
+    CHECK(added(fl, file) == "refused");
     CHECK(fl.target.drops == 1);
     CHECK(fl.target.left == 1);
     fl.target.accept = true;
 
     // No file, no window, or a window that takes no drops: nothing.
-    CHECK_FALSE(zui::pianoroll::drop(fl.roll, file.getSiblingFile("missing.mid")));
-    CHECK_FALSE(zui::pianoroll::drop(nullptr, file));
-    CHECK_FALSE(zui::pianoroll::drop(fl.playlist, file));
+    CHECK(added(fl, file.getSiblingFile("missing.mid")) == "refused");
+    CHECK_FALSE(zui::pianoroll::addNotes(nullptr, file, {}));
+    CHECK_FALSE(zui::pianoroll::addNotes(fl.playlist, file, {}));
     CHECK(fl.target.drops == 1);
+}
+
+TEST_CASE("piano roll: a clip's notes are added to those FL Studio's pattern has", "[editor][host][clip]") {
+    // A dropped MIDI file replaced every note of the channel in the pattern: Copy to DAW and Ctrl+V took a
+    // melody away. FL blends only through its import window, which opens for a file of several tracks.
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    using Keys = std::vector<int>;
+    const auto riff = notesFile({60, 64, 67});
+    const juce::File one = midiFile("Added, one track.mid", riff), two = midiFile("Added.mid", zed::midi::withEmptyTrack(riff));
+
+    fl.pattern = {72, 74};
+    CHECK(added(fl, two) == "added");
+    CHECK(fl.pattern == Keys{72, 74, 60, 64, 67});
+    CHECK(fl.importOpened == 1);
+    CHECK_FALSE(fl.importOpen());
+    CHECK(fl.signatureMarkers == 0); // no 4/4 marker is left in the pattern
+    CHECK(IsWindowEnabled(fl.main) != 0);
+    // Again, and in an empty pattern.
+    CHECK(added(fl, two) == "added");
+    CHECK(fl.pattern == Keys{72, 74, 60, 64, 67, 60, 64, 67});
+    fl.pattern.clear();
+    CHECK(added(fl, two) == "added");
+    CHECK(fl.pattern == Keys{60, 64, 67});
+
+    // FL itself takes a file of one track without its window, over what is there; that is said.
+    fl.pattern = {72, 74};
+    CHECK(added(fl, one) == "unasked");
+    CHECK(fl.pattern == Keys{60, 64, 67});
+    CHECK(fl.importOpened == 3);
+}
+
+TEST_CASE("piano roll: an import window of FL Studio that is not known stays for the person to answer", "[editor][host][clip]") {
+    using Keys = std::vector<int>;
+    using Looks = ztest::FakeFlStudio::Looks;
+    const juce::File file = midiFile("Asked.mid", zed::midi::withEmptyTrack(notesFile({60, 64})));
+    // Another size (a version with more in it), or lamps that look otherwise, which may be a window that is
+    // not drawn yet and has some seconds: nothing is pressed in it. The person switches blending on, or not,
+    // and accepts it.
+    for (const auto& [looks, blends, after] : {std::tuple{Looks::Taller, true, DWORD{700}}, std::tuple{Looks::Dark, false, DWORD{4500}}}) {
+        ztest::FakeFlStudio fl;
+        REQUIRE(fl.ready());
+        fl.pattern = {72, 74};
+        fl.importLooks = looks;
+        fl.personAfter = after; // once Zederia has left it to them
+        fl.personBlends = blends;
+        CHECK(added(fl, file) == "asked");
+        CHECK(fl.importOpened == 1);
+        CHECK(fl.pattern == (blends ? Keys{72, 74, 60, 64} : Keys{60, 64}));
+        // The next one is under way as usual.
+        fl.importLooks = Looks::Known;
+        fl.personAfter = 0;
+        fl.pattern = {72, 74};
+        CHECK(added(fl, file) == "added");
+        CHECK(fl.pattern == Keys{72, 74, 60, 64});
+    }
+}
+
+TEST_CASE("piano roll: one file at a time, though FL Studio runs its message loop inside a drop", "[editor][host][clip]") {
+    ztest::FakeFlStudio fl;
+    REQUIRE(fl.ready());
+    using Keys = std::vector<int>;
+    const juce::File file = midiFile("One at a time.mid", zed::midi::withEmptyTrack(notesFile({60, 64})));
+    fl.pattern = {72};
+    fl.target.loopInDrop = 150;
+    bool tried = false, taken = false;
+    juce::MessageManager::callAsync([&] { // waits in the queue, and runs inside the drop below
+        tried = true;
+        taken = zui::pianoroll::addNotes(fl.roll, file, {});
+    });
+    CHECK(added(fl, file) == "added");
+    CHECK(tried);
+    CHECK_FALSE(taken);
+    CHECK(fl.target.drops == 1);
+    CHECK(fl.pattern == Keys{72, 60, 64});
 }
 
 #endif

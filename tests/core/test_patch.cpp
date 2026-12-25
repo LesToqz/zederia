@@ -292,6 +292,36 @@ TEST_CASE("patch: modulation routes are validated", "[patch][validation]") {
     CHECK(findIssue(tooMany, "too_many_items", "/mod") != nullptr);
 }
 
+TEST_CASE("patch: a route is the same route in every copy and after others are removed, and none of that is sound", "[patch][modulation]") {
+    Patch p;
+    for (const char* source : {"lfo1", "lfo2", "lfo3"})
+        p.routes.push_back({source, "", "filter1.cutoff"});
+    const auto id = [](const Patch& patch, std::size_t route) { return patch.routes[route].id.value; };
+    CHECK(id(p, 0) != id(p, 1));
+    CHECK(id(p, 1) != id(p, 2));
+    CHECK(id(p, 0) != id(p, 2));
+    const Patch before = p; // an undo state
+    p.removeRoute(0);
+    CHECK(id(p, 0) == id(before, 1));
+    CHECK(id(p, 1) == id(before, 2));
+
+    // Read back from its text the sound is equal and its routes are new ones ...
+    Patch back = loadPatch(savePatch(before)).patch;
+    CHECK(back.routes == before.routes);
+    CHECK(savePatch(back) == savePatch(before));
+    for (std::size_t r = 0; r < 3; ++r)
+        CHECK(id(back, r) != id(before, r));
+    // ... unless it is that patch with an edit: the routes left as they were are the same ones.
+    back.routes[1].source = "env2";
+    back.routes.push_back({"lfo4", "", "osc1.pan"});
+    keepRouteIds(back, before);
+    CHECK(id(back, 0) == id(before, 0));
+    CHECK(id(back, 1) != id(before, 1));
+    CHECK(id(back, 2) == id(before, 2));
+    CHECK(back.routes[1].source == "env2");
+    CHECK(back.routes.size() == 4);
+}
+
 TEST_CASE("patch: effect slots use the loaded effect's names and ranges", "[patch][validation]") {
     const auto& reg = Registry::get();
     const LoadResult r = loadPatch(wrap("\"fx\":{\"b_routing\":\"series\",\"direct_balance\":0.5,"

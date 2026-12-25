@@ -320,7 +320,16 @@ LibraryPage::~LibraryPage() { table_.setModel(nullptr); }
 
 juce::File LibraryPage::presetsFolder() const { return ctx_.userFolder().getChildFile("Presets"); }
 
-void LibraryPage::rescan() {
+std::set<juce::String> LibraryPage::selectedFiles() const {
+    std::set<juce::String> out;
+    for (const int r : selectedRows())
+        out.insert(fileKey(str(result(r).path)));
+    return out;
+}
+
+void LibraryPage::rescan() { rescan(selectedFiles()); }
+
+void LibraryPage::rescan(const std::set<juce::String>& selected) {
     const juce::ScopedValueSetter<bool> quiet(selectingInCode_, true);
     problems_.clear();
     makeDefaultFolders(presetsFolder());
@@ -342,7 +351,7 @@ void LibraryPage::rescan() {
     if (folderFilter_.isNotEmpty() && !folders_.contains(folderFilter_, true))
         folderFilter_.clear();
     rebuildFacets();
-    filter();
+    filter(selected);
 }
 
 void LibraryPage::setQuery(const juce::String& text) {
@@ -365,7 +374,7 @@ bool LibraryPage::inFolder(const zed::PresetInfo& p) const {
     return f.equalsIgnoreCase(folderFilter_) || f.startsWithIgnoreCase(folderFilter_ + "/");
 }
 
-void LibraryPage::filter() {
+void LibraryPage::filter(const std::set<juce::String>& selected) {
     const juce::ScopedValueSetter<bool> quiet(selectingInCode_, true);
     juce::String text = search_.getText();
     if (facetFilter_.isNotEmpty() && facetFilter_ != "recent")
@@ -388,6 +397,11 @@ void LibraryPage::filter() {
         zed::sortPresets(presets_, results_, sort_, descending_, secondary_);
     }
     table_.updateContent();
+    juce::SparseSet<int> rows; // of the presets selected: what the list no longer shows is not selected any more
+    for (int r = 0; r < resultCount() && !selected.empty(); ++r)
+        if (selected.count(fileKey(str(result(r).path))) > 0)
+            rows.addRange({r, r + 1});
+    table_.setSelectedRows(rows, juce::dontSendNotification);
     table_.repaint();
     refreshDetail();
     refreshEmpty();
@@ -824,15 +838,38 @@ int LibraryPage::setFavourite(bool favourite) {
 
 int LibraryPage::moveTo(const juce::File& folder) {
     int n = 0;
+    juce::StringArray renamed;
+    std::set<juce::String> selected = selectedFiles(); // the presets that move stay so in the folder
     folder.createDirectory();
     for (const int r : selectedRows()) {
-        const auto& p = result(r);
-        if (p.factory)
-            continue;
+        zed::PresetInfo p = result(r);
         const juce::File file(str(p.path));
-        n += file.moveFileTo(folder.getChildFile(file.getFileName())) ? 1 : 0;
+        if (p.factory || file.getParentDirectory() == folder)
+            continue;
+        // A preset of that name in the folder stays: File::moveFileTo would delete it for good. The one
+        // that moves gets a number, in its file's name and in its own, which the list shows.
+        juce::String number;
+        juce::File target = folder.getChildFile(file.getFileName());
+        for (int k = 2; target.exists(); ++k) {
+            number = " (" + juce::String(k) + ")";
+            target = folder.getChildFile(file.getFileNameWithoutExtension() + number + file.getFileExtension());
+        }
+        if (!file.moveFileTo(target))
+            continue;
+        ++n;
+        selected.erase(fileKey(str(p.path)));
+        selected.insert(fileKey(target.getFullPathName()));
+        if (number.isNotEmpty()) {
+            p.path = target.getFullPathName().toStdString();
+            rewrite(p, [&](zed::PatchMeta& m) { m.name += number.toStdString(); });
+            renamed.add(str(p.meta.name) + number);
+        }
     }
-    rescan();
+    if (!renamed.isEmpty() && ctx_.notify)
+        ctx_.notify(renamed.size() == 1 ? folder.getFileName() + " had a preset of that name already, so the one you moved is now \"" + renamed[0] + "\"."
+                                        : folder.getFileName() + " had presets of the same names already, so " + juce::String(renamed.size()) +
+                                              " of those you moved have a number after their name now.");
+    rescan(selected);
     return n;
 }
 

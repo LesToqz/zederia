@@ -1,8 +1,9 @@
 // A stand-in for FL Studio around a plug-in, for the tests (Windows): windows of FL Studio's classes
 // and titles, kept off the screen (its main window, the piano roll with the scroll bars that frame its
 // note grid, the playlist and a plug-in's window frame), the piano roll registered as an OLE drop target
-// as FL registers its own, with a target that records what a drop brings, and the piano roll's menu with
-// File > Copy to MIDI clipboard, as FL Studio 2026's behaves (measured there: sizes, keys, places).
+// as FL registers its own, with a target that records what a drop brings, the piano roll's menu with
+// File > Copy to MIDI clipboard and the import window with the notes of the pattern behind it, as FL
+// Studio 2026's behave (measured there: sizes, keys, places, colours).
 #pragma once
 
 #ifdef _WIN32
@@ -18,7 +19,13 @@
 
 #include <juce_core/juce_core.h>
 
+#include "zederia/midi/MidiFile.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -34,6 +41,7 @@ public:
     DWORD dropKeys = 0;
     POINTL at{};
     juce::StringArray files;
+    std::function<void(const juce::File&)> take; // what FL does with a file dropped
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if (out == nullptr)
@@ -88,6 +96,8 @@ public:
             }
             Sleep(5);
         }
+        if (accept && take != nullptr && !files.isEmpty())
+            take(juce::File(files[0]));
         *effect = accept ? DROPEFFECT_COPY : DROPEFFECT_NONE;
         return S_OK;
     }
@@ -115,7 +125,16 @@ public:
             c.lpszClassName = name;
             RegisterClassExW(&c);
         }
+        for (const wchar_t* name : {L"TMIDIImportForm", L"TVectorPanel"}) {
+            WNDCLASSEXW c{};
+            c.cbSize = sizeof c;
+            c.lpfnWndProc = importProc;
+            c.hInstance = GetModuleHandleW(nullptr);
+            c.lpszClassName = name;
+            RegisterClassExW(&c);
+        }
         current() = this;
+        target.take = [this](const juce::File& file) { importFile(file); };
         main = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TFruityLoopsMainForm", L"FL Studio 2026", WS_POPUP, -6000, -6000, 1000,
                                700, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         roll = child(main, L"TEventEditForm", L"Piano roll -", 0, 0, 920, 640);
@@ -130,6 +149,7 @@ public:
     }
     ~FakeFlStudio() {
         closeMenus();
+        closeImport(false);
         current() = nullptr;
         if (registered_)
             RevokeDragDrop(roll);
@@ -154,6 +174,18 @@ public:
     std::vector<int> menuKeys;
     int menuOpened = 0, chosen = -1;
     int openMenus() const { return (menu_ != nullptr ? 1 : 0) + (fileMenu_ != nullptr ? 1 : 0); }
+
+    // The keys of the notes in the pattern the piano roll shows. A MIDI file of one track dropped there
+    // comes in at once, over them. For one of several FL's import window opens, inside the drop's call, and
+    // its notes come in when that is accepted: over those there, unless its blend switch is on. Its time
+    // signatures switch is on at first and leaves a marker.
+    std::vector<int> pattern;
+    int importOpened = 0, signatureMarkers = 0;
+    enum class Looks { Known, Taller, Dark } importLooks = Looks::Known; // another version's window, or another skin's
+    // The person answers the window after this long (ms), with blending as they like it. 0: they leave it.
+    DWORD personAfter = 0;
+    bool personBlends = true;
+    bool importOpen() const { return import_ != nullptr; }
 
     HWND main = nullptr, roll = nullptr, caption = nullptr, scroller = nullptr, rows = nullptr, lane = nullptr, playlist = nullptr, pluginForm = nullptr;
     RecordingDropTarget target;
@@ -226,6 +258,135 @@ private:
     }
     HWND menu_ = nullptr, fileMenu_ = nullptr;
     int item_ = -1;
+
+    // --- The import window: 386 x 290 at 100 %, here at 150 %, its switches drawn in a panel ---------------
+    enum Switch { Blend, Realign, Signatures, Silent };
+    static constexpr int kPanelX = 12, kPanelY = 42, kAccept = 4;
+    static constexpr POINT kSwitches[] = {{31, 271}, {31, 302}, {31, 334}, {263, 334}}; // the lamps' middles in the window
+    static constexpr RECT kAcceptButton{467, 375, 569, 424};
+    static constexpr int kFadeSteps = 4; // a lamp takes a moment to change, 30 ms a step
+
+    void importFile(const juce::File& file) {
+        juce::MemoryBlock data;
+        std::vector<zed::ClipNote> notes;
+        zed::midi::FileInfo info;
+        std::string error;
+        const auto bytes = [&] { return static_cast<const std::uint8_t*>(data.getData()); };
+        if (!file.loadFileAsData(data) || data.getSize() < 14 || !zed::midi::readNotes({bytes(), data.getSize()}, notes, info, error))
+            return;
+        on_ = {false, false, false, false};
+        if (bytes()[10] * 256 + bytes()[11] > 1 && !importAccepted())
+            return;
+        if (!on_[Blend])
+            pattern.clear();
+        if (on_[Signatures])
+            ++signatureMarkers;
+        for (const auto& n : notes)
+            pattern.push_back(n.key);
+    }
+    // Opens the window and runs the message loop until it is closed, as FL does inside the drop's call.
+    bool importAccepted() {
+        ++importOpened;
+        on_ = {false, false, importLooks != Looks::Dark, false};
+        fade_ = {0, 0, 0, 0};
+        accepted_ = false;
+        const HINSTANCE self = GetModuleHandleW(nullptr);
+        // Zederia reads what this window shows, so it is on the screen, unlike the others: next to transparent.
+        import_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"TMIDIImportForm", L"Import MIDI data", WS_POPUP, 0, 0, 579,
+                                  importLooks == Looks::Taller ? 480 : 435, nullptr, nullptr, self, nullptr);
+        SetLayeredWindowAttributes(import_, 0, 1, LWA_ALPHA);
+        panel_ = CreateWindowExW(0, L"TVectorPanel", L"", WS_CHILD | WS_VISIBLE, kPanelX, kPanelY, 555, 322, import_, nullptr, self, nullptr);
+        ShowWindow(import_, SW_SHOWNA);
+        EnableWindow(main, FALSE);
+        for (DWORD opened = GetTickCount(), faded = opened; import_ != nullptr;) {
+            MSG m;
+            for (int some = 0; some < 50 && import_ != nullptr && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE); ++some) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            if (import_ != nullptr && GetTickCount() - faded >= 30) { // here, so that a busy computer does not keep it waiting
+                faded = GetTickCount();
+                for (int& step : fade_)
+                    step = std::max(0, step - 1);
+                RedrawWindow(panel_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+            }
+            if (import_ != nullptr && personAfter > 0 && GetTickCount() - opened > personAfter) {
+                on_[Blend] = personBlends;
+                closeImport(true);
+            }
+            if (GetTickCount() - opened > 15000) // nobody answers it: the test goes on, and finds nothing imported
+                closeImport(false);
+            Sleep(1);
+        }
+        EnableWindow(main, TRUE);
+        return accepted_;
+    }
+    void closeImport(bool accepted) {
+        if (import_ == nullptr)
+            return;
+        accepted_ = accepted;
+        panel_ = nullptr;
+        DestroyWindow(std::exchange(import_, nullptr));
+    }
+    void drawPanel(HDC dc) const {
+        const RECT all{0, 0, 555, 322};
+        const HBRUSH plate = CreateSolidBrush(RGB(61, 68, 73));
+        FillRect(dc, &all, plate);
+        DeleteObject(plate);
+        for (std::size_t s = 0; s < on_.size(); ++s) {
+            const double lit = on_[s] ? 1.0 - static_cast<double>(fade_[s]) / kFadeSteps : static_cast<double>(fade_[s]) / kFadeSteps;
+            const auto mix = [&](int off, int on) { return static_cast<int>(off + (on - off) * lit); };
+            const HBRUSH lamp = CreateSolidBrush(RGB(mix(90, 239), mix(97, 144), mix(100, 107)));
+            const HGDIOBJ before = SelectObject(dc, lamp);
+            const int x = kSwitches[s].x - kPanelX, y = kSwitches[s].y - kPanelY;
+            Ellipse(dc, x - 9, y - 9, x + 10, y + 10);
+            SelectObject(dc, before);
+            DeleteObject(lamp);
+        }
+    }
+    static LRESULT CALLBACK importProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+        auto* fl = current();
+        if (fl == nullptr || (window != fl->import_ && window != fl->panel_))
+            return DefWindowProcW(window, message, w, l);
+        const bool inPanel = window == fl->panel_;
+        if (message == WM_PAINT) {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(window, &paint);
+            if (inPanel)
+                fl->drawPanel(dc);
+            else
+                FillRect(dc, &paint.rcPaint, static_cast<HBRUSH>(GetStockObject(DKGRAY_BRUSH)));
+            EndPaint(window, &paint);
+            return 0;
+        }
+        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) {
+            // What is under the pointer: a switch, which only the panel knows, or the button, which is the window's.
+            const POINT at{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
+            int hit = -1;
+            for (int s = 0; s < 4 && inPanel; ++s)
+                if (std::abs(at.x + kPanelX - kSwitches[s].x) <= 9 && std::abs(at.y + kPanelY - kSwitches[s].y) <= 9)
+                    hit = s;
+            if (!inPanel && PtInRect(&kAcceptButton, at) != 0)
+                hit = kAccept;
+            const int pressed = std::exchange(fl->pressed_, message == WM_LBUTTONDOWN ? hit : -1);
+            if (message == WM_LBUTTONUP && hit >= 0 && hit == pressed) {
+                if (hit == kAccept) {
+                    fl->closeImport(true);
+                } else {
+                    const auto s = static_cast<std::size_t>(hit);
+                    fl->on_[s] = !fl->on_[s];
+                    fl->fade_[s] = kFadeSteps;
+                }
+            }
+            return 0;
+        }
+        return DefWindowProcW(window, message, w, l);
+    }
+    HWND import_ = nullptr, panel_ = nullptr;
+    std::array<bool, 4> on_{};
+    std::array<int, 4> fade_{};
+    int pressed_ = -1;
+    bool accepted_ = false;
 
     static HWND child(HWND parent, const wchar_t* cls, const wchar_t* title, int x, int y, int w, int h) {
         return CreateWindowExW(0, cls, title, WS_CHILD | WS_VISIBLE, x, y, w, h, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
