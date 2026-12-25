@@ -54,16 +54,8 @@ foreach ($c in $copies) {
 }
 Copy-Item -Force (Join-Path $RepoRoot 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item -Force (Join-Path $RepoRoot 'NOTICE') (Join-Path $stage 'NOTICE.txt')
-# The documents, with the logo beside them: in the source tree they show it from plugin\brand\png.
-New-Item -ItemType Directory -Force (Join-Path $stage 'docs\images') | Out-Null
-Copy-Item -Force (Join-Path $RepoRoot 'plugin\brand\png\zederia-128.png') (Join-Path $stage 'docs\images\zederia-128.png')
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-foreach ($doc in @('README.md', 'docs\MANUAL.md', 'docs\AGENT_GUIDE.md', 'docs\RELEASE_NOTES.md', 'docs\PARAMETERS.md')) {
-    $from = Join-Path $RepoRoot $doc
-    if (-not (Test-Path $from)) { throw "$doc is missing" }
-    $text = [System.IO.File]::ReadAllText($from) -replace '(\.\./)?plugin/brand/png/', 'images/'
-    [System.IO.File]::WriteAllText((Join-Path $stage "docs\$(Split-Path -Leaf $doc)"), $text, $utf8)
-}
+# The documents, with links that lead somewhere in the installed folder.
+& "$PSScriptRoot\stage-docs.ps1" -Out (Join-Path $stage 'docs') -Version $version
 
 # The factory content is built from its recipes and checked, like the development install.
 & $cli content build --in (Join-Path $RepoRoot 'content') --out (Join-Path $stage 'Factory') | Select-Object -Last 1
