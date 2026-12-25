@@ -223,6 +223,24 @@ TEST_CASE("plug-in: the on-screen keyboard plays notes", "[plugin]") {
     CHECK(host.peak(end) == 0.0f);
 }
 
+TEST_CASE("plug-in: a quick tap on the on-screen keyboard ends with the arpeggiator or chord memory on", "[plugin][keys]") {
+    // Pressed and let go between two blocks, both reach the plug-in at the start of the next one. The end
+    // was taken first, and the note went on until All notes off.
+    for (const char* feature : {"arp.on", "chord.memory", "chord.scale_lock"}) {
+        INFO(feature);
+        Host host;
+        host.processor.session().setValue(idx(feature), 1.0);
+        host.run(2);
+        for (int key = 60; key < 72; ++key) {
+            host.processor.keyboardState().noteOn(1, key, 0.8f);
+            host.processor.keyboardState().noteOff(1, key, 0.0f);
+        }
+        host.run(1);
+        host.run(100);
+        CHECK(host.processor.activeVoices() == 0);
+    }
+}
+
 TEST_CASE("plug-in: the display history matches the stereo output across ring wraps", "[plugin][output-monitor]") {
     Host host;
     std::array<float, 8192> history;
@@ -587,6 +605,9 @@ TEST_CASE("plug-in: a program change loads a preset from the program list", "[pl
     host.processor.serviceMessageThread();
     CHECK(host.processor.getCurrentProgram() == 1);
     CHECK(loadPatch(host.processor.patchJson()).patch.meta.name == "Second");
+    // The preset arrows go on from it, and it is not marked as changed.
+    CHECK(host.processor.session().currentPreset().getFileNameWithoutExtension() == "Second");
+    CHECK_FALSE(host.processor.session().modified());
     host.processor.setCurrentProgram(0);
     CHECK(loadPatch(host.processor.patchJson()).patch.meta.name == "First");
     dir.deleteRecursively();

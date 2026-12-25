@@ -30,6 +30,7 @@ public:
     bool insertEffect(int lane, int position, int type);
     bool removeEffect(int lane, int slot);
     bool moveEffect(int fromLane, int fromSlot, int toLane, int toPosition);
+    bool replaceEffect(int lane, int slot, int type); // the new effect at its defaults
     int slotCount(int lane) const;
     int slotType(int lane, int slot) const;
     SlotDetail& detail() { return *detail_; }

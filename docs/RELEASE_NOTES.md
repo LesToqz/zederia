@@ -1,30 +1,39 @@
-# Zederia 1.1.4 release notes
+# Zederia 1.1.5 release notes
 
 Zederia, a wavetable synthesizer for Windows (VST3, CLAP and a Standalone application) with a
 local bridge for AI agents. Please report what does not work.
 
-## Changes since 1.1.3
+## Changes since 1.1.4
 
-This version fixes problems that could lose or change your work:
+This version fixes everything else that a round of testing by hand had found in 1.1.3. (1.1.4 fixed what
+could lose or change your work.)
 
-- **Move to folder never replaces a preset.** A preset of the same name in that folder used to be
-  deleted without a question. Both stay now, and the one that moves gets a number after its name.
-- **Save table asks before it replaces a table.** It used to write over a table of the same name at
-  once, which changed every oscillator and preset that plays that table.
-- **Copy to DAW and Ctrl+V add the clip to the notes in FL Studio's piano roll**, as the manual says.
-  They used to replace the notes of the pattern. FL's import window now shows for about a second
-  while Zederia answers it. Should it stay open, switch on **Blend with existing data** in it and
-  press **Accept**.
-- **Frames picked with Ctrl on the TABLE page** are the only ones that change. Delete, Crop, Duplicate,
-  Process, the harmonic menu, the formula and the exports used to take the frames between them too.
-- **The ticks on the MOD page stay with their routes.** When a route above them went, they used to move
-  on to other routes, which **Remove selected** then removed.
-- **The library's selection stays with its presets** when you sort or search. It used to jump to other
-  presets, which tags, ratings and **Move to folder** then changed.
+- **Zederia knows which preset is open** after undo, redo, **History**, A/B, a MIDI program change and
+  opening a project again. The sound was right before, but the dot marked an unchanged preset as changed,
+  and the preset arrows went on from another one. In projects saved with an earlier version the preset is
+  found by its name.
+- **Default author is used.** A preset saved under a new name is by the Default author of the preferences,
+  belongs to the pack whose folder it goes to, and takes no description from a factory preset.
+- **Windows that ask for a name** (Save preset, Save table, New folder, Rename macro) take what you type at
+  once. Enter takes the name and Escape closes the window, inside a host too, where both did nothing while
+  you were typing.
+- **Very short notes end** with the arpeggiator, chord memory, scale lock or strum on. They could hang until
+  **All notes off**. `zederia-cli render` also ends a MIDI file's note that has no length.
+- **Audition in the import wizard stays out of the History.** Going back after **Left to Osc 1, right to
+  Osc 2** brings back the table Osc 1 had.
+- **Lock rack** on the FX page shows a lock that was set in the menu. The button looked open, and a click on
+  it then unlocked the rack.
+- **Move to folder refuses a folder outside** `Documents\Zederia\Presets`, where the library would lose sight
+  of the preset. Add tag, Remove tag and Move to folder say that factory presets stay as they are.
+- **Exporting each frame as a single-cycle file** asks before it replaces files of those names.
+- **Replace with** on the FX page is one step to undo, and the right-click menu of an effect in the chain has
+  its presets.
+- The menus of the TABLE page open at their buttons, no box covers a button in the import wizard any more,
+  the texts name what is really there, and the links of the installed README lead somewhere.
 
-**Coming from an older version**: 1.1.1 to 1.1.3 offer 1.1.4 themselves, within a day; from 1.1.2 on, a
+**Coming from an older version**: 1.1.1 to 1.1.4 offer 1.1.5 themselves, within a day; from 1.1.2 on, a
 click on the icon beside the menu looks at once. 1.1.0 and older do not look for updates: install
-1.1.4 by hand, once.
+1.1.5 by hand, once.
 
 ## What is in it
 
@@ -48,13 +57,13 @@ or the Standalone. About 90 MB of disk space.
 
 ## Installing
 
-1. Download `ZederiaSetup-1.1.4.exe`. A browser may say that it is not commonly downloaded:
+1. Download `ZederiaSetup-1.1.5.exe`. A browser may say that it is not commonly downloaded:
    choose to keep it.
 2. Run it. **The installer is not code-signed** (signing needs a certificate that has not been
    bought for this release), so Windows Defender SmartScreen may stop it first with a blue
    window, **"Windows protected your PC"**: "Microsoft Defender SmartScreen prevented an
    unrecognized app from starting. Running this app might put your PC at risk." To continue,
-   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.4.exe`) and
+   click **More info**: the window then shows the app's name (`ZederiaSetup-1.1.5.exe`) and
    **Publisher: Unknown publisher**. Click **Run anyway**.
 3. Windows then asks for administrator rights ("Do you want to allow this app from an unknown
    publisher to make changes to your device?"). Click **Yes**. This is the only time the
@@ -63,7 +72,7 @@ or the Standalone. About 90 MB of disk space.
    Standalone, agent tools; the factory content is always installed), and Install.
 
 Before running an unsigned installer, check that it is the file that was published: in
-PowerShell, `Get-FileHash .\ZederiaSetup-1.1.4.exe -Algorithm SHA256` must print the
+PowerShell, `Get-FileHash .\ZederiaSetup-1.1.5.exe -Algorithm SHA256` must print the
 SHA-256 value published beside the download. If **Smart App Control** is on (Windows 11), it
 blocks unsigned installers with no Run anyway button; the installer cannot be run while it is
 on.
@@ -107,30 +116,21 @@ the plug-in database under its own name.
 - Hosts checked: FL Studio 2026 (26.1.1) with the installed VST3 (loading, playing, two instances at
   once, automating a parameter, saving and reopening a project, rendering it, the clip player and its
   markers, notes to and from FL's piano roll), and the Standalone (loading, playing, the factory
-  library, the agent link). The changes in this version were tried in FL Studio with the CLAP
+  library, the agent link). The changes in 1.1.4 and 1.1.5 were tried in FL Studio with the CLAP
   plug-in; the VST3 has the same code. No other host was tried.
 - The update from inside Zederia was followed to its end once, from 1.1.2 to 1.1.3 with the Standalone.
   In FL Studio it was tried as the CLAP plug-in, up to the installer's window; from the VST3 plug-in it
   has not been tried yet.
 - Copy to DAW and Ctrl+V in FL Studio's piano roll were tried in FL Studio 2026 at its scaling of 100
   and 150 %. Another version or theme may draw the import window differently; it then stays open for
-  you to answer, as described above. The same clip pasted twice is there twice. Ctrl+V needs Zederia's
-  window open, and pastes into the channel the piano roll shows. **Drag to host** is FL's own import,
-  which replaces the notes of the pattern. In other hosts Copy to DAW pastes only where a host or a
-  folder takes pasted files.
-- Found in 1.1.3 and not fixed yet:
-  - After undo, redo, A/B or opening a project again the sound is right, but the preset arrows and the
-    dot that marks a changed preset may go by another preset.
-  - Very short notes may hang while the arpeggiator or chord memory is on. **All notes off** in the
-    command palette (Ctrl+K) ends them.
-  - **Lock rack** on the FX page does not show a lock that was set in the menu, and a click on it then
-    unlocks the rack. Use **Locks > Lock the effect rack** in the menu.
-  - **Move to folder** also accepts a folder outside `Documents\Zederia\Presets`. A preset moved there is
-    no longer in the library until its file is back.
-  - When you import a stereo file with **Left to Osc 1, right to Osc 2** after **Audition**, History does
-    not bring back the table Osc 1 had before.
-  - **Default author** is not used for a preset made from one that has an author, as Init and the factory
-    presets have.
+  you to answer: switch on **Blend with existing data** in it, which keeps the notes that are there,
+  and press **Accept**. The same clip pasted twice is there twice. Ctrl+V needs Zederia's window open,
+  and pastes into the channel the piano roll shows. **Drag to host** is FL's own import, which replaces
+  the notes of the pattern. In other hosts Copy to DAW pastes only where a host or a folder takes
+  pasted files.
+- When you close FL Studio while a window of Zederia's (such as Save preset) is open and switch to another
+  program and back, FL's question about saving can lie behind that window. A click on FL's empty
+  background brings it to the front.
 - Nobody has listened to every factory preset in a host; the content check measures them.
 - In a host, the computer keys play only while Zederia's window has the keyboard focus, and some
   hosts take letters for their own typing keyboard first.
@@ -154,5 +154,5 @@ JUCE extensions, nlohmann/json, cpp-httplib, and the Inno Setup setup program) a
 their licences in `NOTICE.txt`.
 
 The complete corresponding source code of this release is the Zederia source tree at the tag
-`v1.1.4`. Whoever passes this installer on must also offer that source, as the licence's
+`v1.1.5`. Whoever passes this installer on must also offer that source, as the licence's
 section 6 requires.

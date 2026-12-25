@@ -39,7 +39,9 @@ public:
     // An agent's change (milestone 6): the instrument takes `state` (as a preset load when
     // `asPreset`, so locked parameters stay) and the result is one step labelled with the
     // client's name. Returns false when nothing changed.
-    bool applyAgentState(const juce::String& label, const juce::String& origin, const zed::Patch& state, bool asPreset);
+    // `preset`: the preset the state comes from, when it is another than the one open now.
+    bool applyAgentState(const juce::String& label, const juce::String& origin, const zed::Patch& state, bool asPreset,
+                         std::shared_ptr<zed::LoadedPreset> preset = nullptr);
     // Increments whenever the history or the patch's structure changes through the session.
     int generation() const { return generation_; }
 
@@ -91,10 +93,21 @@ public:
     juce::File defaultPresetFile() const;
     // Called once, by a new processor: starts with the default preset, the history starting there.
     void startWithDefault();
-    juce::File currentPreset() const { return presetFile_; }
+    // The file of the preset the sound comes from; none for a sound that is no file's. Undo, redo and the
+    // other side of A/B have their own, and the host's project keeps it.
+    juce::File currentPreset() const;
     juce::String presetName() const;
     // True when the sound differs from the preset as it was loaded or saved.
     bool modified() const;
+    const std::shared_ptr<zed::LoadedPreset>& preset() const { return history_.preset(); }
+    // The instrument took the preset `file` without a step of its own (a MIDI program change).
+    void presetOpened(const juce::File& file);
+    // The file of a preset has moved: every step that comes from it follows.
+    void presetMoved(const juce::File& from, const juce::File& to);
+    // For the host's project: which preset is open, by its place in the library, and whether its sound was
+    // changed. Text that cannot be read changes nothing.
+    std::string presetStateJson() const;
+    void setPresetStateJson(const std::string& json);
 
     // --- Variation (respects locks) -------------------------------------------------------------
     void randomize(const zed::VariationScope& scope, double amount);
@@ -118,6 +131,11 @@ public:
 private:
     void apply(const zed::Patch& state, const juce::String& label, const juce::String& mergeKey = {});
     void changed();
+    // The sound as it is now, as that of the preset `file` (a File() for none).
+    std::shared_ptr<zed::LoadedPreset> presetNow(const juce::File& file) const;
+    juce::File presetsFolder(bool factory) const;
+    juce::String presetReference(const juce::String& file) const; // "factory:Bass/Rubber.zpreset", "" outside the library
+    juce::File presetFromReference(const juce::String& reference) const;
 
     ZederiaProcessor& p_;
     zed::History history_;
@@ -128,9 +146,7 @@ private:
     // A/B: the side that is not playing.
     int abSide_ = 0;
     std::unique_ptr<zed::Patch> abOther_;
-    // Presets
-    juce::File presetFile_;
-    zed::Patch presetState_;
+    std::shared_ptr<zed::LoadedPreset> abOtherPreset_; // the preset that side comes from
     std::uint64_t seed_ = 1;
     juce::String clipboard_; // also on the system clipboard; kept for hosts that block it
 };

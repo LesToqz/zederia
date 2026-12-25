@@ -22,12 +22,15 @@
 #include "ui/PlayPage.h"
 #include "ui/SynthPage.h"
 #include "ui/TablePage.h"
+#include "zederia/audio/WavFile.h"
 #include "zederia/link/Link.h"
 #include "zederia/midi/MidiFile.h"
 #include "zederia/patch/PatchIO.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <juce_gui_basics/native/juce_WindowsHooks_windows.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -616,6 +619,96 @@ TEST_CASE("editor: the FX rack offers its first empty position, and a lane's lis
     CHECK(rig.processor.plainValue(Registry::get().fxSlotOn(1, 0)) >= 0.5);
 }
 
+TEST_CASE("editor: Lock rack shows the lock wherever it is set, and Replace with is one step", "[editor][fx]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Fx);
+    auto& fx = dynamic_cast<zui::FxPage&>(rig.editor->page(ZederiaEditor::Fx));
+    auto& session = rig.processor.session();
+    rig.frames(2);
+    zui::Button* lock = nullptr;
+    for (auto* b : all<zui::Button>(fx))
+        if (b->text() == "Lock rack")
+            lock = b;
+    REQUIRE(lock != nullptr);
+    CHECK_FALSE(lock->toggled());
+    // Set in the menu (or by a project): the button is lit, so a click on it unlocks what it shows.
+    rig.processor.setRackLocked(true);
+    session.sendChangeMessage();
+    rig.frames(1);
+    CHECK(lock->toggled());
+    lock->onClick();
+    CHECK_FALSE(rig.processor.rackLocked());
+    rig.frames(1);
+    CHECK_FALSE(lock->toggled());
+    rig.processor.setRackLocked(true);
+    juce::MemoryBlock project;
+    rig.processor.getStateInformation(project);
+    rig.processor.setRackLocked(false);
+    rig.frames(1);
+    REQUIRE_FALSE(lock->toggled());
+    rig.processor.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+    rig.frames(1);
+    CHECK(lock->toggled());
+    rig.processor.setRackLocked(false);
+
+    // Replacing an effect took two undos, with an empty slot between them.
+    const auto type = [](const char* id) { return Registry::get().effectIndex(id); };
+    REQUIRE(fx.insertEffect(0, 0, type("drive")));
+    REQUIRE(fx.insertEffect(0, 1, type("reverb")));
+    rig.frames(2);
+    session.setValue(Registry::get().fxSlotMix(0, 0), 0.4);
+    REQUIRE(session.addRoute("lfo1", Registry::get().fxSlotMix(0, 0), 0.3) == 0);
+    const Patch before = rig.processor.snapshot();
+    const int step = session.history().current();
+    REQUIRE(fx.replaceEffect(0, 0, type("chorus")));
+    rig.frames(2);
+    CHECK(session.history().current() == step + 1);
+    CHECK(session.history().undoLabel() == "Replace Drive with Chorus in Lane A");
+    CHECK(fx.slotType(0, 0) == type("chorus"));
+    CHECK(fx.slotType(0, 1) == type("reverb"));
+    CHECK(fx.slotCount(0) == 2);
+    REQUIRE(session.undo());
+    rig.frames(2);
+    CHECK(rig.processor.snapshot() == before);
+    REQUIRE(session.redo());
+    CHECK(fx.slotType(0, 0) == type("chorus"));
+    // In a full lane too.
+    while (fx.slotCount(0) < zed::kNumFxSlots)
+        REQUIRE(fx.insertEffect(0, fx.slotCount(0), type("utility")));
+    REQUIRE(fx.replaceEffect(0, zed::kNumFxSlots - 1, type("delay")));
+    CHECK(fx.slotCount(0) == zed::kNumFxSlots);
+    CHECK(fx.slotType(0, zed::kNumFxSlots - 1) == type("delay"));
+}
+
+TEST_CASE("editor: an effect's row in the chain offers what its help says, presets too", "[editor][fx][menu]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Fx);
+    auto& fx = dynamic_cast<zui::FxPage&>(rig.editor->page(ZederiaEditor::Fx));
+    REQUIRE(fx.insertEffect(0, 0, Registry::get().effectIndex("chorus")));
+    rig.frames(2);
+    zui::Widget* row = nullptr;
+    for (auto* w : all<zui::Widget>(fx))
+        if (w->getTitle().contains("Lane A slot 1: Chorus"))
+            row = w;
+    REQUIRE(row != nullptr);
+    row->mouseDown(mouse(*row, row->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys::rightButtonModifier));
+    auto* menu = juce::Component::getCurrentlyModalComponent();
+    REQUIRE(menu != nullptr);
+    juce::StringArray items;
+    const std::function<void(juce::Component&)> read = [&](juce::Component& c) {
+        if (auto* handler = c.getAccessibilityHandler())
+            items.add(handler->getTitle());
+        for (auto* child : c.getChildren())
+            read(*child);
+    };
+    read(*menu);
+    juce::PopupMenu::dismissAllActiveMenus();
+    ztest::pumpMessages();
+    INFO(items.joinIntoString(", "));
+    for (const char* item : {"Edit", "Move to", "Replace with", "Save effect preset...", "Load effect preset", "Copy effect", "Paste effect here", "Remove"})
+        CHECK(items.contains(item));
+}
+
 TEST_CASE("editor: the MOD page's actions follow the routes, the search and the selection", "[editor][mod]") {
     Rig rig;
     rig.editor->showPage(ZederiaEditor::Mod);
@@ -925,6 +1018,346 @@ TEST_CASE("editor: the workshop works on the frames picked with Ctrl and leaves 
     press("Apply");
     CHECK(levels() == V{1, 10, 3, 4, 10});
     undo();
+}
+
+TEST_CASE("editor: an audition in the import wizard leaves the patch and its undo steps alone", "[editor][table][import]") {
+    // The table that was auditioned went into the undo step before the import, so going back past
+    // "Left to Osc 1, right to Osc 2" never brought back the table Osc 1 had.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    auto& session = rig.processor.session();
+    rig.frames(2);
+    // A stereo file: four saw frames left, two cycles of a sine in each right.
+    zed::WavData wav;
+    wav.channels.assign(2, std::vector<float>(4 * zed::kFrameSize));
+    for (std::size_t i = 0; i < wav.channels[0].size(); ++i) {
+        const double x = static_cast<double>(i % zed::kFrameSize) / zed::kFrameSize;
+        wav.channels[0][i] = static_cast<float>(1.0 - 2.0 * x);
+        wav.channels[1][i] = static_cast<float>(std::sin(4.0 * 3.14159265358979 * x));
+    }
+    const juce::File file = rig.userFolder.getChildFile("Stereo.wav");
+    const auto bytes = zed::encodeWavData(wav, zed::WavSampleFormat::Float32);
+    REQUIRE(file.replaceWithData(bytes.data(), bytes.size()));
+    const auto press = [&](const char* text) {
+        for (auto* b : all<zui::Button>(table.importWizard()))
+            if (b->text() == text) {
+                b->onClick();
+                return;
+            }
+        FAIL("no button " << text);
+    };
+    const auto settled = [&] {
+        for (int i = 0; i < 400 && rig.processor.tableBuildPending(); ++i)
+            juce::Thread::sleep(5);
+        REQUIRE_FALSE(rig.processor.tableBuildPending());
+        rig.frames(2);
+    };
+    const auto plays = [&](int osc) { return rig.processor.engine().table(osc) != nullptr ? rig.processor.engine().table(osc)->hash() : 0; };
+    const Patch start = rig.processor.snapshot();
+    const auto own = plays(0), second = plays(1);
+    const int steps = session.history().size();
+
+    // Auditioned: it sounds, and is in no undo step, project or edit.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    CHECK(plays(0) != own);
+    CHECK(rig.processor.snapshot() == start);
+    CHECK(session.history().size() == steps);
+    CHECK_FALSE(session.modified());
+    // Cancel: the oscillator plays its own table, which is still the one it names (not a copy in the patch).
+    press("Cancel");
+    settled();
+    CHECK(plays(0) == own);
+    CHECK(rig.processor.snapshot() == start);
+
+    // Auditioned, another control turned meanwhile, then both channels kept: every step back is as it was.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    session.setValue(idx("osc1.level"), -17.0);
+    const Patch turned = rig.processor.snapshot();
+    press("Left to Osc 1, right to Osc 2");
+    settled();
+    const Patch imported = rig.processor.snapshot();
+    REQUIRE(imported.tableData[0]);
+    REQUIRE(imported.tableData[1]);
+    CHECK(plays(0) != own);
+    CHECK(plays(1) != second);
+    CHECK(plays(0) != plays(1));
+    REQUIRE(session.undo());
+    settled();
+    CHECK(rig.processor.snapshot() == turned);
+    CHECK(plays(0) == own);
+    CHECK(plays(1) == second);
+    REQUIRE(session.undo());
+    CHECK(rig.processor.snapshot() == start);
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    settled();
+    CHECK(rig.processor.snapshot() == imported);
+    REQUIRE(session.jumpTo(0));
+    settled();
+
+    // Commit after an audition, one step.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    const int before = session.history().current();
+    press("Commit");
+    settled();
+    CHECK(session.history().current() == before + 1);
+    CHECK(rig.processor.snapshot().tableData[0]);
+    REQUIRE(session.undo());
+    settled();
+    CHECK(rig.processor.snapshot() == start);
+    CHECK(plays(0) == own);
+
+    // Auditioned in Osc 1, then Osc 2 chosen at the page's top, and cancelled: each plays its own.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    table.setOsc(1);
+    press("Cancel");
+    settled();
+    CHECK(plays(0) == own);
+    CHECK(plays(1) == second);
+    CHECK(rig.processor.snapshot() == start);
+    // The window closed with an audition open.
+    table.setOsc(0);
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    REQUIRE(plays(0) != own);
+    rig.base.reset();
+    CHECK(plays(0) == own);
+    CHECK(rig.processor.snapshot() == start);
+}
+
+TEST_CASE("editor: the import wizard's parts stand clear of each other", "[editor][table][import]") {
+    // The box for the cycle's length lay over the right end of "Snap to zero crossings".
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    table.showImport();
+    rig.frames(2);
+    auto& wizard = table.importWizard();
+    int parts = 0;
+    for (auto* a : wizard.getChildren()) {
+        if (!a->isVisible())
+            continue;
+        ++parts;
+        INFO(a->getTitle() << " " << a->getBounds().toString());
+        CHECK(wizard.getLocalBounds().contains(a->getBounds()));
+        for (auto* b : wizard.getChildren())
+            if (b != a && b->isVisible()) {
+                INFO(b->getTitle() << " " << b->getBounds().toString());
+                CHECK_FALSE(a->getBounds().intersects(b->getBounds()));
+            }
+    }
+    CHECK(parts > 15);
+    rig.snapshot("table_import");
+}
+
+TEST_CASE("editor: the workshop's menus open at their buttons", "[editor][table][menu]") {
+    // They opened at the bottom left of the page, and Thin's under Reverse.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    rig.frames(2);
+    const auto menuOf = [&](const std::function<void()>& open) {
+        open();
+        auto* menu = juce::Component::getCurrentlyModalComponent();
+        REQUIRE(menu != nullptr);
+        const auto at = menu->getScreenBounds();
+        juce::PopupMenu::dismissAllActiveMenus();
+        ztest::pumpMessages();
+        CHECK(juce::Component::getCurrentlyModalComponent() == nullptr);
+        return at;
+    };
+    for (auto* tabs : all<zui::TabStrip>(table))
+        if (tabs->getTitle() == "Workshop views")
+            tabs->setSelected(2); // the formula view, for its Formulas button
+    rig.frames(1);
+    int tried = 0;
+    for (const char* text : {"Export", "Morph", "Process", "Sort", "Resynth", "Thin", "Formulas"})
+        for (auto* b : all<zui::Button>(table))
+            if (b->text() == text) {
+                INFO(text);
+                const auto button = b->getScreenBounds();
+                const auto menu = menuOf(b->onClick);
+                // Against the button, below or above it, and beginning over it or ending there.
+                CHECK((std::abs(menu.getY() - button.getBottom()) < 12 || std::abs(menu.getBottom() - button.getY()) < 12));
+                CHECK(menu.getX() < button.getRight());
+                CHECK(menu.getRight() > button.getX());
+                ++tried;
+            }
+    CHECK(tried == 7);
+}
+
+// Where this program looks up GetAsyncKeyState, by which JUCE asks Windows whether a key is down.
+extern "C" SHORT(WINAPI* __imp_GetAsyncKeyState)(int);
+
+namespace {
+// Presses keys in a window as a person does: Windows' messages for each key going down and coming up, and
+// the key down in between. While one of these exists JUCE is told of its key instead of the keyboard's, so
+// that nothing is typed elsewhere and whoever is at the computer does not disturb the test.
+class Typist {
+public:
+    Typist() { answerWith(&isDown); }
+    ~Typist() { answerWith(windows_); }
+    Typist(const Typist&) = delete;
+    Typist& operator=(const Typist&) = delete;
+    void press(juce::Component& window, int key) const {
+        REQUIRE(window.getPeer() != nullptr);
+        const auto handle = static_cast<HWND>(window.getPeer()->getNativeHandle());
+        const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC)) << 16;
+        down_ = key;
+        PostMessageW(handle, WM_KEYDOWN, static_cast<WPARAM>(key), scan | 1);
+        dispatch();
+        down_ = 0;
+        PostMessageW(handle, WM_KEYUP, static_cast<WPARAM>(key), scan | static_cast<LPARAM>(0xC0000001));
+        dispatch();
+    }
+
+private:
+    static void dispatch() {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    static SHORT WINAPI isDown(int key) { return static_cast<SHORT>(key == down_ ? 0x8000 : 0); }
+    static void answerWith(SHORT(WINAPI* function)(int)) {
+        DWORD before = 0;
+        VirtualProtect(&__imp_GetAsyncKeyState, sizeof(function), PAGE_READWRITE, &before);
+        __imp_GetAsyncKeyState = function;
+        VirtualProtect(&__imp_GetAsyncKeyState, sizeof(function), before, &before);
+    }
+    static inline int down_ = 0;
+    SHORT(WINAPI* windows_)(int) = __imp_GetAsyncKeyState;
+};
+} // namespace
+
+TEST_CASE("editor: every dialog that asks for a name takes what is typed at once, and Enter", "[editor][focus][dialog]") {
+    // The first button had the keyboard: what was typed went nowhere, and Enter kept the old name.
+    // Inside a host JUCE takes the keys from the host's message loop first, by a hook, and handles those
+    // for a text box in another way: there Enter and Escape did nothing unless let go at once.
+    const bool insideHost = GENERATE(false, true);
+    INFO((insideHost ? "inside a host" : "in a window of its own"));
+    const auto hook = insideHost ? std::make_unique<juce::detail::WindowsHooks>() : nullptr;
+    const Typist typist;
+    Rig rig;
+    const auto presets = rig.userFolder.getChildFile("Presets").getChildFile("User Presets");
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    const auto check = [&](const juce::String& title, const std::function<void()>& open) {
+        INFO(title);
+        open();
+        ztest::pumpMessages(); // opened and settled, as when a person types
+        REQUIRE(window() != nullptr);
+        CHECK(window()->getName() == title);
+        auto* box = window()->getTextEditor("name");
+        REQUIRE(box != nullptr);
+        CHECK(box->hasKeyboardFocus(false));
+        CHECK(box->getText().isNotEmpty());
+        CHECK(box->getHighlightedText() == box->getText());
+    };
+    // Types over what is selected and presses a key that closes the dialog.
+    const auto typeAnd = [&](int last) {
+        for (const char key : {'G', 'R', 'O', 'W', 'L'})
+            typist.press(*window(), key);
+        CHECK(window()->getTextEditorContents("name").equalsIgnoreCase("growl")); // Caps Lock may be on
+        typist.press(*window(), last);
+        ztest::pumpMessages();
+        const bool closed = window() == nullptr;
+        CHECK(closed);
+        if (!closed) { // out of the way of the next one
+            window()->exitModalState(0);
+            ztest::pumpMessages();
+        }
+    };
+    const auto click = [&](juce::Component& in, const juce::String& text) {
+        return [&in, text] {
+            for (auto* b : all<zui::Button>(in))
+                if (b->text() == text) {
+                    b->onClick();
+                    return;
+                }
+            FAIL("no button " << text);
+        };
+    };
+    rig.editor->showPage(ZederiaEditor::Table);
+    check("Save table", click(rig.editor->page(ZederiaEditor::Table), "Save table"));
+    typeAnd(VK_ESCAPE);
+    CHECK(!rig.userFolder.getChildFile("Wavetables").getChildFile("growl.wav").exists());
+    check("Save table", click(rig.editor->page(ZederiaEditor::Table), "Save table"));
+    typeAnd(VK_RETURN);
+    CHECK(rig.userFolder.getChildFile("Wavetables").getChildFile("growl.wav").existsAsFile());
+    rig.editor->showPage(ZederiaEditor::Library);
+    check("New folder", click(rig.editor->page(ZederiaEditor::Library), "New folder"));
+    typeAnd(VK_RETURN);
+    CHECK(presets.getChildFile("growl").isDirectory());
+    check("Save preset", [&] { rig.editor->keyPressed(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)); });
+    typeAnd(VK_RETURN);
+    CHECK(presets.getChildFile("growl.zpreset").existsAsFile());
+    CHECK(rig.processor.session().currentPreset() == presets.getChildFile("growl.zpreset"));
+    // Rename macro, by a double-click on the macro in the dock.
+    rig.editor->showPage(ZederiaEditor::Synth);
+    rig.frames(2);
+    int renamed = 0;
+    for (auto* chip : all<zui::DragChip>(*rig.editor)) {
+        if (chip->source() != "macro3" || !chip->onDoubleClick)
+            continue;
+        check("Rename macro", chip->onDoubleClick);
+        typeAnd(VK_RETURN);
+        CHECK(juce::String(rig.processor.macroNames()[2]).equalsIgnoreCase("growl")); // Caps Lock may be on
+        ++renamed;
+    }
+    CHECK(renamed > 0);
+    CHECK(rig.processor.session().history().undoLabel() == "Rename macro 3");
+}
+
+TEST_CASE("editor: the frames as files ask before they replace files of those names", "[editor][table][export]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    juce::String told;
+    rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+    const juce::File folder = rig.userFolder.getChildFile("Cycles");
+    folder.createDirectory();
+    table.setFrame(0);
+    table.setFrame(2, false, true); // the first and the third
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    table.exportFrames(folder);
+    CHECK(window() == nullptr);
+    CHECK(folder.getNumberOfChildFiles(juce::File::findFiles) == 2);
+    CHECK(told.startsWith("2 files written to "));
+    const auto files = folder.findChildFiles(juce::File::findFiles, false);
+    REQUIRE(files.size() == 2);
+    REQUIRE(files[0].replaceWithText("mine"));
+    told.clear();
+    table.exportFrames(folder);
+    ztest::pumpMessages(); // the question opens a moment later
+    REQUIRE(window() != nullptr);
+    CHECK(window()->getName() == "Replace files");
+    CHECK(files[0].loadFileAsString() == "mine");
+    window()->exitModalState(0);
+    ztest::pumpMessages();
+    CHECK(files[0].loadFileAsString() == "mine");
+    CHECK(told.isEmpty());
+    table.exportFrames(folder);
+    ztest::pumpMessages();
+    REQUIRE(window() != nullptr);
+    window()->exitModalState(1);
+    ztest::pumpMessages();
+    CHECK(files[0].loadFileAsString() != "mine");
+    table.setFrame(1);
+    REQUIRE(files[1].deleteFile());
+    REQUIRE(files[0].deleteFile());
+    table.exportFrames(folder);
+    CHECK(told.startsWith("1 file written to "));
 }
 
 TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {

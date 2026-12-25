@@ -2,6 +2,7 @@
 
 #include "ui/AgentPage.h"
 #include "ui/Audit.h"
+#include "ui/Dialogs.h"
 #include "ui/FxPage.h"
 #include "ui/HostKeys.h"
 #include "ui/KitPage.h"
@@ -763,7 +764,7 @@ void ZederiaEditor::showMainMenu() {
                 files.push_back(f.getFullPathName().toStdString());
             std::sort(files.begin(), files.end());
             processor_.setProgramList(files);
-            help_->message(juce::String(static_cast<int>(files.size())) + " presets in the program list");
+            help_->message(counted(static_cast<int>(files.size()), "preset") + " in the program list");
         });
     });
     menu.addSubMenu("MIDI", midi);
@@ -800,9 +801,22 @@ bool ZederiaEditor::savePresetTo(const juce::String& name, const juce::String& l
     for (const auto& t : juce::StringArray::fromTokens(tags, ",", ""))
         if (t.trim().isNotEmpty())
             m.tags.push_back(t.trim().toLowerCase().toStdString());
-    if (m.author.empty())
-        m.author = ctx_.prefs.author.toStdString();
     const juce::File file = folder.getChildFile(juce::File::createLegalFileName(str(m.name)) + ".zpreset");
+    const juce::File open = ctx_.session.currentPreset();
+    const std::string author = ctx_.prefs.author.trim().toStdString();
+    if (m.author.empty())
+        m.author = author;
+    if (file != open) {
+        // A new preset, not the open one saved again: it is by the Default author and in the pack whose
+        // folder it goes to, and a factory preset's description is not one of the new sound.
+        if (!author.empty())
+            m.author = author;
+        const juce::File packs = presets.getChildFile(LibraryPage::userPresetsName());
+        m.pack = folder.isAChildOf(packs) ? folder.getRelativePathFrom(packs).replaceCharacter('\\', '/').upToFirstOccurrenceOf("/", false, false).toStdString() : std::string();
+        if (const std::string factory = processor_.library().factoryDir(); !factory.empty() && open.isAChildOf(juce::File(str(factory))))
+            m.notes.clear();
+        m.created.clear();
+    }
     if (!ctx_.session.savePresetFile(file, m, error))
         return false;
     if (saved != nullptr)
@@ -853,13 +867,7 @@ void ZederiaEditor::savePresetAs() {
                                         if (chosen == juce::File() || dialogPointer == nullptr)
                                             return;
                                         if (chosen != presets && !chosen.isAChildOf(presets)) {
-                                            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
-                                                                             .withIconType(juce::MessageBoxIconType::InfoIcon)
-                                                                             .withTitle("Choose a folder inside Presets")
-                                                                             .withMessage("The library shows presets saved in " + presets.getFullPathName() +
-                                                                                          ". Choose that folder or one inside it.")
-                                                                             .withButton("OK", 1),
-                                                                         [](int) {});
+                                            LibraryPage::sayOutside(presets);
                                             return;
                                         }
                                         if (auto* where = dialogPointer->getComboBoxComponent("location"))
@@ -885,7 +893,7 @@ void ZederiaEditor::savePresetAs() {
     dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<ZederiaEditor> safe(this);
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, presets, browse](int result) {
+    openDialog(dialog, "name", [safe, dialog = dialog.get(), presets, browse](int result) {
         juce::ignoreUnused(browse); // the folder button lives as long as the dialog
         if (result != 1 || safe == nullptr)
             return;
@@ -922,7 +930,7 @@ void ZederiaEditor::savePresetAs() {
             return;
         }
         save();
-    }), false);
+    });
 }
 
 void ZederiaEditor::browsePreset(int direction) {
@@ -934,6 +942,26 @@ void ZederiaEditor::browsePreset(int direction) {
     stepPreset(direction);
 }
 
+namespace {
+// Where the open preset is in the list: its file, or for a sound whose file is not there (a project from
+// another computer or an earlier version, a preset an agent loaded) the preset of its name, of the same
+// author when several have it; -1 for none.
+int placeOf(const juce::File& file, const zed::PatchMeta& meta, const std::vector<zed::PresetInfo>& presets, const std::vector<int>& order) {
+    int named = -1;
+    bool sameAuthor = false;
+    for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+        const auto& p = presets[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])];
+        if (file != juce::File() && juce::File(str(p.path)) == file)
+            return i;
+        if (p.meta.name == meta.name && (named < 0 || (!sameAuthor && p.meta.author == meta.author))) {
+            named = i;
+            sameAuthor = p.meta.author == meta.author;
+        }
+    }
+    return named;
+}
+} // namespace
+
 void ZederiaEditor::stepPreset(int direction) {
     const auto presets = zed::scanPresets(processor_.library().factoryDir(), ctx_.userFolder().getFullPathName().toStdString());
     if (presets.empty()) {
@@ -944,11 +972,7 @@ void ZederiaEditor::stepPreset(int direction) {
     for (std::size_t i = 0; i < order.size(); ++i)
         order[i] = static_cast<int>(i);
     zed::sortPresets(presets, order, zed::PresetSort::Name, false);
-    int at = -1;
-    const juce::String current = ctx_.session.currentPreset().getFullPathName();
-    for (int i = 0; i < static_cast<int>(order.size()); ++i)
-        if (str(presets[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])].path) == current)
-            at = i;
+    const int at = placeOf(ctx_.session.currentPreset(), processor_.meta(), presets, order);
     const int n = static_cast<int>(order.size());
     const int next = at < 0 ? (direction > 0 ? 0 : n - 1) : ((at + direction) % n + n) % n;
     juce::String error;

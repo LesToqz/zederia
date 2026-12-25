@@ -219,6 +219,23 @@ void ZederiaProcessor::setTableLive(int osc, std::shared_ptr<const zed::Wavetabl
     generation_.fetch_add(1, std::memory_order_relaxed);
 }
 
+void ZederiaProcessor::auditionTable(int osc, std::shared_ptr<const zed::Wavetable> table) {
+    if (osc < 0 || osc >= zed::kNumOscs)
+        return;
+    if (table == nullptr) {
+        const juce::ScopedLock lock(documentLock_);
+        const auto k = static_cast<std::size_t>(osc);
+        table = document_.tableData[k].table;
+        if (table == nullptr) { // its file, or the built-in table (null) when it has none
+            tableBuilder_->cancel(osc);
+            std::string error;
+            engine_.setTable(osc, library_.loadTable(document_.tables[k], error));
+            return;
+        }
+    }
+    tableBuilder_->request(osc, std::move(table));
+}
+
 void ZederiaProcessor::tableFileReplaced(const juce::File& file) {
     {
         const juce::ScopedLock lock(documentLock_);
@@ -321,7 +338,7 @@ void ZederiaProcessor::audition(const std::vector<zed::NoteSpec>& notes, float c
     for (const auto& n : notes) {
         const auto at = [&](double seconds) { return static_cast<int>(std::lround(std::max(0.0, seconds) * sampleRate_)); };
         plan->events.push_back(zed::MidiEvent::noteOn(at(n.start), n.note, static_cast<float>(n.velocity)));
-        plan->events.push_back(zed::MidiEvent::noteOff(at(n.start + n.duration), n.note));
+        plan->events.push_back(zed::MidiEvent::noteOff(std::max(at(n.start + n.duration), at(n.start) + 1), n.note)); // an end at its start would come first
     }
     std::stable_sort(plan->events.begin(), plan->events.end(), [](const zed::MidiEvent& a, const zed::MidiEvent& b) {
         return a.offset < b.offset || (a.offset == b.offset && a.type == zed::MidiEvent::Type::NoteOff && b.type != a.type);

@@ -1,6 +1,7 @@
 #include "LibraryPage.h"
 
 #include "Audit.h"
+#include "Dialogs.h"
 #include "HostKeys.h"
 
 #include "zederia/patch/Modules.h"
@@ -68,6 +69,12 @@ bool inUserPresets(const juce::String& path) {
 // paths with a '/' in them ("C:\ProgramData\Zederia/Factory\..."), so they are compared as files.
 juce::String fileKey(const juce::String& path) {
     return (juce::File::isAbsolutePath(path) ? juce::File(path).getFullPathName() : path).toLowerCase();
+}
+
+// A module's name as a menu item starts with it: "Osc 1", "Effect rack".
+juce::String moduleTitle(const char* id) {
+    const juce::String name = str(zed::moduleName(id));
+    return name.substring(0, 1).toUpperCase() + name.substring(1);
 }
 
 } // namespace
@@ -141,6 +148,15 @@ juce::File LibraryPage::resolveLocation(const juce::File& presets, const juce::S
             folder = folder.getChildFile(part);
     }
     return folder;
+}
+
+void LibraryPage::sayOutside(const juce::File& presets) {
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                     .withIconType(juce::MessageBoxIconType::InfoIcon)
+                                     .withTitle("Choose a folder inside Presets")
+                                     .withMessage("The library shows presets saved in " + presets.getFullPathName() + ". Choose that folder or one inside it.")
+                                     .withButton("OK", 1),
+                                 [](int) {});
 }
 
 // --- The empty results -----------------------------------------------------------------------------------
@@ -252,7 +268,7 @@ LibraryPage::LibraryPage(Context& ctx) : Page(ctx) {
                                  int skipped = 0;
                                  const int added = importPack(fc.getResult(), skipped);
                                  if (ctx_.notify)
-                                     ctx_.notify(juce::String(added) + " presets imported, " + juce::String(skipped) + " duplicates skipped.");
+                                     ctx_.notify(counted(added, "preset") + " imported, " + counted(skipped, "duplicate") + " skipped.");
                              });
     };
     newFolder_.setHelp("New folder", "Makes a folder inside the selected folder (inside User Presets when none is selected), for a pack of your own.");
@@ -278,9 +294,9 @@ LibraryPage::LibraryPage(Context& ctx) : Page(ctx) {
                         ++found;
                     }
         if (ctx_.notify)
-            ctx_.notify(groups.empty() ? juce::String("No duplicates.") : juce::String(static_cast<int>(groups.size())) + " groups of identical sounds; " + juce::String(found) + " presets selected.");
+            ctx_.notify(groups.empty() ? juce::String("No duplicates.") : counted(static_cast<int>(groups.size()), "group") + " of identical sounds; " + counted(found, "preset") + " selected.");
     };
-    modules_.setHelp("Module presets", "Save one module (an oscillator, filter, envelope, LFO, effect, arpeggiator pattern or clip) as a preset, or load one into a module of the same kind.");
+    modules_.setHelp("Module presets", "Save one module (an oscillator, filter, envelope, LFO, the arpeggiator, the effect rack and more) as a preset, or load one into a module of the same kind.");
     modules_.onClick = [this] { showModules(); };
     tagField_.onReturnKey = [this] { addTag(tagField_.getText()); };
     addTag_.onClick = [this] { addTag(tagField_.getText()); };
@@ -651,10 +667,10 @@ void LibraryPage::newFolder() {
     dialog->addButton("Make", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<LibraryPage> safe(this);
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, base](int result) {
+    openDialog(dialog, "name", [safe, window = dialog.get(), base](int result) {
         if (result != 1 || safe == nullptr)
             return;
-        const juce::String typed = dialog->getTextEditorContents("name").trim();
+        const juce::String typed = window->getTextEditorContents("name").trim();
         juce::String error;
         const juce::File folder = typed.isEmpty() ? juce::File() : resolveLocation(base, typed, error);
         if (folder == juce::File() || folder == base) {
@@ -669,7 +685,7 @@ void LibraryPage::newFolder() {
         }
         safe->rescan();
         safe->setFolder(folder.getRelativePathFrom(safe->presetsFolder()).replaceCharacter('\\', '/'));
-    }), false);
+    });
 }
 
 void LibraryPage::paintRowBackground(juce::Graphics& g, int row, int width, int height, bool selected) {
@@ -781,25 +797,47 @@ bool LibraryPage::rewrite(const zed::PresetInfo& info, const std::function<void(
     return file.replaceWithData(text.data(), text.size());
 }
 
+// A bulk edit leaves the factory presets in the selection as they are: this says so.
+void LibraryPage::sayFactoryStays(const juce::String& keep, const juce::String& instead) const {
+    int factory = 0;
+    const auto rows = selectedRows();
+    for (const int r : rows)
+        factory += result(r).factory ? 1 : 0;
+    if (factory == 0 || !ctx_.notify)
+        return;
+    ctx_.notify(factory == static_cast<int>(rows.size()) ? "Factory presets keep their " + keep + "; " + instead + " your own presets or copies."
+                                                         : counted(factory, "factory preset") + (factory == 1 ? " keeps its " : " keep their ") + keep + "; the others are changed.");
+}
+
 int LibraryPage::addTag(const juce::String& tag) {
     const std::string t = tag.trim().toLowerCase().toStdString();
-    if (t.empty())
+    if (t.empty()) {
+        if (ctx_.notify)
+            ctx_.notify("Type a tag in the box first.");
         return 0;
+    }
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) {
             if (std::find(m.tags.begin(), m.tags.end(), t) == m.tags.end())
                 m.tags.push_back(t);
         }) ? 1 : 0;
+    sayFactoryStays("tags", "tag");
     rescan();
     return n;
 }
 
 int LibraryPage::removeTag(const juce::String& tag) {
     const std::string t = tag.trim().toLowerCase().toStdString();
+    if (t.empty()) {
+        if (ctx_.notify)
+            ctx_.notify("Type a tag in the box first.");
+        return 0;
+    }
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) { std::erase(m.tags, t); }) ? 1 : 0;
+    sayFactoryStays("tags", "tag");
     rescan();
     return n;
 }
@@ -808,8 +846,7 @@ int LibraryPage::setRating(int stars) {
     int n = 0;
     for (const int r : selectedRows())
         n += rewrite(result(r), [&](zed::PatchMeta& m) { m.rating = juce::jlimit(0, 5, stars); }) ? 1 : 0;
-    if (n == 0 && !selectedRows().empty() && ctx_.notify)
-        ctx_.notify("Factory presets keep their ratings; rate your own presets or copies.");
+    sayFactoryStays("ratings", "rate");
     rescan();
     return n;
 }
@@ -837,6 +874,10 @@ int LibraryPage::setFavourite(bool favourite) {
 }
 
 int LibraryPage::moveTo(const juce::File& folder) {
+    if (folder != presetsFolder() && !folder.isAChildOf(presetsFolder())) { // the library would lose sight of them
+        sayOutside(presetsFolder());
+        return 0;
+    }
     int n = 0;
     juce::StringArray renamed;
     std::set<juce::String> selected = selectedFiles(); // the presets that move stay so in the folder
@@ -857,6 +898,7 @@ int LibraryPage::moveTo(const juce::File& folder) {
         if (!file.moveFileTo(target))
             continue;
         ++n;
+        ctx_.session.presetMoved(file, target);
         selected.erase(fileKey(str(p.path)));
         selected.insert(fileKey(target.getFullPathName()));
         if (number.isNotEmpty()) {
@@ -865,6 +907,7 @@ int LibraryPage::moveTo(const juce::File& folder) {
             renamed.add(str(p.meta.name) + number);
         }
     }
+    sayFactoryStays("folders", "move");
     if (!renamed.isEmpty() && ctx_.notify)
         ctx_.notify(renamed.size() == 1 ? folder.getFileName() + " had a preset of that name already, so the one you moved is now \"" + renamed[0] + "\"."
                                         : folder.getFileName() + " had presets of the same names already, so " + juce::String(renamed.size()) +
@@ -962,7 +1005,7 @@ void LibraryPage::filesDropped(const juce::StringArray& files, int, int) {
         skippedTotal += skipped;
     }
     if (ctx_.notify)
-        ctx_.notify(juce::String(total) + " presets imported, " + juce::String(skippedTotal) + " duplicates skipped.");
+        ctx_.notify(counted(total, "preset") + " imported, " + counted(skippedTotal, "duplicate") + " skipped.");
 }
 
 void LibraryPage::refreshDetail() {
@@ -973,8 +1016,8 @@ void LibraryPage::refreshDetail() {
     for (auto& s : stars_)
         s.setVisible(!rows.empty());
     if (rows.empty()) {
-        detailTitle_.setText(juce::String(resultCount()) + " of " + juce::String(static_cast<int>(presets_.size())) + " presets");
-        detailText_.setText(!problems_.empty() ? juce::String(static_cast<int>(problems_.size())) + " files could not be read."
+        detailTitle_.setText(juce::String(resultCount()) + " of " + counted(static_cast<int>(presets_.size()), "preset"));
+        detailText_.setText(!problems_.empty() ? counted(static_cast<int>(problems_.size()), "file") + " could not be read."
                             : resultCount() == 0 ? juce::String()
                                                  : juce::String("Click a preset to load it; Ctrl or Shift selects several to edit together."));
         favourite_.setToggled(false);
@@ -992,7 +1035,9 @@ void LibraryPage::refreshDetail() {
                             (tags.isEmpty() ? juce::String() : ".  Tags: " + tags.joinIntoString(", ")));
     } else {
         detailTitle_.setText(juce::String(static_cast<int>(rows.size())) + " presets selected");
-        detailText_.setText("Tags, ratings, favourite, moving and export apply to all of them.");
+        const bool factory = std::any_of(rows.begin(), rows.end(), [this](int r) { return result(r).factory; });
+        detailText_.setText(factory ? "Tags, ratings and moving change yours only; favourite and export take all of them."
+                                    : "Tags, ratings, favourite, moving and export apply to all of them.");
     }
     favourite_.setToggled(p.meta.favourite);
     for (int i = 0; i < 5; ++i)
@@ -1006,11 +1051,11 @@ void LibraryPage::showModules() {
     static const char* const modules[] = {"osc1", "osc2", "osc3", "sub", "texture", "filter1", "filter2", "env1", "env2", "env3", "env4", "lfo1", "lfo2", "lfo3",
                                           "lfo4", "lfo5", "lfo6", "lfo7", "lfo8", "flux1", "flux2", "voice", "arp", "chord", "fx"};
     for (const char* m : modules) {
-        const juce::String id(m);
-        save.addItem(id, [this, id, folder] {
+        const juce::String id(m), name = moduleTitle(m);
+        save.addItem(name, [this, id, name, folder] {
             const std::string text = zed::copyModule(ctx_.processor.snapshot(), id.toStdString());
             const juce::String cls = str(zed::moduleClass(id.toStdString()));
-            auto chooser = std::make_shared<juce::FileChooser>("Save module preset", folder.getChildFile(str(zed::moduleClassName(cls.toStdString()))).getChildFile(id + ".zmodule"), "*.zmodule");
+            auto chooser = std::make_shared<juce::FileChooser>("Save module preset", folder.getChildFile(str(zed::moduleClassName(cls.toStdString()))).getChildFile(name + ".zmodule"), "*.zmodule");
             chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [chooser, text](const juce::FileChooser& fc) {
                 if (fc.getResult() != juce::File()) {
                     fc.getResult().getParentDirectory().createDirectory();
@@ -1026,9 +1071,9 @@ void LibraryPage::showModules() {
         juce::PopupMenu into;
         for (const char* m : modules)
             if (zed::moduleClass(m) == cls)
-                into.addItem(juce::String("Into ") + m, [this, text, m, file] {
+                into.addItem("Into " + moduleTitle(m), [this, text, m, file] {
                     std::vector<zed::Issue> issues;
-                    ctx_.session.edit("Load " + file.getFileNameWithoutExtension() + " into " + m, [&](zed::Patch& p) { return zed::pasteModule(text, p, m, issues); });
+                    ctx_.session.edit("Load " + file.getFileNameWithoutExtension() + " into " + str(zed::moduleName(m)), [&](zed::Patch& p) { return zed::pasteModule(text, p, m, issues); });
                     if (!issues.empty() && ctx_.notify)
                         ctx_.notify(str(issues.front().message));
                 });

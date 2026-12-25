@@ -226,6 +226,41 @@ TEST_CASE("render: Standard MIDI Files are read with their tempo map", "[render]
     CHECK(renderOffline(Patch(), events, {}).hash() == renderOffline(Patch(), sequenceFromNotes(same, 48000.0), {}).hash());
 }
 
+TEST_CASE("render: a note of a MIDI file that ends on the tick it starts on ends", "[render][midi]") {
+    // Its end went before its start, so it sounded until the end of the render.
+    std::vector<SeqEvent> events;
+    std::string error;
+    Smf tap;
+    tap.header(0, 1, 96);
+    tap.track({0x00, 0x90, 60, 127, 0x00, 0x80, 60, 0, 0x60, 0x90, 67, 127, 0x60, 0x80, 67, 0, 0x00, 0xFF, 0x2F, 0x00});
+    REQUIRE(sequenceFromMidiFile(tap.bytes, 48000.0, events, error));
+    REQUIRE(events.size() == 4);
+    CHECK(events[0].event.type == MidiEvent::Type::NoteOn);
+    CHECK(events[1].event.type == MidiEvent::Type::NoteOff);
+    CHECK(events[1].event.number == 60);
+    CHECK(events[1].sample == events[0].sample + 1);
+    CHECK(events[3].sample == 48000); // the other note is as long as it was
+
+    // A key struck again on the tick it is let go, in either order of the two: the first note ends there, the
+    // second goes on to its own end.
+    for (const bool startFirst : {false, true}) {
+        INFO("the start first: " << startFirst);
+        Smf twice;
+        twice.header(0, 1, 96);
+        if (startFirst)
+            twice.track({0x00, 0x90, 60, 127, 0x60, 0x90, 60, 127, 0x00, 0x80, 60, 0, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00});
+        else
+            twice.track({0x00, 0x90, 60, 127, 0x60, 0x80, 60, 0, 0x00, 0x90, 60, 127, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00});
+        REQUIRE(sequenceFromMidiFile(twice.bytes, 48000.0, events, error));
+        REQUIRE(events.size() == 4);
+        CHECK(events[1].event.type == MidiEvent::Type::NoteOff);
+        CHECK(events[1].sample == 24000);
+        CHECK(events[2].event.type == MidiEvent::Type::NoteOn);
+        CHECK(events[2].sample == 24000);
+        CHECK(events[3].sample == 48000);
+    }
+}
+
 TEST_CASE("render: damaged MIDI files are refused, never a crash", "[render][midi][fuzz]") {
     std::vector<SeqEvent> events;
     std::string error;

@@ -11,9 +11,19 @@
 
 #include <cstddef>
 #include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace zed {
+
+// The preset a sound comes from: its file (empty: none that is known) and its sound as it was loaded or
+// saved, which tells whether the sound was changed since.
+struct LoadedPreset {
+    std::string file;
+    std::optional<Patch> sound; // none: changed since, in a project that was saved so
+};
 
 class History {
 public:
@@ -30,6 +40,14 @@ public:
     // Replaces the current step (its label and state) instead of adding one: repeated small changes
     // (wheel turns, arrow keys) become one step. Without a step to amend it pushes.
     bool amend(std::string label, const Patch& state, std::string origin = {});
+
+    // The preset the current state comes from. Every step keeps its own, so undo, redo and a jump go back
+    // to it with the state; a new step goes on with the preset of the one before it. Steps of the same
+    // preset share it: a change to it (its file was saved again or moved) is there for all of them.
+    const std::shared_ptr<LoadedPreset>& preset() const { return steps_[static_cast<std::size_t>(cursor_)].preset; }
+    void setPreset(std::shared_ptr<LoadedPreset> preset) { steps_[static_cast<std::size_t>(cursor_)].preset = std::move(preset); }
+    // Calls `change` for the preset of every step (once for each step that shares it).
+    void eachPreset(const std::function<void(LoadedPreset&)>& change);
 
     bool canUndo() const { return cursor_ > 0; }
     bool canRedo() const { return cursor_ + 1 < static_cast<int>(steps_.size()); }
@@ -60,6 +78,7 @@ private:
         std::string label, origin;
         Patch state;
         std::size_t bytes = 0;
+        std::shared_ptr<LoadedPreset> preset; // not counted in `bytes`: its tables are those of the step that loaded it
     };
     void trim();
 

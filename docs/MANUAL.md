@@ -100,7 +100,8 @@ Things that work everywhere:
 4. On the SYNTH page, change the table position of an oscillator, the filter cutoff, the amp
    envelope in the dock (Env 1).
 5. Save with Save (Ctrl+S): give a name, a folder inside `Documents\Zederia\Presets`, a type and
-   tags. To start from nothing, choose **Init** in the menu: a new instance starts from the
+   tags. A new preset is by the **Default author** of the preferences, whatever preset it started
+   from, and in the pack whose folder in User Presets it goes to. To start from nothing, choose **Init** in the menu: a new instance starts from the
    factory's Default preset.
 
 ## 4. The SYNTH page
@@ -202,8 +203,9 @@ The wavetable workshop for the oscillator chosen at the top (Osc 1, 2 or 3). A t
 - **Harmonics**: the level (top) and phase (bottom) of each harmonic of the frame; drag across
   the bars to draw them, and right-click for operations.
 - **Import** makes a table from audio (single cycles, recordings, spectral snapshots) or an
-  image, with a preview before it is kept. **Export** writes the table, the selection or each
-  frame as a single-cycle file. **Process** (normalize, fades, filters, splits and more),
+  image, with a preview before it is kept; **Audition** plays the result, and nothing changes until
+  you keep it. **Export** writes the table, the selection or each frame as a single-cycle file (it
+  asks before it replaces files of those names). **Process** (normalize, fades, filters, splits and more),
   **Morph**, **Sort** (by brightness, partials or fundamental) and **Resynth** (bake a warp or the
   whole sound into a table, or an LFO shape into a frame) work on the selected frames or all.
 - **Save table** keeps it in `Documents\Zederia\Wavetables`, where the oscillator then finds it by
@@ -383,12 +385,15 @@ Presets from the factory (`Factory`) and your own (`Yours`).
 - **Search** takes words and `field:value` filters such as `type:bass tag:warm genre:house
   author:me rating:3 fav`.
 - **With presets selected**: ratings, tags, favourites, moving, pack export and Blend (a new
-  sound between two presets). Moving never replaces a preset: when the folder has one of the same
-  name, the one that moves gets a number after its name.
+  sound between two presets). Factory presets keep their ratings, tags and folders: those edits change
+  only yours. A preset moves to any folder inside the Presets folder, where the library shows it, and
+  never replaces another: when the folder has one of the same name, the one that moves gets a number
+  after its name.
 - **Import pack** reads a `.zpack` file or a folder of presets into `User Presets/<pack name>`;
   sounds already in the library are skipped. **Find duplicates** selects presets that sound the
   same. **Module presets** save or load a single module (an oscillator, a filter, an envelope, an
-  LFO, an effect, an arpeggiator pattern or a clip).
+  LFO, the arpeggiator, the effect rack and more). A single effect has presets of its own in its menu
+  on the FX page.
 
 ## 10. The AGENT page
 
@@ -428,7 +433,7 @@ The preferences: Text size (90 to 150 %), Knob drag (vertical or around),
 Mouse wheel (scroll the page, change values, or fine changes), Double-click (reset or type),
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
-preset, Offline quality, the default author for saved presets, Content folder, Agent link, and
+preset, Offline quality, Default author (your name, for new presets), Content folder, Agent link, and
 Updates. The last line says which version of Zederia is running.
 
 ### Updates
@@ -1076,7 +1081,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Show in Explorer | Opens the selected folder (or the Presets folder) in Explorer. |
 | Rescan | Read the preset folders again. |
 | Find duplicates | Select presets whose sounds are identical. |
-| Module presets | Save one module (an oscillator, filter, envelope, LFO, effect, arpeggiator pattern or clip) as a preset, or load one into a module of the same kind. |
+| Module presets | Save one module (an oscillator, filter, envelope, LFO, the arpeggiator, the effect rack and more) as a preset, or load one into a module of the same kind. |
 | PRESETS, USER PRESETS, SHOW, TYPE, CHARACTER, GENRE | Expand this section. |
 
 ### The AGENT page

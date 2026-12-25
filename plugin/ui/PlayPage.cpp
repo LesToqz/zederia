@@ -3494,7 +3494,7 @@ bool PlayPage::pasteClip(juce::String& message) {
         problem = ctx_.processor.importClip(slot, midi);
         return problem.empty();
     });
-    message = ok ? "Pasted " + juce::String(static_cast<int>(clip().notes.size())) + " notes as clip " + number + "." : str(problem);
+    message = ok ? "Pasted " + counted(static_cast<int>(clip().notes.size()), "note") + " as clip " + number + "." : str(problem);
     if (ok)
         roll_->selected.clear();
     roll_->repaint();
@@ -3736,7 +3736,7 @@ bool PlayPage::dropCopy(void* pianoRoll, const juce::String& where) {
     const auto midi = zed::midi::withEmptyTrack(copy.midi);
     if (dropping_ || copy.midi.empty() || !file.getParentDirectory().createDirectory().wasOk() || !file.replaceWithData(midi.data(), midi.size()))
         return false;
-    const juce::String clip = "clip " + juce::String(copy.slot + 1), notes = " (" + juce::String(copy.notes) + " notes)";
+    const juce::String clip = "clip " + juce::String(copy.slot + 1), notes = " (" + counted(copy.notes, "note") + ")";
     const juce::Component::SafePointer<PlayPage> safe(this); // FL's import window may keep the call for as long as it is open
     dropping_ = true;
     const bool taken = pianoroll::addNotes(pianoRoll, file, [safe, clip, notes, where](pianoroll::Taken how) {

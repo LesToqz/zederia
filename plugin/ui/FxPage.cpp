@@ -79,6 +79,9 @@ private:
     float value_ = 0.0f;
 };
 
+// What a slot offers, from its row in the chain (`edit`: with Edit first) and its strip's menu button.
+void showSlotMenu(Context& ctx, FxPage& page, int lane, int slot, juce::Component* target, bool edit);
+
 } // namespace
 
 // --- A slot in a lane ----------------------------------------------------------------------------------
@@ -165,37 +168,7 @@ public:
         actions.addAction(juce::AccessibilityActionType::showMenu, [this] { showMenu(); });
         return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::listItem, std::move(actions));
     }
-    void showMenu() {
-        juce::PopupMenu menu;
-        const int lane = lane_, slot = slot_;
-        FxPage* page = &page_;
-        menu.addItem("Edit", [page, lane, slot] { page->select(lane, slot); });
-        if (slot > 0)
-            menu.addItem("Move up", [page, lane, slot] { page->moveEffect(lane, slot, lane, slot - 1); });
-        if (slot + 1 < page->slotCount(lane))
-            menu.addItem("Move down", [page, lane, slot] { page->moveEffect(lane, slot, lane, slot + 1); });
-        juce::PopupMenu to;
-        for (int l = 0; l < 3; ++l)
-            if (l != lane)
-                to.addItem(kLaneNames[l], page->slotCount(l) < zed::kNumFxSlots, false, [page, lane, slot, l] { page->moveEffect(lane, slot, l, page->slotCount(l)); });
-        menu.addSubMenu("Move to", to);
-        juce::PopupMenu replace;
-        addEffectsMenu(replace, [page, lane, slot](int t) {
-            page->removeEffect(lane, slot);
-            page->insertEffect(lane, slot, t);
-        });
-        menu.addSubMenu("Replace with", replace);
-        menu.addSeparator();
-        Context* ctx = &ctx_;
-        const juce::String id = slotId(lane, slot);
-        menu.addItem("Copy effect", [ctx, id] { ctx->session.copyModule(id); });
-        menu.addItem("Paste effect here", ctx->session.clipboardClass() == "fx_slot", false, [ctx, id] {
-            juce::String error;
-            if (!ctx->session.pasteModule(id, error) && ctx->notify) ctx->notify(error);
-        });
-        menu.addItem("Remove", [page, lane, slot] { page->removeEffect(lane, slot); });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
-    }
+    void showMenu() { showSlotMenu(ctx_, page_, lane_, slot_, this, true); }
     int lane() const { return lane_; }
     int slot() const { return slot_; }
 
@@ -274,10 +247,12 @@ int paramIndexOf(const zed::EffectType& type, const std::string& id) {
     return -1;
 }
 
-void showSlotMenu(Context& ctx, FxPage& page, int lane, int slot, juce::Component* target) {
+void showSlotMenu(Context& ctx, FxPage& page, int lane, int slot, juce::Component* target, bool edit) {
     juce::PopupMenu menu;
     FxPage* p = &page;
     Context* c = &ctx;
+    if (edit)
+        menu.addItem("Edit", [p, lane, slot] { p->select(lane, slot); });
     if (slot > 0)
         menu.addItem("Move up", [p, lane, slot] { p->moveEffect(lane, slot, lane, slot - 1); });
     if (slot + 1 < page.slotCount(lane))
@@ -288,10 +263,7 @@ void showSlotMenu(Context& ctx, FxPage& page, int lane, int slot, juce::Componen
             to.addItem(kLaneNames[l], page.slotCount(l) < zed::kNumFxSlots, false, [p, lane, slot, l] { p->moveEffect(lane, slot, l, p->slotCount(l)); });
     menu.addSubMenu("Move to", to);
     juce::PopupMenu replace;
-    addEffectsMenu(replace, [p, lane, slot](int t) {
-        p->removeEffect(lane, slot);
-        p->insertEffect(lane, slot, t);
-    });
+    addEffectsMenu(replace, [p, lane, slot](int t) { p->replaceEffect(lane, slot, t); });
     menu.addSubMenu("Replace with", replace);
     menu.addSeparator();
     // The file dialogs outlive the menu and may outlive the editor: their callbacks check the page.
@@ -361,7 +333,7 @@ public:
         menu_->setTooltip("Presets, copy, paste, move");
         remove_->setTooltip("Remove");
         menu_->ghost = remove_->ghost = true;
-        menu_->onClick = [this] { showSlotMenu(ctx_, page_, lane_, slot_, menu_); };
+        menu_->onClick = [this] { showSlotMenu(ctx_, page_, lane_, slot_, menu_, false); };
         remove_->onClick = [this] { page_.removeEffect(lane_, slot_); };
         if (type_ < 0)
             return;
@@ -584,7 +556,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if (e.mods.isPopupMenu()) {
-            showSlotMenu(ctx_, page_, lane_, slot_, this);
+            showSlotMenu(ctx_, page_, lane_, slot_, this, false);
             return;
         }
         page_.select(lane_, slot_);
@@ -1019,7 +991,10 @@ FxPage::FxPage(Context& ctx) : Page(ctx) {
     addAndMakeVisible(*detail_);
     rackCard_ = std::make_unique<RackCard>(ctx);
     addAndMakeVisible(*rackCard_);
-    auto ticker = std::make_unique<DetailTicker>([this] { return detail_->tickDetail(); });
+    auto ticker = std::make_unique<DetailTicker>([this] {
+        static_cast<RackCard*>(rackCard_.get())->refresh(); // the lock is in the menu and the project too
+        return detail_->tickDetail();
+    });
     ticker->setBounds(0, 0, 1, 1);
     addAndMakeVisible(*ticker);
     ticker_ = std::move(ticker);
@@ -1083,6 +1058,19 @@ bool FxPage::removeEffect(int lane, int slot) {
     return ok;
 }
 
+bool FxPage::replaceEffect(int lane, int slot, int type) {
+    const juce::String before = effectName(slotType(lane, slot));
+    const auto id = str(reg().effectTypes()[static_cast<std::size_t>(type)].id).toStdString();
+    const bool ok = ctx_.session.perform("Replace " + before + " with " + effectName(type) + " in " + kLaneNames[lane], [&] {
+        return ctx_.processor.removeEffect(lane, slot) && ctx_.processor.insertEffect(lane, slot, id);
+    });
+    if (ok) {
+        lane_ = lane;
+        slot_ = slot;
+    }
+    return ok;
+}
+
 bool FxPage::moveEffect(int fromLane, int fromSlot, int toLane, int toPosition) {
     const juce::String name = effectName(slotType(fromLane, fromSlot));
     toPosition = juce::jlimit(0, slotCount(toLane) - (fromLane == toLane ? 1 : 0), toPosition);
@@ -1113,7 +1101,6 @@ void FxPage::structureChanged() {
     detail_->markStale();
     lanes_.front()->setLane(lane_);
     detail_->show(lane_, juce::jlimit(0, juce::jmax(0, slotCount(lane_) - 1), slot_));
-    static_cast<RackCard*>(rackCard_.get())->refresh();
 }
 
 void FxPage::applySimpleView() {

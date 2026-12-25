@@ -26,6 +26,8 @@
 #include "zederia/patch/PatchIO.h"
 #include "zederia/table/Formula.h"
 
+#include "FakeFlStudio.h" // last: it brings Windows' own names
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -969,6 +971,304 @@ TEST_CASE("editor: the library's selection stays with its presets when the list 
     CHECK(selected() == Names{"pluck (2)"});
     // None of it loads a preset.
     CHECK(rig.processor.session().currentPreset() == juce::File());
+}
+
+TEST_CASE("editor: undo, A/B, moving and the host's project keep track of the open preset", "[editor][library][presets]") {
+    // After them the sound was right, but the dot said that it was changed and the arrows went on from
+    // another preset. By name: Test Bass, Test Glass ..., Test Lead, Test Pad, Test Pluck.
+    Rig rig(nullptr, true);
+    auto& session = rig.processor.session();
+    const juce::File tests = rig.userFolder.getChildFile("Presets").getChildFile("Tests");
+    const auto open = [](Rig& r) { return r.processor.session().currentPreset().getFileNameWithoutExtension(); };
+    const auto load = [&](const char* name) {
+        juce::String error;
+        REQUIRE(session.loadPresetFile(tests.getChildFile(juce::String(name) + ".zpreset"), error));
+    };
+    const auto quieter = [](Rig& r) { r.processor.session().setValue(idx("osc1.level"), -17.0); };
+    // The names in the arrows' order.
+    std::vector<juce::String> order;
+    rig.editor->browsePreset(1);
+    for (int i = 0; i < 6; ++i) {
+        order.push_back(open(rig));
+        rig.editor->browsePreset(1);
+    }
+    REQUIRE(order.size() == 6);
+    REQUIRE(open(rig) == order[0]);
+    const auto after = [&](const juce::String& name) { return order[static_cast<std::size_t>((std::find(order.begin(), order.end(), name) - order.begin() + 1) % 6)]; };
+
+    // Undo a load: the preset before it is open again, as it was.
+    load("lead");
+    load("pad");
+    REQUIRE(session.undo());
+    CHECK(session.presetName() == "Test Lead");
+    CHECK(open(rig) == "lead");
+    CHECK_FALSE(session.modified());
+    REQUIRE(session.redo());
+    CHECK(open(rig) == "pad");
+    CHECK_FALSE(session.modified());
+    quieter(rig);
+    CHECK(session.modified());
+    REQUIRE(session.undo());
+    CHECK_FALSE(session.modified());
+    REQUIRE(session.jumpTo(session.history().current() - 1)); // History, back to the lead
+    CHECK(open(rig) == "lead");
+    CHECK_FALSE(session.modified());
+    rig.editor->browsePreset(1);
+    CHECK(open(rig) == after("lead"));
+
+    // Each side of A/B has its own.
+    load("bass");
+    session.switchAB();
+    CHECK_FALSE(session.modified()); // B starts as A is
+    load("pad");
+    session.switchAB();
+    CHECK(session.presetName() == "Test Bass");
+    CHECK(open(rig) == "bass");
+    CHECK_FALSE(session.modified());
+    session.switchAB();
+    CHECK(open(rig) == "pad");
+    session.switchAB();
+    rig.editor->browsePreset(1);
+    CHECK(open(rig) == after("bass"));
+
+    // A project: the open preset and the other side's come back with it, changed or not.
+    load("bass");
+    session.switchAB();
+    load("lead");
+    session.switchAB();
+    quieter(rig);
+    juce::MemoryBlock project;
+    rig.processor.getStateInformation(project);
+    CHECK(rig.processor.session().presetStateJson().find("user:Tests/bass.zpreset") != std::string::npos);
+    CHECK(rig.processor.session().presetStateJson().find(rig.userFolder.getFileName().toStdString()) == std::string::npos); // no path of this computer
+    const auto reopened = [&](const juce::MemoryBlock& state) {
+        auto other = std::make_unique<Rig>(nullptr, true);
+        other->processor.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        return other;
+    };
+    {
+        const auto other = reopened(project);
+        CHECK(open(*other) == "bass");
+        CHECK(other->processor.session().modified());
+        other->processor.session().switchAB();
+        CHECK(open(*other) == "lead");
+        CHECK_FALSE(other->processor.session().modified());
+        other->processor.session().switchAB();
+        CHECK(other->processor.session().modified());
+        other->editor->browsePreset(1);
+        CHECK(open(*other) == after("bass"));
+        CHECK_FALSE(other->processor.session().modified());
+    }
+    session.undo();
+    rig.processor.getStateInformation(project);
+    {
+        const auto other = reopened(project);
+        CHECK(open(*other) == "bass");
+        CHECK_FALSE(other->processor.session().modified());
+        quieter(*other);
+        CHECK(other->processor.session().modified());
+        other->processor.session().undo();
+        CHECK_FALSE(other->processor.session().modified());
+        // A project of an earlier version, or a preset that is not in this library's place: found by its name.
+        other->processor.session().setPresetStateJson(R"({"file":"","changed":false})");
+        CHECK(other->processor.session().currentPreset() == juce::File());
+        other->editor->browsePreset(1);
+        CHECK(open(*other) == after("bass"));
+        // Whatever a project says, the preset is one of the library's, and nonsense changes nothing.
+        for (const char* place : {"user:../../secret.zpreset", "user:C:/Windows/x.zpreset", "user://server/share/x.zpreset", "\\\\server\\share\\x.zpreset", "factory:", "bass"}) {
+            INFO(place);
+            other->processor.session().setPresetStateJson(nlohmann::json{{"file", place}, {"changed", false}}.dump());
+            CHECK(other->processor.session().currentPreset() == juce::File());
+        }
+        const auto before = open(*other);
+        for (const char* text : {"", "[]", "nonsense", R"({"file":3})", R"({"file":"","changed":"yes"})"})
+            other->processor.session().setPresetStateJson(text);
+        CHECK(open(*other) == before);
+    }
+
+    // Saved over: steps before it are compared with the file as it is now.
+    load("pluck");
+    quieter(rig);
+    juce::String error;
+    REQUIRE(session.savePresetFile(tests.getChildFile("pluck.zpreset"), rig.processor.meta(), error));
+    CHECK_FALSE(session.modified());
+    REQUIRE(session.undo());
+    CHECK(open(rig) == "pluck");
+    CHECK(session.modified());
+    REQUIRE(session.redo());
+    CHECK_FALSE(session.modified());
+    // Saved under another name: the steps before it are the first one's still.
+    quieter(rig);
+    session.setValue(idx("osc1.level"), -11.0);
+    REQUIRE(session.savePresetFile(tests.getChildFile("mine.zpreset"), rig.processor.meta(), error));
+    CHECK(open(rig) == "mine");
+    REQUIRE(session.undo());
+    CHECK(open(rig) == "pluck");
+
+    // Moved to another folder while it is open.
+    load("bass");
+    rig.editor->showPage(ZederiaEditor::Library);
+    auto& lib = dynamic_cast<zui::LibraryPage&>(rig.editor->page(ZederiaEditor::Library));
+    lib.rescan();
+    for (int r = 0; r < lib.resultCount(); ++r)
+        if (juce::File(str(lib.result(r).path)) == tests.getChildFile("bass.zpreset"))
+            lib.selectRow(r);
+    const juce::File pack = rig.userFolder.getChildFile("Presets").getChildFile("User Presets").getChildFile("My Pack");
+    CHECK(lib.moveTo(pack) == 1);
+    CHECK(session.currentPreset() == pack.getChildFile("bass.zpreset"));
+    CHECK_FALSE(session.modified());
+}
+
+TEST_CASE("editor: a new preset is by the Default author, in the pack it is saved in", "[editor][library][presets]") {
+    // A preset made from a factory one kept its author, its pack and its description, so the Default
+    // author was never used: Init has an author too.
+    const juce::File factory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_factory_" + juce::Uuid().toString());
+    const juce::File sound = factory.getChildFile("Presets").getChildFile("Pad").getChildFile("Factory Pad.zpreset");
+    {
+        Patch p = zed::loadPatch(readPatch("pad.zpreset")).patch;
+        p.meta.name = "Factory Pad";
+        p.meta.author = "zederia";
+        p.meta.pack = "Pad";
+        p.meta.notes = "A slow pad.";
+        p.meta.created = "2026-01-01T00:00:00Z";
+        sound.getParentDirectory().createDirectory();
+        REQUIRE(sound.replaceWithText(str(zed::savePatch(p))));
+    }
+    Rig rig(nullptr, true);
+    rig.processor.setContentFolders(factory.getFullPathName().toStdString(), rig.userFolder.getFullPathName().toStdString());
+    const juce::ScopedValueSetter<juce::String> author(Prefs::get().author, "Bug Tester");
+    auto& session = rig.processor.session();
+    juce::String error;
+    juce::File saved;
+    const auto metaOf = [](const juce::File& file) { return zed::loadPatch(file.loadFileAsString().toStdString()).patch.meta; };
+    REQUIRE(session.loadPresetFile(sound, error));
+    session.setValue(idx("osc1.level"), -17.0);
+    REQUIRE(rig.editor->savePresetTo("My Pad", "User Presets/My Pack/Slow", "pad", "warm", error, &saved));
+    CHECK(metaOf(saved).author == "Bug Tester");
+    CHECK(metaOf(saved).pack == "My Pack");
+    CHECK(metaOf(saved).notes.empty());
+    CHECK(metaOf(saved).created != "2026-01-01T00:00:00Z");
+    CHECK(rig.processor.meta().author == "Bug Tester");
+    REQUIRE(rig.editor->savePresetTo("My Pad", "User Presets", "pad", "", error, &saved));
+    CHECK(metaOf(saved).pack.empty());
+
+    // Somebody else's preset of yours saved again stays theirs; under another name it is yours.
+    const juce::File theirs = rig.userFolder.getChildFile("Presets").getChildFile("Tests").getChildFile("lead.zpreset");
+    {
+        Patch p = zed::loadPatch(theirs.loadFileAsString().toStdString()).patch;
+        p.meta.name = "lead";
+        p.meta.author = "Somebody";
+        p.meta.pack = "Theirs";
+        p.meta.notes = "Play it high.";
+        REQUIRE(theirs.replaceWithText(str(zed::savePatch(p))));
+    }
+    REQUIRE(session.loadPresetFile(theirs, error));
+    session.setValue(idx("osc1.level"), -17.0);
+    REQUIRE(rig.editor->savePresetTo("lead", "Tests", "lead", "", error, &saved));
+    REQUIRE(saved == theirs);
+    CHECK(metaOf(saved).author == "Somebody");
+    CHECK(metaOf(saved).pack == "Theirs");
+    CHECK(metaOf(saved).notes == "Play it high.");
+    REQUIRE(rig.editor->savePresetTo("lead 2", "Tests", "lead", "", error, &saved));
+    CHECK(metaOf(saved).author == "Bug Tester");
+    // Without a Default author a new preset keeps the author it has.
+    Prefs::get().author = {};
+    REQUIRE(session.loadPresetFile(sound, error));
+    REQUIRE(rig.editor->savePresetTo("My Pad 2", "User Presets", "pad", "", error, &saved));
+    CHECK(metaOf(saved).author == "zederia");
+    factory.deleteRecursively();
+}
+
+TEST_CASE("editor: the library says what an edit leaves as it is, and keeps presets inside it", "[editor][library]") {
+    const juce::File factory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_factory_" + juce::Uuid().toString());
+    factory.getChildFile("Presets").getChildFile("Pluck").createDirectory();
+    REQUIRE(factory.getChildFile("Presets").getChildFile("Pluck").getChildFile("Free.zpreset").replaceWithText(str(readPatch("glass_pluck.zpreset"))));
+    Rig rig(nullptr, true);
+    const juce::File presets = rig.userFolder.getChildFile("Presets"), tests = presets.getChildFile("Tests");
+    REQUIRE(tests.getChildFile("glass_pluck.zpreset").deleteFile());
+    rig.processor.setContentFolders(factory.getFullPathName().toStdString(), rig.userFolder.getFullPathName().toStdString());
+    rig.editor->showPage(ZederiaEditor::Library);
+    auto& lib = dynamic_cast<zui::LibraryPage&>(rig.editor->page(ZederiaEditor::Library));
+    juce::String told;
+    rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+    lib.rescan();
+    const auto select = [&](const juce::StringArray& names) {
+        lib.table().deselectAllRows();
+        for (int r = 0; r < lib.resultCount(); ++r)
+            if (names.contains(juce::File(str(lib.result(r).path)).getFileNameWithoutExtension()))
+                lib.selectRow(r, true);
+        REQUIRE(static_cast<int>(lib.selectedRows().size()) == names.size());
+        told.clear();
+    };
+    // Every edit of a factory preset's file says why nothing happens, as rating it did.
+    select({"Free"});
+    CHECK(lib.addTag("warm") == 0);
+    CHECK(told == "Factory presets keep their tags; tag your own presets or copies.");
+    select({"Free"});
+    CHECK(lib.removeTag("warm") == 0);
+    CHECK(told == "Factory presets keep their tags; tag your own presets or copies.");
+    select({"Free"});
+    CHECK(lib.setRating(3) == 0);
+    CHECK(told == "Factory presets keep their ratings; rate your own presets or copies.");
+    select({"Free"});
+    CHECK(lib.moveTo(presets.getChildFile("User Presets")) == 0);
+    CHECK(told == "Factory presets keep their folders; move your own presets or copies.");
+    // Some of each: yours change.
+    select({"Free", "bass", "pad"});
+    CHECK(lib.addTag("warm") == 2);
+    CHECK(told == "1 factory preset keeps its tags; the others are changed.");
+    select({"bass", "pad"});
+    CHECK(lib.addTag("late") == 2);
+    CHECK(told.isEmpty());
+    CHECK(lib.addTag("  ") == 0);
+    CHECK(told == "Type a tag in the box first.");
+
+    // A folder outside Presets is refused, as the Save window does: the library would no longer show them.
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    const juce::File outside = rig.userFolder.getChildFile("Elsewhere");
+    outside.createDirectory();
+    for (const juce::File& folder : {outside, rig.userFolder, rig.userFolder.getChildFile("Presets 2")}) {
+        INFO(folder.getFullPathName());
+        select({"bass"});
+        CHECK(lib.moveTo(folder) == 0);
+        CHECK(tests.getChildFile("bass.zpreset").existsAsFile());
+        ztest::pumpMessages(); // the message opens a moment later
+        REQUIRE(window() != nullptr);
+        CHECK(window()->getName() == "Choose a folder inside Presets");
+        window()->exitModalState(0);
+        ztest::pumpMessages();
+        CHECK(window() == nullptr);
+    }
+    select({"bass"});
+    CHECK(lib.moveTo(presets) == 1); // the Presets folder itself is the library's
+    CHECK(presets.getChildFile("bass.zpreset").existsAsFile());
+
+    // One is one.
+    REQUIRE(tests.getChildFile("pad.zpreset").copyFileTo(tests.getChildFile("pad again.zpreset")));
+    lib.rescan();
+    zui::Button* find = nullptr;
+    for (auto* b : all<zui::Button>(lib))
+        if (b->text() == "Find duplicates")
+            find = b;
+    REQUIRE(find != nullptr);
+    find->onClick();
+    CHECK(told == "1 group of identical sounds; 2 presets selected.");
+    // History names modules as the interface does.
+    auto& session = rig.processor.session();
+    juce::String error;
+    session.edit("A clip", [](Patch& p) {
+        p.clips[0].notes.push_back({0.0, 1.0, 60, 0.8});
+        return true;
+    });
+    REQUIRE(session.copyModule("clip1"));
+    REQUIRE(session.pasteModule("clip3", error));
+    CHECK(session.history().undoLabel() == "Paste into clip 3");
+    session.setValue(idx("lfo1.rate"), 3.0);
+    REQUIRE(session.copyModule("lfo1"));
+    REQUIRE(session.pasteModule("lfo2", error));
+    CHECK(session.history().undoLabel() == "Paste into LFO 2");
+    rig.base.reset();
+    factory.deleteRecursively();
 }
 
 TEST_CASE("editor: the library opens with folded sections and uses one sidebar filter at a time", "[editor][library]") {

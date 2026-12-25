@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace zed::play {
 namespace {
@@ -82,6 +83,8 @@ void Player::reset(std::uint64_t seed) {
     std::fill(std::begin(mappedCount_), std::end(mappedCount_), std::uint8_t{0});
     std::fill(std::begin(refs_), std::end(refs_), std::uint8_t{0});
     std::fill(std::begin(direct_), std::end(direct_), std::uint8_t{0});
+    std::fill(std::begin(tapped_), std::end(tapped_), std::uint8_t{0});
+    tappedCount_ = 0;
     strumUp_ = true;
     mappedKeys_ = 0;
     heldCount_ = physical_ = 0;
@@ -189,6 +192,8 @@ void Player::allOff(std::int64_t at) noexcept {
     heldCount_ = physical_ = 0;
     std::fill(std::begin(down_), std::end(down_), std::uint8_t{0});
     std::fill(std::begin(through_), std::end(through_), std::uint8_t{0});
+    std::fill(std::begin(tapped_), std::end(tapped_), std::uint8_t{0});
+    tappedCount_ = 0;
     seqDirty_ = true;
     running_ = false;
     previewing_ = paused_ = false; // Play's run ends with the rest
@@ -659,7 +664,7 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     }
 
     // Nothing to shape and nothing left over: the events pass unchanged (MPE channels included).
-    if (!shaping_ && outCount_ == 0 && pendingCount_ == 0 && soundingCount_ == 0 && mappedKeys_ == 0) {
+    if (!shaping_ && outCount_ == 0 && pendingCount_ == 0 && soundingCount_ == 0 && mappedKeys_ == 0 && tappedCount_ == 0) {
         std::size_t n = 0;
         for (; n < in.size() && n < static_cast<std::size_t>(kMaxEvents); ++n) {
             out[n] = in[n];
@@ -715,17 +720,31 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
     };
 
     std::size_t i = 0;
-    while (i < in.size()) {
-        const int offset = std::clamp(in[i].offset, 0, std::max(frames - 1, 0));
+    const auto offsetOf = [&](std::size_t n) { return std::clamp(in[n].offset, 0, std::max(frames - 1, 0)); };
+    while (true) {
+        // Keys tapped at the moment before (below), now that a sample has passed.
+        if (tappedCount_ > 0 && tapAt_ < blockEnd && (i >= in.size() || tapAt_ <= now_ + offsetOf(i))) {
+            advanceTo(tapAt_);
+            for (int key = 0; key < 128; ++key)
+                if (std::exchange(tapped_[key], std::uint8_t{0}) != 0)
+                    chordNoteOff(key, tapAt_);
+            tappedCount_ = 0;
+            continue;
+        }
+        if (i >= in.size())
+            break;
+        const int offset = offsetOf(i);
         const std::int64_t at = now_ + offset;
         advanceTo(at);
         // All note-ons at this moment form one group (a chord to strum).
         MidiEvent group[128];
         int groupCount = 0;
-        while (i < in.size() && std::clamp(in[i].offset, 0, std::max(frames - 1, 0)) == offset) {
+        const auto inGroup = [&](int key) { return std::any_of(group, group + groupCount, [key](const MidiEvent& e) { return e.number == key; }); };
+        while (i < in.size() && offsetOf(i) == offset) {
             const MidiEvent& e = in[i++];
             if (e.type == MidiEvent::Type::Controller && (e.number == 120 || e.number == 123)) {
                 allOff(at);
+                groupCount = 0; // the keys pressed just before it too
                 emit(e, at, kChordStage);
                 continue;
             }
@@ -748,8 +767,19 @@ int Player::process(const Settings& settings, const PlayData& data, const Transp
                 through_[e.number & 127] = 0;
             }
             if (on) {
-                if (groupCount < 128)
+                if (tapped_[e.number & 127] != 0) { // pressed once more at this moment: one note, and it is held
+                    tapped_[e.number & 127] = 0;
+                    --tappedCount_;
+                } else if (groupCount < 128) {
                     group[groupCount++] = e;
+                }
+            } else if (mappedCount_[e.number & 127] == 0 && inGroup(e.number)) {
+                // Let go at the moment it was pressed (a quick tap on the on-screen keys, whose events have
+                // no place inside the block). At one sample ends come before starts, so ended here the note
+                // would start after its end and hang: it ends a sample later.
+                tapped_[e.number & 127] = 1;
+                ++tappedCount_;
+                tapAt_ = at + 1;
             } else {
                 chordNoteOff(e.number, at);
             }

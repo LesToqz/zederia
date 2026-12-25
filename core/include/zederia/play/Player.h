@@ -169,6 +169,10 @@ private:
     std::uint8_t mappedCount_[128] = {};
     std::uint8_t refs_[128] = {};
     int mappedKeys_ = 0; // incoming keys that have a mapping (held down through the chord stage)
+    // Keys pressed and let go at one moment: they are let go a sample later, at tapAt_.
+    std::uint8_t tapped_[128] = {};
+    int tappedCount_ = 0;
+    std::int64_t tapAt_ = 0;
     bool strumUp_ = true;
 
     // Arpeggiator.

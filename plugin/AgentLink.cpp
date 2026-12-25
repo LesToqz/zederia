@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Session.h"
+#include "Words.h"
 #include "ui/NoteClipboard.h"
 
 #include "zederia/Version.h"
@@ -92,6 +93,7 @@ bool AgentLink::setEnabled(bool on, std::string& error) {
             activity_.push_back({juce::Time::getCurrentTime(), "", "Agent Link switched off"});
             clients_.clear();
             preAgent_.reset();
+            preAgentPreset_.reset();
         }
         touched();
         return true;
@@ -248,13 +250,15 @@ std::vector<AgentLink::Entry> AgentLink::activity() const {
 
 bool AgentLink::revertAgentSession() {
     std::unique_ptr<zed::Patch> state;
+    std::shared_ptr<zed::LoadedPreset> preset;
     {
         std::lock_guard<std::mutex> lock(infoMutex_);
         state = std::move(preAgent_);
+        preset = std::move(preAgentPreset_);
     }
     if (!state)
         return false;
-    p_.session().applyAgentState("Revert agent session", "", *state, false);
+    p_.session().applyAgentState("Revert agent session", "", *state, false, std::move(preset));
     {
         std::lock_guard<std::mutex> lock(infoMutex_);
         activity_.push_back({juce::Time::getCurrentTime(), "", "Reverted the agent session"});
@@ -339,8 +343,10 @@ std::string AgentLink::run(const J& request) {
             return failure("the patch has errors", "validate it with apply_patch dry_run first", "/patch").dump();
         {
             std::lock_guard<std::mutex> lock(infoMutex_);
-            if (!preAgent_)
+            if (!preAgent_) {
                 preAgent_ = std::make_unique<zed::Patch>(current);
+                preAgentPreset_ = session.preset();
+            }
         }
         zed::keepRouteIds(loaded.patch, current); // the whole patch came back: the routes it left alone are the same ones
         const std::string label = params.value("label", client + ": edit");
@@ -381,7 +387,7 @@ std::string AgentLink::run(const J& request) {
         // A client may ask for a lower cap, never a higher one than the user set on the AGENT page.
         const double cap = std::min(perms.auditionCapDb, params.value("cap_db", perms.auditionCapDb));
         p_.audition(notes, static_cast<float>(zed::dbToGain(std::clamp(cap, -60.0, 0.0))));
-        note(client, client + ": audition (" + std::to_string(notes.size()) + " notes)", false);
+        note(client, client + ": audition (" + counted(static_cast<int>(notes.size()), "note").toStdString() + ")", false);
         return ok({{"played", notes.size()}});
     }
     if (method == "clip_player") {

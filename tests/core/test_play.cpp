@@ -861,3 +861,69 @@ TEST_CASE("midi: key names, signatures and damaged files", "[midi]") {
         (void)midi::clipFromFile(bytes, clip, error);
     }
 }
+
+TEST_CASE("play: a key pressed and let go at one moment ends, whatever is switched on", "[play][keys]") {
+    // The on-screen keys have no place inside a block, so a quick tap starts and ends at the same sample.
+    // The end went first there: with the arpeggiator or chord memory on, the note then never stopped.
+    const auto tap = [](int offset, int key) { return std::vector<MidiEvent>{MidiEvent::noteOn(offset, key, 0.8f), MidiEvent::noteOff(offset, key)}; };
+    Patch chord, scale, strum;
+    chord.set("chord.memory", 1);
+    chord.chordNotes = {0, 4, 7};
+    scale.set("chord.scale_lock", 1);
+    strum = chord;
+    strum.set("chord.strum", 40.0);
+    const std::pair<const char*, Patch> features[] = {{"arpeggiator", arpPatch("up")}, {"chord memory", chord}, {"scale lock", scale}, {"strum", strum}};
+    for (const auto& [name, patch] : features)
+        for (const int offset : {0, 100, 255}) { // the block's last sample too: the end belongs to the next block
+            INFO(name << ", at " << offset);
+            PlayRig rig(patch);
+            rig.run(256, tap(offset, 60));
+            rig.runFor(48000);
+            const auto notes = rig.notes();
+            REQUIRE_FALSE(notes.empty());
+            for (const Played& n : notes) {
+                CHECK(n.off > n.on);
+                CHECK(n.on == offset); // one step of the arpeggiator, the chord once, nothing later
+            }
+            CHECK(rig.engine.activeVoices() == 0);
+        }
+
+    // A burst of taps in one block, as a fast typist's or a tool's: every note ends.
+    PlayRig burst(arpPatch("up"));
+    std::vector<MidiEvent> keys;
+    for (int k = 60; k < 74; ++k)
+        for (const MidiEvent& e : tap(0, k))
+            keys.push_back(e);
+    burst.run(256, keys);
+    burst.runFor(48000);
+    CHECK(burst.engine.activeVoices() == 0);
+
+    // The same key again at the moment it is let go: the new note is held, in either order of the two events.
+    for (const bool startFirst : {false, true}) {
+        INFO("the start first: " << startFirst);
+        PlayRig rig(chord);
+        rig.run(256, {MidiEvent::noteOn(0, 60, 0.8f)});
+        std::vector<MidiEvent> again{MidiEvent::noteOff(10, 60), MidiEvent::noteOn(10, 60, 0.8f)};
+        if (startFirst)
+            std::swap(again[0], again[1]);
+        rig.run(256, again);
+        rig.runFor(24000);
+        CHECK(rig.engine.activeVoices() >= 3);
+        rig.run(256, {MidiEvent::noteOff(0, 60)});
+        rig.runFor(48000);
+        CHECK(rig.engine.activeVoices() == 0);
+    }
+    // Tapped and pressed again at that moment: one note, held until its own end.
+    PlayRig twice(chord);
+    twice.run(256, {MidiEvent::noteOn(5, 60, 0.8f), MidiEvent::noteOff(5, 60), MidiEvent::noteOn(5, 60, 0.8f)});
+    twice.runFor(24000);
+    CHECK(twice.engine.activeVoices() >= 3);
+    twice.run(256, {MidiEvent::noteOff(0, 60)});
+    twice.runFor(48000);
+    CHECK(twice.engine.activeVoices() == 0);
+    // All notes off right after a start, at the same sample: nothing is left sounding.
+    PlayRig off(chord);
+    off.run(256, {MidiEvent::noteOn(5, 60, 0.8f), MidiEvent::controller(5, 123, 0.0f)});
+    off.runFor(48000);
+    CHECK(off.engine.activeVoices() == 0);
+}

@@ -902,7 +902,10 @@ bool ZederiaProcessor::loadProgramFile(const std::string& file) {
     std::string error;
     if (!zed::readFile(file, bytes, error))
         return false;
-    return loadPatchJson(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())).ok();
+    if (!loadPatchJson(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())).ok())
+        return false;
+    session_->presetOpened(juce::File(juce::String::fromUTF8(file.c_str())));
+    return true;
 }
 
 void ZederiaProcessor::serviceMessageThread() {
@@ -985,6 +988,9 @@ void ZederiaProcessor::getStateInformation(juce::MemoryBlock& destination) {
             const std::string ab = session_->abStateJson();
             if (!ab.empty())
                 instrument["ab"] = nlohmann::ordered_json::parse(ab);
+            const std::string preset = session_->presetStateJson();
+            if (!preset.empty())
+                instrument["preset"] = nlohmann::ordered_json::parse(preset);
         }
         payload.push_back('\0');
         payload += instrument.dump();
@@ -1090,6 +1096,8 @@ void ZederiaProcessor::setStateInformation(const void* data, int size) {
         }
         if (doc.contains("ab") && doc["ab"].is_object())
             session_->setAbStateJson(doc["ab"].dump());
+        if (doc.contains("preset") && doc["preset"].is_object())
+            session_->setPresetStateJson(doc["preset"].dump());
     } catch (const std::exception&) {
     }
 }
