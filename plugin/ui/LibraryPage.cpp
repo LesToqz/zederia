@@ -1,6 +1,7 @@
 #include "LibraryPage.h"
 
 #include "Audit.h"
+#include "Dialogs.h"
 #include "HostKeys.h"
 
 #include "zederia/patch/Modules.h"
@@ -666,10 +667,10 @@ void LibraryPage::newFolder() {
     dialog->addButton("Make", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<LibraryPage> safe(this);
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, base](int result) {
+    openDialog(dialog, "name", [safe, window = dialog.get(), base](int result) {
         if (result != 1 || safe == nullptr)
             return;
-        const juce::String typed = dialog->getTextEditorContents("name").trim();
+        const juce::String typed = window->getTextEditorContents("name").trim();
         juce::String error;
         const juce::File folder = typed.isEmpty() ? juce::File() : resolveLocation(base, typed, error);
         if (folder == juce::File() || folder == base) {
@@ -684,7 +685,7 @@ void LibraryPage::newFolder() {
         }
         safe->rescan();
         safe->setFolder(folder.getRelativePathFrom(safe->presetsFolder()).replaceCharacter('\\', '/'));
-    }), false);
+    });
 }
 
 void LibraryPage::paintRowBackground(juce::Graphics& g, int row, int width, int height, bool selected) {

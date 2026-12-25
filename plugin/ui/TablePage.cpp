@@ -1,6 +1,7 @@
 #include "TablePage.h"
 
 #include "Audit.h"
+#include "Dialogs.h"
 #include "Displays.h"
 
 #include "zederia/audio/WavFile.h"
@@ -1461,10 +1462,10 @@ void TablePage::saveTableAs() {
     dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<TablePage> safe(this);
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog](int result) {
+    openDialog(dialog, "name", [safe, window = dialog.get()](int result) {
         if (result != 1 || safe == nullptr)
             return;
-        const juce::String name = juce::File::createLegalFileName(dialog->getTextEditorContents("name").trim());
+        const juce::String name = juce::File::createLegalFileName(window->getTextEditorContents("name").trim());
         if (name.isEmpty())
             return;
         if (!safe->tableFile(name).existsAsFile()) {
@@ -1482,7 +1483,7 @@ void TablePage::saveTableAs() {
                                          if (replace == 1 && safe != nullptr)
                                              safe->saveTable(name);
                                      });
-    }), false);
+    });
 }
 
 juce::File TablePage::tableFile(const juce::String& name) const {

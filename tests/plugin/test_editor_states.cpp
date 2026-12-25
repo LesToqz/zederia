@@ -1133,6 +1133,62 @@ TEST_CASE("editor: an audition in the import wizard leaves the patch and its und
     CHECK(rig.processor.snapshot() == start);
 }
 
+TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, the old name selected", "[editor][focus][dialog]") {
+    // The first button had the keyboard: what was typed went nowhere, and Enter kept the old name.
+    Rig rig;
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    const auto check = [&](const juce::String& title, const std::function<void()>& open) {
+        INFO(title);
+        open();
+        ztest::pumpMessages(); // opened and settled, as when a person types
+        REQUIRE(window() != nullptr);
+        CHECK(window()->getName() == title);
+        auto* box = window()->getTextEditor("name");
+        REQUIRE(box != nullptr);
+        CHECK(box->hasKeyboardFocus(false));
+        CHECK(box->getText().isNotEmpty());
+        CHECK(box->getHighlightedText() == box->getText());
+    };
+    const auto close = [&](int button) {
+        window()->exitModalState(button);
+        ztest::pumpMessages();
+        CHECK(window() == nullptr);
+    };
+    const auto click = [&](juce::Component& in, const juce::String& text) {
+        return [&in, text] {
+            for (auto* b : all<zui::Button>(in))
+                if (b->text() == text) {
+                    b->onClick();
+                    return;
+                }
+            FAIL("no button " << text);
+        };
+    };
+    rig.editor->showPage(ZederiaEditor::Table);
+    check("Save table", click(rig.editor->page(ZederiaEditor::Table), "Save table"));
+    close(0);
+    rig.editor->showPage(ZederiaEditor::Library);
+    check("New folder", click(rig.editor->page(ZederiaEditor::Library), "New folder"));
+    close(0);
+    check("Save preset", [&] { rig.editor->keyPressed(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)); });
+    close(0);
+    // Rename macro, by a double-click on the macro in the dock.
+    rig.editor->showPage(ZederiaEditor::Synth);
+    rig.frames(2);
+    int renamed = 0;
+    for (auto* chip : all<zui::DragChip>(*rig.editor)) {
+        if (chip->source() != "macro3" || !chip->onDoubleClick)
+            continue;
+        check("Rename macro", chip->onDoubleClick);
+        window()->getTextEditor("name")->insertTextAtCaret("Growl"); // typed: over the selected name
+        close(1);
+        CHECK(rig.processor.macroNames()[2] == "Growl");
+        ++renamed;
+    }
+    CHECK(renamed > 0);
+    CHECK(rig.processor.session().history().undoLabel() == "Rename macro 3");
+}
+
 TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {
     // It wrote over a table of the same name without a word: the other table was gone, and every
     // oscillator and preset that used it played the new one.

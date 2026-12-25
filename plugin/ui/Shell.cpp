@@ -3,6 +3,7 @@
 #include "Brand.h"
 
 #include "Audit.h"
+#include "Dialogs.h"
 #include "../AgentLink.h"
 
 #include "zederia/Version.h"
@@ -257,23 +258,7 @@ MacroStrip::MacroStrip(Context& ctx) : ctx_(ctx) {
         name->ghost = true;
         name->textSize = kTextSmall;
         name->setHelp("Macro name", "Click to rename the macro.");
-        name->onClick = [this, m] {
-            auto editor = std::make_shared<juce::AlertWindow>("Rename macro", "A name for macro " + juce::String(m + 1), juce::MessageBoxIconType::NoIcon);
-            const auto names = ctx_.processor.macroNames();
-            editor->addTextEditor("name", str(names[static_cast<std::size_t>(m)]).isEmpty() ? "Macro " + juce::String(m + 1) : str(names[static_cast<std::size_t>(m)]));
-            editor->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
-            editor->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-            editor->enterModalState(true, juce::ModalCallbackFunction::create([this, editor, m](int result) {
-                if (result != 1)
-                    return;
-                const std::string text = editor->getTextEditorContents("name").substring(0, 32).toStdString();
-                ctx_.session.edit("Rename macro " + juce::String(m + 1), [&](zed::Patch& p) {
-                    p.macroNames[static_cast<std::size_t>(m)] = text;
-                    return true;
-                });
-                refreshNames();
-            }), false);
-        };
+        name->onClick = [this, m] { renameMacro(ctx_, *this, m, [this] { refreshNames(); }); };
         auto bipolar = std::make_unique<Segmented>(ctx, zed::Registry::get().macroBipolar(m), "Bipolar");
         bipolar->names = {"+", "+/-"};
         bipolar->showLabel = false;

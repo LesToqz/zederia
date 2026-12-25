@@ -2,6 +2,7 @@
 
 #include "ui/AgentPage.h"
 #include "ui/Audit.h"
+#include "ui/Dialogs.h"
 #include "ui/FxPage.h"
 #include "ui/HostKeys.h"
 #include "ui/KitPage.h"
@@ -892,7 +893,7 @@ void ZederiaEditor::savePresetAs() {
     dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<ZederiaEditor> safe(this);
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, presets, browse](int result) {
+    openDialog(dialog, "name", [safe, dialog = dialog.get(), presets, browse](int result) {
         juce::ignoreUnused(browse); // the folder button lives as long as the dialog
         if (result != 1 || safe == nullptr)
             return;
@@ -929,7 +930,7 @@ void ZederiaEditor::savePresetAs() {
             return;
         }
         save();
-    }), false);
+    });
 }
 
 void ZederiaEditor::browsePreset(int direction) {
