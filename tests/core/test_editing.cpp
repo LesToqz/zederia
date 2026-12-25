@@ -714,6 +714,43 @@ TEST_CASE("editing: an incremental table build equals a full one and reuses unch
             CHECK(quickMs < fullMs);
     }
 }
+
+TEST_CASE("history: every step keeps the preset its sound comes from", "[history][presets]") {
+    const auto preset = [](const char* file, const Patch& sound) { return std::make_shared<LoadedPreset>(LoadedPreset{file, sound}); };
+    Patch first, second;
+    second.set("osc1.level", -20.0);
+    Patch changed = second;
+    changed.set("osc1.level", -10.0);
+    History history;
+    history.reset(first, "Start");
+    CHECK(history.preset() == nullptr);
+    history.setPreset(preset("first", first));
+    REQUIRE(history.push("Load preset", second));
+    CHECK(history.preset()->file == "first"); // a new step goes on with it until told otherwise
+    history.setPreset(preset("second", second));
+    REQUIRE(history.push("Level", changed));
+    CHECK(history.preset()->file == "second");
+    history.undo();
+    CHECK(history.preset()->file == "second");
+    history.undo();
+    CHECK(history.preset()->file == "first");
+    history.redo();
+    history.redo();
+    CHECK(history.preset()->file == "second");
+    history.jumpTo(0);
+    CHECK(history.preset()->file == "first");
+    // A change to a preset is there for every step that comes from it.
+    history.eachPreset([](LoadedPreset& p) {
+        if (p.file == "second")
+            p.file = "moved";
+    });
+    CHECK(history.preset()->file == "first");
+    history.jumpTo(1);
+    CHECK(history.preset()->file == "moved");
+    history.jumpTo(2);
+    CHECK(history.preset()->file == "moved");
+}
+
 TEST_CASE("modules: a module's name is the one the interface shows", "[modules]") {
     CHECK(moduleName("osc1") == "Osc 1");
     CHECK(moduleName("lfo8") == "LFO 8");

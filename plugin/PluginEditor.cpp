@@ -934,6 +934,26 @@ void ZederiaEditor::browsePreset(int direction) {
     stepPreset(direction);
 }
 
+namespace {
+// Where the open preset is in the list: its file, or for a sound whose file is not there (a project from
+// another computer or an earlier version, a preset an agent loaded) the preset of its name, of the same
+// author when several have it; -1 for none.
+int placeOf(const juce::File& file, const zed::PatchMeta& meta, const std::vector<zed::PresetInfo>& presets, const std::vector<int>& order) {
+    int named = -1;
+    bool sameAuthor = false;
+    for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+        const auto& p = presets[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])];
+        if (file != juce::File() && juce::File(str(p.path)) == file)
+            return i;
+        if (p.meta.name == meta.name && (named < 0 || (!sameAuthor && p.meta.author == meta.author))) {
+            named = i;
+            sameAuthor = p.meta.author == meta.author;
+        }
+    }
+    return named;
+}
+} // namespace
+
 void ZederiaEditor::stepPreset(int direction) {
     const auto presets = zed::scanPresets(processor_.library().factoryDir(), ctx_.userFolder().getFullPathName().toStdString());
     if (presets.empty()) {
@@ -944,11 +964,7 @@ void ZederiaEditor::stepPreset(int direction) {
     for (std::size_t i = 0; i < order.size(); ++i)
         order[i] = static_cast<int>(i);
     zed::sortPresets(presets, order, zed::PresetSort::Name, false);
-    int at = -1;
-    const juce::String current = ctx_.session.currentPreset().getFullPathName();
-    for (int i = 0; i < static_cast<int>(order.size()); ++i)
-        if (str(presets[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])].path) == current)
-            at = i;
+    const int at = placeOf(ctx_.session.currentPreset(), processor_.meta(), presets, order);
     const int n = static_cast<int>(order.size());
     const int next = at < 0 ? (direction > 0 ? 0 : n - 1) : ((at + direction) % n + n) % n;
     juce::String error;

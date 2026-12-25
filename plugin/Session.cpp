@@ -37,12 +37,19 @@ juce::String sourceName(const juce::String& id) {
     return id;
 }
 
+// Whether `sound` is another one than the preset's as it was loaded or saved (its name, tags and the like aside).
+bool changedSince(const zed::LoadedPreset& preset, zed::Patch sound) {
+    if (!preset.sound)
+        return true;
+    sound.meta = preset.sound->meta;
+    return !(sound == *preset.sound);
+}
+
 } // namespace
 
 Session::Session(ZederiaProcessor& processor) : p_(processor) {
-    const zed::Patch start = p_.snapshot();
-    history_.reset(start, "Start");
-    presetState_ = start;
+    history_.reset(p_.snapshot(), "Start");
+    history_.setPreset(presetNow({}));
 }
 
 void Session::changed() {
@@ -53,9 +60,8 @@ void Session::changed() {
 // --- History ---------------------------------------------------------------------------------------
 
 void Session::resetHistory(const juce::String& label) {
-    const zed::Patch state = p_.snapshot();
-    history_.reset(state, label.toStdString());
-    presetState_ = state;
+    history_.reset(p_.snapshot(), label.toStdString());
+    history_.setPreset(presetNow({}));
     changed();
 }
 
@@ -337,18 +343,19 @@ void Session::switchAB() {
     const zed::Patch current = p_.snapshot();
     history_.absorb(current);
     const zed::Patch other = abOther_ != nullptr ? *abOther_ : current;
+    const auto otherPreset = abOther_ != nullptr ? abOtherPreset_ : history_.preset();
     abOther_ = std::make_unique<zed::Patch>(current);
+    abOtherPreset_ = history_.preset();
     abSide_ ^= 1;
     p_.restore(other);
-    const zed::Patch now = p_.snapshot();
-    if (!history_.push(abSide_ == 1 ? "Switch to B" : "Switch to A", now))
-        changed(); // the two sides are equal: nothing to undo, but the side changed
-    else
-        changed();
+    history_.push(abSide_ == 1 ? "Switch to B" : "Switch to A", p_.snapshot()); // two equal sides: nothing to undo
+    history_.setPreset(otherPreset);
+    changed();
 }
 
 void Session::copyToOtherSide() {
     abOther_ = std::make_unique<zed::Patch>(p_.snapshot());
+    abOtherPreset_ = history_.preset();
     changed();
 }
 
@@ -360,6 +367,8 @@ std::string Session::abStateJson() const {
     zed::SaveOptions options;
     options.compact = true;
     doc["other"] = nlohmann::ordered_json::parse(zed::savePatch(*abOther_, options));
+    if (abOtherPreset_ != nullptr)
+        doc["preset"] = {{"file", presetReference(str(abOtherPreset_->file)).toStdString()}, {"changed", changedSince(*abOtherPreset_, *abOther_)}};
     return doc.dump();
 }
 
@@ -371,7 +380,14 @@ void Session::setAbStateJson(const std::string& json) {
         zed::LoadResult loaded = zed::loadPatch(doc["other"].dump());
         if (!loaded.ok())
             return;
+        auto preset = std::make_shared<zed::LoadedPreset>(zed::LoadedPreset{{}, loaded.patch});
+        if (doc.contains("preset") && doc["preset"].is_object()) {
+            preset->file = presetFromReference(str(doc["preset"].value("file", std::string()))).getFullPathName().toStdString();
+            if (doc["preset"].value("changed", false))
+                preset->sound.reset();
+        }
         abOther_ = std::make_unique<zed::Patch>(std::move(loaded.patch));
+        abOtherPreset_ = std::move(preset);
         abSide_ = doc.contains("side") && doc["side"] == "b" ? 1 : 0;
         changed();
     } catch (const std::exception&) {
@@ -379,6 +395,77 @@ void Session::setAbStateJson(const std::string& json) {
 }
 
 // --- Presets ---------------------------------------------------------------------------------------
+
+std::shared_ptr<zed::LoadedPreset> Session::presetNow(const juce::File& file) const {
+    return std::make_shared<zed::LoadedPreset>(zed::LoadedPreset{file.getFullPathName().toStdString(), p_.snapshot()});
+}
+
+juce::File Session::currentPreset() const {
+    const auto& open = history_.preset();
+    return open != nullptr && !open->file.empty() ? juce::File(str(open->file)) : juce::File();
+}
+
+void Session::presetOpened(const juce::File& file) {
+    history_.absorb(p_.snapshot());
+    history_.setPreset(presetNow(file));
+    changed();
+}
+
+void Session::presetMoved(const juce::File& from, const juce::File& to) {
+    const auto follow = [&](zed::LoadedPreset& preset) {
+        if (!preset.file.empty() && juce::File(str(preset.file)) == from)
+            preset.file = to.getFullPathName().toStdString();
+    };
+    history_.eachPreset(follow);
+    if (abOtherPreset_ != nullptr)
+        follow(*abOtherPreset_);
+}
+
+juce::File Session::presetsFolder(bool factory) const {
+    const std::string dir = factory ? p_.library().factoryDir() : p_.library().userDir();
+    if (!dir.empty())
+        return juce::File(str(dir)).getChildFile("Presets");
+    return factory ? juce::File() : Prefs::get().userContentFolder().getChildFile("Presets");
+}
+
+juce::String Session::presetReference(const juce::String& path) const {
+    if (path.isEmpty())
+        return {};
+    const juce::File file(path);
+    for (const bool factory : {true, false})
+        if (const juce::File folder = presetsFolder(factory); folder != juce::File() && file.isAChildOf(folder))
+            return (factory ? "factory:" : "user:") + file.getRelativePathFrom(folder).replaceCharacter('\\', '/');
+    return {}; // a project names no other places of this computer
+}
+
+juce::File Session::presetFromReference(const juce::String& reference) const {
+    const bool factory = reference.startsWith("factory:");
+    const juce::String inside = reference.fromFirstOccurrenceOf(":", false, false);
+    const juce::File folder = presetsFolder(factory);
+    if ((!factory && !reference.startsWith("user:")) || inside.isEmpty() || folder == juce::File())
+        return {};
+    const juce::File file = folder.getChildFile(inside);
+    return file.isAChildOf(folder) ? file : juce::File(); // never out of the library, whatever the project says
+}
+
+std::string Session::presetStateJson() const {
+    const auto& open = history_.preset();
+    if (open == nullptr)
+        return {};
+    return nlohmann::ordered_json{{"file", presetReference(str(open->file)).toStdString()}, {"changed", modified()}}.dump();
+}
+
+void Session::setPresetStateJson(const std::string& json) {
+    try {
+        const auto doc = nlohmann::ordered_json::parse(json);
+        auto preset = presetNow(presetFromReference(str(doc.value("file", std::string()))));
+        if (doc.value("changed", false))
+            preset->sound.reset();
+        history_.setPreset(std::move(preset));
+        changed();
+    } catch (const std::exception&) {
+    }
+}
 
 bool Session::loadPresetFile(const juce::File& file, juce::String& error) {
     juce::MemoryBlock bytes;
@@ -397,9 +484,8 @@ bool Session::loadPresetFile(const juce::File& file, juce::String& error) {
     }
     history_.absorb(p_.snapshot());
     p_.loadPresetPatch(loaded.patch);
-    presetFile_ = file;
-    presetState_ = p_.snapshot();
     commit("Load preset " + str(loaded.patch.meta.name));
+    history_.setPreset(presetNow(file));
     Prefs::get().noteRecent(file.getFullPathName());
     changed();
     return true;
@@ -419,9 +505,17 @@ bool Session::savePresetFile(const juce::File& file, const zed::PatchMeta& meta,
         error = "Could not write " + file.getFullPathName();
         return false;
     }
-    presetFile_ = file;
-    presetState_ = state;
     history_.absorb(state);
+    // Whatever else comes from this file (earlier steps, the other side of A/B) is compared with it as it is now.
+    const auto saved = [&](zed::LoadedPreset& preset) {
+        if (!preset.file.empty() && juce::File(str(preset.file)) == file)
+            preset.sound = state;
+    };
+    history_.eachPreset(saved);
+    if (abOtherPreset_ != nullptr)
+        saved(*abOtherPreset_);
+    if (currentPreset() != file)
+        history_.setPreset(presetNow(file));
     Prefs::get().noteRecent(file.getFullPathName());
     changed();
     return true;
@@ -449,10 +543,8 @@ void Session::startWithDefault() {
     if (!loaded.ok())
         return; // the built-in init sound, as without a default
     p_.loadPresetPatch(loaded.patch);
-    presetFile_ = file;
-    const zed::Patch state = p_.snapshot();
-    history_.reset(state, "Start");
-    presetState_ = state;
+    history_.reset(p_.snapshot(), "Start");
+    history_.setPreset(presetNow(file));
 }
 
 void Session::initPatch() {
@@ -465,18 +557,16 @@ void Session::initPatch() {
     zed::Patch init;
     init.set(zed::Registry::get().indexOf("global.mpe"), Prefs::get().mpeDefault ? 1.0 : 0.0);
     p_.loadPresetPatch(init);
-    presetFile_ = juce::File();
-    presetState_ = p_.snapshot();
     commit("Init");
+    history_.setPreset(presetNow({}));
     changed();
 }
 
 juce::String Session::presetName() const { return str(p_.meta().name); }
 
 bool Session::modified() const {
-    zed::Patch now = p_.snapshot();
-    now.meta = presetState_.meta;
-    return !(now == presetState_);
+    const auto& open = history_.preset();
+    return open != nullptr && changedSince(*open, p_.snapshot());
 }
 
 // --- Variation -------------------------------------------------------------------------------------
@@ -590,7 +680,8 @@ bool Session::pasteModule(const juce::String& moduleId, juce::String& error) {
     return ok;
 }
 
-bool Session::applyAgentState(const juce::String& label, const juce::String& origin, const zed::Patch& state, bool asPreset) {
+bool Session::applyAgentState(const juce::String& label, const juce::String& origin, const zed::Patch& state, bool asPreset,
+                              std::shared_ptr<zed::LoadedPreset> preset) {
     const zed::Patch before = p_.snapshot();
     history_.absorb(before);
     if (asPreset)
@@ -602,6 +693,10 @@ bool Session::applyAgentState(const juce::String& label, const juce::String& ori
     if (after == before)
         return false;
     history_.push(label.toStdString(), after, origin.toStdString());
+    if (asPreset && preset == nullptr)
+        preset = presetNow({}); // the agent sends its sound, not which file it is
+    if (preset != nullptr)
+        history_.setPreset(std::move(preset));
     changed();
     return true;
 }

@@ -863,6 +863,7 @@ int LibraryPage::moveTo(const juce::File& folder) {
         if (!file.moveFileTo(target))
             continue;
         ++n;
+        ctx_.session.presetMoved(file, target);
         selected.erase(fileKey(str(p.path)));
         selected.insert(fileKey(target.getFullPathName()));
         if (number.isNotEmpty()) {

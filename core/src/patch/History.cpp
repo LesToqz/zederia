@@ -35,7 +35,7 @@ std::size_t History::stateBytes(const Patch& s, const Patch* previous) {
 
 void History::reset(const Patch& state, std::string label) {
     steps_.clear();
-    steps_.push_back({std::move(label), {}, state, stateBytes(state, nullptr)});
+    steps_.push_back({std::move(label), {}, state, stateBytes(state, nullptr), nullptr});
     cursor_ = 0;
     bytes_ = steps_.front().bytes;
     dropped_ = 0;
@@ -59,11 +59,18 @@ bool History::push(std::string label, const Patch& state, std::string origin) {
         steps_.pop_back();
     }
     const std::size_t bytes = stateBytes(state, &steps_.back().state);
-    steps_.push_back({std::move(label), std::move(origin), state, bytes});
+    auto preset = steps_.back().preset;
+    steps_.push_back({std::move(label), std::move(origin), state, bytes, std::move(preset)});
     bytes_ += bytes;
     cursor_ = static_cast<int>(steps_.size()) - 1;
     trim();
     return true;
+}
+
+void History::eachPreset(const std::function<void(LoadedPreset&)>& change) {
+    for (Step& step : steps_)
+        if (step.preset != nullptr)
+            change(*step.preset);
 }
 
 void History::trim() {

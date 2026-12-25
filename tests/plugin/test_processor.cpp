@@ -587,6 +587,9 @@ TEST_CASE("plug-in: a program change loads a preset from the program list", "[pl
     host.processor.serviceMessageThread();
     CHECK(host.processor.getCurrentProgram() == 1);
     CHECK(loadPatch(host.processor.patchJson()).patch.meta.name == "Second");
+    // The preset arrows go on from it, and it is not marked as changed.
+    CHECK(host.processor.session().currentPreset().getFileNameWithoutExtension() == "Second");
+    CHECK_FALSE(host.processor.session().modified());
     host.processor.setCurrentProgram(0);
     CHECK(loadPatch(host.processor.patchJson()).patch.meta.name == "First");
     dir.deleteRecursively();

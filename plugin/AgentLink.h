@@ -8,6 +8,7 @@
 #pragma once
 
 #include "zederia/link/Link.h"
+#include "zederia/patch/History.h"
 #include "zederia/patch/Patch.h"
 
 #include <juce_core/juce_core.h>
@@ -98,5 +99,6 @@ private:
     std::vector<Client> clients_;
     std::deque<Entry> activity_;
     std::unique_ptr<zed::Patch> preAgent_;
+    std::shared_ptr<zed::LoadedPreset> preAgentPreset_; // the preset it comes from
     std::atomic<int> generation_{0};
 };
