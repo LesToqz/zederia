@@ -637,6 +637,7 @@ public:
         cancel_.onClick = [this] { cancel(); };
         normalize_.setToggled(true);
     }
+    ~ImportWizard() override { endAudition(); } // the editor closed with an audition open
     // Opens a file directly (tests and drag and drop); returns false when it cannot be read.
     bool open(const juce::File& file) {
         file_ = file;
@@ -669,7 +670,7 @@ public:
     const std::vector<double>& markers() const { return markers_; }
     juce::String method() const { return method_; }
     void begin() {
-        before_ = std::make_shared<zed::Wavetable>(page_.table());
+        endAudition();
         result_.reset();
         markers_.clear();
         status_.setText("Choose a WAV file (single cycles, a table, or a pitched recording) or an image.");
@@ -679,13 +680,12 @@ public:
     void commit() {
         if (result_ == nullptr)
             return;
+        endAudition(page_.osc() + 1);
         page_.replaceTable(std::make_shared<zed::Wavetable>(*result_), "Import " + file_.getFileName());
         setVisible(false);
     }
     void cancel() {
-        if (auditioned_ && before_ != nullptr)
-            ctx_.processor.setTableLive(page_.osc(), before_);
-        auditioned_ = false;
+        endAudition();
         setVisible(false);
     }
     void resized() override {
@@ -886,9 +886,19 @@ private:
     void auditionResult() {
         if (result_ == nullptr)
             return;
-        ctx_.processor.setTableLive(page_.osc(), result_);
-        auditioned_ = true;
+        if (auditioned_ != page_.osc())
+            endAudition(); // another oscillator was chosen since
+        auditioned_ = page_.osc();
+        ctx_.processor.auditionTable(auditioned_, result_);
         ctx_.processor.audition({{48, 0.0, 0.9, 0.8}, {55, 0.0, 0.9, 0.7}, {60, 1.0, 0.9, 0.8}});
+    }
+
+    // The oscillator that played the result plays its own table again. No need for one that takes another
+    // table right after (`replaced`, its number from 1).
+    void endAudition(int replaced = 0) {
+        if (auditioned_ >= 0 && auditioned_ + 1 != replaced)
+            ctx_.processor.auditionTable(auditioned_, nullptr);
+        auditioned_ = -1;
     }
 
     void commitSplit() {
@@ -896,6 +906,7 @@ private:
         const auto right = build(zed::StereoChoice::Right);
         if (left == nullptr || right == nullptr)
             return;
+        endAudition();
         ctx_.session.edit("Import " + file_.getFileName() + " left to Osc 1, right to Osc 2", [&](zed::Patch& p) {
             p.tableData[0].table = left;
             p.tableData[1].table = right;
@@ -913,9 +924,9 @@ private:
     bool image_ = false;
     juce::String method_ = "table";
     zed::StereoChoice stereo_ = zed::StereoChoice::Mid;
-    std::shared_ptr<zed::Wavetable> result_, before_;
+    std::shared_ptr<zed::Wavetable> result_;
     std::vector<double> markers_;
-    bool auditioned_ = false;
+    int auditioned_ = -1; // the oscillator that plays the result meanwhile, -1 for none
     Button choose_{"Choose a file", Glyph::Folder}, methodTable_{"Table"}, methodCycles_{"Single cycle"}, methodPitch_{"Pitch-tracked"},
         methodFixed_{"Fixed length"}, methodSpectral_{"Spectral"}, methodImage_{"Image"}, left_{"Left"}, right_{"Right"}, mid_{"Mid"},
         split_{"Left to Osc 1, right to Osc 2"}, snap_{"Snap to zero crossings"}, fade_{"Fade edges"}, normalize_{"Normalize"}, trim_{"Trim silent frames"},
@@ -1260,6 +1271,11 @@ void TablePage::showImport() {
     wizard_->begin();
     wizard_->setVisible(true);
     wizard_->toFront(true);
+}
+
+bool TablePage::showImport(const juce::File& file) {
+    showImport();
+    return wizard_->open(file);
 }
 
 void TablePage::applyFormula() {

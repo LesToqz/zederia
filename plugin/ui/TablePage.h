@@ -52,6 +52,9 @@ public:
     juce::Component& waveEditor();
     juce::Component& importWizard();
     void showImport();
+    bool showImport(const juce::File& file); // with that file open in it; false when it cannot be read
+    // Each selected frame as a single-cycle file in that folder. Asks before it replaces files there.
+    void exportFrames(const juce::File& folder);
     // The drawing tool (tests and tools): its name as the tool buttons say it ("Free", "Ramp up").
     juce::String toolName() const;
     void setTool(const juce::String& name);

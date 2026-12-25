@@ -22,6 +22,7 @@
 #include "ui/PlayPage.h"
 #include "ui/SynthPage.h"
 #include "ui/TablePage.h"
+#include "zederia/audio/WavFile.h"
 #include "zederia/link/Link.h"
 #include "zederia/midi/MidiFile.h"
 #include "zederia/patch/PatchIO.h"
@@ -925,6 +926,121 @@ TEST_CASE("editor: the workshop works on the frames picked with Ctrl and leaves 
     press("Apply");
     CHECK(levels() == V{1, 10, 3, 4, 10});
     undo();
+}
+
+TEST_CASE("editor: an audition in the import wizard leaves the patch and its undo steps alone", "[editor][table][import]") {
+    // The table that was auditioned went into the undo step before the import, so going back past
+    // "Left to Osc 1, right to Osc 2" never brought back the table Osc 1 had.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    auto& session = rig.processor.session();
+    rig.frames(2);
+    // A stereo file: four saw frames left, two cycles of a sine in each right.
+    zed::WavData wav;
+    wav.channels.assign(2, std::vector<float>(4 * zed::kFrameSize));
+    for (std::size_t i = 0; i < wav.channels[0].size(); ++i) {
+        const double x = static_cast<double>(i % zed::kFrameSize) / zed::kFrameSize;
+        wav.channels[0][i] = static_cast<float>(1.0 - 2.0 * x);
+        wav.channels[1][i] = static_cast<float>(std::sin(4.0 * 3.14159265358979 * x));
+    }
+    const juce::File file = rig.userFolder.getChildFile("Stereo.wav");
+    const auto bytes = zed::encodeWavData(wav, zed::WavSampleFormat::Float32);
+    REQUIRE(file.replaceWithData(bytes.data(), bytes.size()));
+    const auto press = [&](const char* text) {
+        for (auto* b : all<zui::Button>(table.importWizard()))
+            if (b->text() == text) {
+                b->onClick();
+                return;
+            }
+        FAIL("no button " << text);
+    };
+    const auto settled = [&] {
+        for (int i = 0; i < 400 && rig.processor.tableBuildPending(); ++i)
+            juce::Thread::sleep(5);
+        REQUIRE_FALSE(rig.processor.tableBuildPending());
+        rig.frames(2);
+    };
+    const auto plays = [&](int osc) { return rig.processor.engine().table(osc) != nullptr ? rig.processor.engine().table(osc)->hash() : 0; };
+    const Patch start = rig.processor.snapshot();
+    const auto own = plays(0), second = plays(1);
+    const int steps = session.history().size();
+
+    // Auditioned: it sounds, and is in no undo step, project or edit.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    CHECK(plays(0) != own);
+    CHECK(rig.processor.snapshot() == start);
+    CHECK(session.history().size() == steps);
+    CHECK_FALSE(session.modified());
+    // Cancel: the oscillator plays its own table, which is still the one it names (not a copy in the patch).
+    press("Cancel");
+    settled();
+    CHECK(plays(0) == own);
+    CHECK(rig.processor.snapshot() == start);
+
+    // Auditioned, another control turned meanwhile, then both channels kept: every step back is as it was.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    session.setValue(idx("osc1.level"), -17.0);
+    const Patch turned = rig.processor.snapshot();
+    press("Left to Osc 1, right to Osc 2");
+    settled();
+    const Patch imported = rig.processor.snapshot();
+    REQUIRE(imported.tableData[0]);
+    REQUIRE(imported.tableData[1]);
+    CHECK(plays(0) != own);
+    CHECK(plays(1) != second);
+    CHECK(plays(0) != plays(1));
+    REQUIRE(session.undo());
+    settled();
+    CHECK(rig.processor.snapshot() == turned);
+    CHECK(plays(0) == own);
+    CHECK(plays(1) == second);
+    REQUIRE(session.undo());
+    CHECK(rig.processor.snapshot() == start);
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    settled();
+    CHECK(rig.processor.snapshot() == imported);
+    REQUIRE(session.jumpTo(0));
+    settled();
+
+    // Commit after an audition, one step.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    const int before = session.history().current();
+    press("Commit");
+    settled();
+    CHECK(session.history().current() == before + 1);
+    CHECK(rig.processor.snapshot().tableData[0]);
+    REQUIRE(session.undo());
+    settled();
+    CHECK(rig.processor.snapshot() == start);
+    CHECK(plays(0) == own);
+
+    // Auditioned in Osc 1, then Osc 2 chosen at the page's top, and cancelled: each plays its own.
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    table.setOsc(1);
+    press("Cancel");
+    settled();
+    CHECK(plays(0) == own);
+    CHECK(plays(1) == second);
+    CHECK(rig.processor.snapshot() == start);
+    // The window closed with an audition open.
+    table.setOsc(0);
+    REQUIRE(table.showImport(file));
+    press("Audition");
+    settled();
+    REQUIRE(plays(0) != own);
+    rig.base.reset();
+    CHECK(plays(0) == own);
+    CHECK(rig.processor.snapshot() == start);
 }
 
 TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {
