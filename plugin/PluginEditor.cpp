@@ -800,9 +800,22 @@ bool ZederiaEditor::savePresetTo(const juce::String& name, const juce::String& l
     for (const auto& t : juce::StringArray::fromTokens(tags, ",", ""))
         if (t.trim().isNotEmpty())
             m.tags.push_back(t.trim().toLowerCase().toStdString());
-    if (m.author.empty())
-        m.author = ctx_.prefs.author.toStdString();
     const juce::File file = folder.getChildFile(juce::File::createLegalFileName(str(m.name)) + ".zpreset");
+    const juce::File open = ctx_.session.currentPreset();
+    const std::string author = ctx_.prefs.author.trim().toStdString();
+    if (m.author.empty())
+        m.author = author;
+    if (file != open) {
+        // A new preset, not the open one saved again: it is by the Default author and in the pack whose
+        // folder it goes to, and a factory preset's description is not one of the new sound.
+        if (!author.empty())
+            m.author = author;
+        const juce::File packs = presets.getChildFile(LibraryPage::userPresetsName());
+        m.pack = folder.isAChildOf(packs) ? folder.getRelativePathFrom(packs).replaceCharacter('\\', '/').upToFirstOccurrenceOf("/", false, false).toStdString() : std::string();
+        if (const std::string factory = processor_.library().factoryDir(); !factory.empty() && open.isAChildOf(juce::File(str(factory))))
+            m.notes.clear();
+        m.created.clear();
+    }
     if (!ctx_.session.savePresetFile(file, m, error))
         return false;
     if (saved != nullptr)

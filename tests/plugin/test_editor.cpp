@@ -1117,6 +1117,66 @@ TEST_CASE("editor: undo, A/B, moving and the host's project keep track of the op
     CHECK_FALSE(session.modified());
 }
 
+TEST_CASE("editor: a new preset is by the Default author, in the pack it is saved in", "[editor][library][presets]") {
+    // A preset made from a factory one kept its author, its pack and its description, so the Default
+    // author was never used: Init has an author too.
+    const juce::File factory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("zederia_test_factory_" + juce::Uuid().toString());
+    const juce::File sound = factory.getChildFile("Presets").getChildFile("Pad").getChildFile("Factory Pad.zpreset");
+    {
+        Patch p = zed::loadPatch(readPatch("pad.zpreset")).patch;
+        p.meta.name = "Factory Pad";
+        p.meta.author = "zederia";
+        p.meta.pack = "Pad";
+        p.meta.notes = "A slow pad.";
+        p.meta.created = "2026-01-01T00:00:00Z";
+        sound.getParentDirectory().createDirectory();
+        REQUIRE(sound.replaceWithText(str(zed::savePatch(p))));
+    }
+    Rig rig(nullptr, true);
+    rig.processor.setContentFolders(factory.getFullPathName().toStdString(), rig.userFolder.getFullPathName().toStdString());
+    const juce::ScopedValueSetter<juce::String> author(Prefs::get().author, "Bug Tester");
+    auto& session = rig.processor.session();
+    juce::String error;
+    juce::File saved;
+    const auto metaOf = [](const juce::File& file) { return zed::loadPatch(file.loadFileAsString().toStdString()).patch.meta; };
+    REQUIRE(session.loadPresetFile(sound, error));
+    session.setValue(idx("osc1.level"), -17.0);
+    REQUIRE(rig.editor->savePresetTo("My Pad", "User Presets/My Pack/Slow", "pad", "warm", error, &saved));
+    CHECK(metaOf(saved).author == "Bug Tester");
+    CHECK(metaOf(saved).pack == "My Pack");
+    CHECK(metaOf(saved).notes.empty());
+    CHECK(metaOf(saved).created != "2026-01-01T00:00:00Z");
+    CHECK(rig.processor.meta().author == "Bug Tester");
+    REQUIRE(rig.editor->savePresetTo("My Pad", "User Presets", "pad", "", error, &saved));
+    CHECK(metaOf(saved).pack.empty());
+
+    // Somebody else's preset of yours saved again stays theirs; under another name it is yours.
+    const juce::File theirs = rig.userFolder.getChildFile("Presets").getChildFile("Tests").getChildFile("lead.zpreset");
+    {
+        Patch p = zed::loadPatch(theirs.loadFileAsString().toStdString()).patch;
+        p.meta.name = "lead";
+        p.meta.author = "Somebody";
+        p.meta.pack = "Theirs";
+        p.meta.notes = "Play it high.";
+        REQUIRE(theirs.replaceWithText(str(zed::savePatch(p))));
+    }
+    REQUIRE(session.loadPresetFile(theirs, error));
+    session.setValue(idx("osc1.level"), -17.0);
+    REQUIRE(rig.editor->savePresetTo("lead", "Tests", "lead", "", error, &saved));
+    REQUIRE(saved == theirs);
+    CHECK(metaOf(saved).author == "Somebody");
+    CHECK(metaOf(saved).pack == "Theirs");
+    CHECK(metaOf(saved).notes == "Play it high.");
+    REQUIRE(rig.editor->savePresetTo("lead 2", "Tests", "lead", "", error, &saved));
+    CHECK(metaOf(saved).author == "Bug Tester");
+    // Without a Default author a new preset keeps the author it has.
+    Prefs::get().author = {};
+    REQUIRE(session.loadPresetFile(sound, error));
+    REQUIRE(rig.editor->savePresetTo("My Pad 2", "User Presets", "pad", "", error, &saved));
+    CHECK(metaOf(saved).author == "zederia");
+    factory.deleteRecursively();
+}
+
 TEST_CASE("editor: the library opens with folded sections and uses one sidebar filter at a time", "[editor][library]") {
     Rig rig(nullptr, true);
     rig.editor->showPage(ZederiaEditor::Library);

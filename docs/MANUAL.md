@@ -100,7 +100,8 @@ Things that work everywhere:
 4. On the SYNTH page, change the table position of an oscillator, the filter cutoff, the amp
    envelope in the dock (Env 1).
 5. Save with Save (Ctrl+S): give a name, a folder inside `Documents\Zederia\Presets`, a type and
-   tags. To start from nothing, choose **Init** in the menu: a new instance starts from the
+   tags. A new preset is by the **Default author** of the preferences, whatever preset it started
+   from, and in the pack whose folder in User Presets it goes to. To start from nothing, choose **Init** in the menu: a new instance starts from the
    factory's Default preset.
 
 ## 4. The SYNTH page
@@ -429,7 +430,7 @@ The preferences: Text size (90 to 150 %), Knob drag (vertical or around),
 Mouse wheel (scroll the page, change values, or fine changes), Double-click (reset or type),
 Tooltips, Help strip, Computer keys and Key letters, View (Full or Simple), Frame rate (15, 30
 or 60 per second), Rendering (software, or the graphics card), MPE for new instances, Default
-preset, Offline quality, the default author for saved presets, Content folder, Agent link, and
+preset, Offline quality, Default author (your name, for new presets), Content folder, Agent link, and
 Updates. The last line says which version of Zederia is running.
 
 ### Updates
