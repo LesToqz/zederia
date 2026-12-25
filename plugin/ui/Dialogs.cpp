@@ -2,8 +2,23 @@
 
 namespace zui {
 
+namespace {
+// Inside a host JUCE takes a key meant for a text box as the character it types and does not say that a
+// key went down. The dialog's buttons wait for that before they answer to Enter and Escape, so a key held
+// as long as a person holds it did nothing there. This says it, before the buttons are asked.
+struct SaysKeyWentDown final : juce::KeyListener {
+    bool keyPressed(const juce::KeyPress&, juce::Component* dialog) override {
+        if (auto* peer = dialog->getPeer())
+            peer->handleKeyUpOrDown(true);
+        return false;
+    }
+};
+} // namespace
+
 void openDialog(std::shared_ptr<juce::AlertWindow> dialog, const juce::String& textBox, std::function<void(int)> done) {
     juce::AlertWindow& window = *dialog;
+    static SaysKeyWentDown keys;
+    window.addKeyListener(&keys); // the last one added is asked first
     // The callback keeps the dialog until it has closed.
     window.enterModalState(true, juce::ModalCallbackFunction::create([dialog = std::move(dialog), done = std::move(done)](int button) { done(button); }), false);
     if (auto* box = window.getTextEditor(textBox))

@@ -29,6 +29,8 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <juce_gui_basics/native/juce_WindowsHooks_windows.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -1194,9 +1196,61 @@ TEST_CASE("editor: the workshop's menus open at their buttons", "[editor][table]
     CHECK(tried == 7);
 }
 
-TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, the old name selected", "[editor][focus][dialog]") {
+// Where this program looks up GetAsyncKeyState, by which JUCE asks Windows whether a key is down.
+extern "C" SHORT(WINAPI* __imp_GetAsyncKeyState)(int);
+
+namespace {
+// Presses keys in a window as a person does: Windows' messages for each key going down and coming up, and
+// the key down in between. While one of these exists JUCE is told of its key instead of the keyboard's, so
+// that nothing is typed elsewhere and whoever is at the computer does not disturb the test.
+class Typist {
+public:
+    Typist() { answerWith(&isDown); }
+    ~Typist() { answerWith(windows_); }
+    Typist(const Typist&) = delete;
+    Typist& operator=(const Typist&) = delete;
+    void press(juce::Component& window, int key) const {
+        REQUIRE(window.getPeer() != nullptr);
+        const auto handle = static_cast<HWND>(window.getPeer()->getNativeHandle());
+        const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC)) << 16;
+        down_ = key;
+        PostMessageW(handle, WM_KEYDOWN, static_cast<WPARAM>(key), scan | 1);
+        dispatch();
+        down_ = 0;
+        PostMessageW(handle, WM_KEYUP, static_cast<WPARAM>(key), scan | static_cast<LPARAM>(0xC0000001));
+        dispatch();
+    }
+
+private:
+    static void dispatch() {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    static SHORT WINAPI isDown(int key) { return static_cast<SHORT>(key == down_ ? 0x8000 : 0); }
+    static void answerWith(SHORT(WINAPI* function)(int)) {
+        DWORD before = 0;
+        VirtualProtect(&__imp_GetAsyncKeyState, sizeof(function), PAGE_READWRITE, &before);
+        __imp_GetAsyncKeyState = function;
+        VirtualProtect(&__imp_GetAsyncKeyState, sizeof(function), before, &before);
+    }
+    static inline int down_ = 0;
+    SHORT(WINAPI* windows_)(int) = __imp_GetAsyncKeyState;
+};
+} // namespace
+
+TEST_CASE("editor: every dialog that asks for a name takes what is typed at once, and Enter", "[editor][focus][dialog]") {
     // The first button had the keyboard: what was typed went nowhere, and Enter kept the old name.
+    // Inside a host JUCE takes the keys from the host's message loop first, by a hook, and handles those
+    // for a text box in another way: there Enter and Escape did nothing unless let go at once.
+    const bool insideHost = GENERATE(false, true);
+    INFO((insideHost ? "inside a host" : "in a window of its own"));
+    const auto hook = insideHost ? std::make_unique<juce::detail::WindowsHooks>() : nullptr;
+    const Typist typist;
     Rig rig;
+    const auto presets = rig.userFolder.getChildFile("Presets").getChildFile("User Presets");
     const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
     const auto check = [&](const juce::String& title, const std::function<void()>& open) {
         INFO(title);
@@ -1210,10 +1264,19 @@ TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, 
         CHECK(box->getText().isNotEmpty());
         CHECK(box->getHighlightedText() == box->getText());
     };
-    const auto close = [&](int button) {
-        window()->exitModalState(button);
+    // Types over what is selected and presses a key that closes the dialog.
+    const auto typeAnd = [&](int last) {
+        for (const char key : {'G', 'R', 'O', 'W', 'L'})
+            typist.press(*window(), key);
+        CHECK(window()->getTextEditorContents("name").equalsIgnoreCase("growl")); // Caps Lock may be on
+        typist.press(*window(), last);
         ztest::pumpMessages();
-        CHECK(window() == nullptr);
+        const bool closed = window() == nullptr;
+        CHECK(closed);
+        if (!closed) { // out of the way of the next one
+            window()->exitModalState(0);
+            ztest::pumpMessages();
+        }
     };
     const auto click = [&](juce::Component& in, const juce::String& text) {
         return [&in, text] {
@@ -1227,12 +1290,19 @@ TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, 
     };
     rig.editor->showPage(ZederiaEditor::Table);
     check("Save table", click(rig.editor->page(ZederiaEditor::Table), "Save table"));
-    close(0);
+    typeAnd(VK_ESCAPE);
+    CHECK(!rig.userFolder.getChildFile("Wavetables").getChildFile("growl.wav").exists());
+    check("Save table", click(rig.editor->page(ZederiaEditor::Table), "Save table"));
+    typeAnd(VK_RETURN);
+    CHECK(rig.userFolder.getChildFile("Wavetables").getChildFile("growl.wav").existsAsFile());
     rig.editor->showPage(ZederiaEditor::Library);
     check("New folder", click(rig.editor->page(ZederiaEditor::Library), "New folder"));
-    close(0);
+    typeAnd(VK_RETURN);
+    CHECK(presets.getChildFile("growl").isDirectory());
     check("Save preset", [&] { rig.editor->keyPressed(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)); });
-    close(0);
+    typeAnd(VK_RETURN);
+    CHECK(presets.getChildFile("growl.zpreset").existsAsFile());
+    CHECK(rig.processor.session().currentPreset() == presets.getChildFile("growl.zpreset"));
     // Rename macro, by a double-click on the macro in the dock.
     rig.editor->showPage(ZederiaEditor::Synth);
     rig.frames(2);
@@ -1241,9 +1311,8 @@ TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, 
         if (chip->source() != "macro3" || !chip->onDoubleClick)
             continue;
         check("Rename macro", chip->onDoubleClick);
-        window()->getTextEditor("name")->insertTextAtCaret("Growl"); // typed: over the selected name
-        close(1);
-        CHECK(rig.processor.macroNames()[2] == "Growl");
+        typeAnd(VK_RETURN);
+        CHECK(juce::String(rig.processor.macroNames()[2]).equalsIgnoreCase("growl")); // Caps Lock may be on
         ++renamed;
     }
     CHECK(renamed > 0);
