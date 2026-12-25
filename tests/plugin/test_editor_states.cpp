@@ -617,6 +617,96 @@ TEST_CASE("editor: the FX rack offers its first empty position, and a lane's lis
     CHECK(rig.processor.plainValue(Registry::get().fxSlotOn(1, 0)) >= 0.5);
 }
 
+TEST_CASE("editor: Lock rack shows the lock wherever it is set, and Replace with is one step", "[editor][fx]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Fx);
+    auto& fx = dynamic_cast<zui::FxPage&>(rig.editor->page(ZederiaEditor::Fx));
+    auto& session = rig.processor.session();
+    rig.frames(2);
+    zui::Button* lock = nullptr;
+    for (auto* b : all<zui::Button>(fx))
+        if (b->text() == "Lock rack")
+            lock = b;
+    REQUIRE(lock != nullptr);
+    CHECK_FALSE(lock->toggled());
+    // Set in the menu (or by a project): the button is lit, so a click on it unlocks what it shows.
+    rig.processor.setRackLocked(true);
+    session.sendChangeMessage();
+    rig.frames(1);
+    CHECK(lock->toggled());
+    lock->onClick();
+    CHECK_FALSE(rig.processor.rackLocked());
+    rig.frames(1);
+    CHECK_FALSE(lock->toggled());
+    rig.processor.setRackLocked(true);
+    juce::MemoryBlock project;
+    rig.processor.getStateInformation(project);
+    rig.processor.setRackLocked(false);
+    rig.frames(1);
+    REQUIRE_FALSE(lock->toggled());
+    rig.processor.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+    rig.frames(1);
+    CHECK(lock->toggled());
+    rig.processor.setRackLocked(false);
+
+    // Replacing an effect took two undos, with an empty slot between them.
+    const auto type = [](const char* id) { return Registry::get().effectIndex(id); };
+    REQUIRE(fx.insertEffect(0, 0, type("drive")));
+    REQUIRE(fx.insertEffect(0, 1, type("reverb")));
+    rig.frames(2);
+    session.setValue(Registry::get().fxSlotMix(0, 0), 0.4);
+    REQUIRE(session.addRoute("lfo1", Registry::get().fxSlotMix(0, 0), 0.3) == 0);
+    const Patch before = rig.processor.snapshot();
+    const int step = session.history().current();
+    REQUIRE(fx.replaceEffect(0, 0, type("chorus")));
+    rig.frames(2);
+    CHECK(session.history().current() == step + 1);
+    CHECK(session.history().undoLabel() == "Replace Drive with Chorus in Lane A");
+    CHECK(fx.slotType(0, 0) == type("chorus"));
+    CHECK(fx.slotType(0, 1) == type("reverb"));
+    CHECK(fx.slotCount(0) == 2);
+    REQUIRE(session.undo());
+    rig.frames(2);
+    CHECK(rig.processor.snapshot() == before);
+    REQUIRE(session.redo());
+    CHECK(fx.slotType(0, 0) == type("chorus"));
+    // In a full lane too.
+    while (fx.slotCount(0) < zed::kNumFxSlots)
+        REQUIRE(fx.insertEffect(0, fx.slotCount(0), type("utility")));
+    REQUIRE(fx.replaceEffect(0, zed::kNumFxSlots - 1, type("delay")));
+    CHECK(fx.slotCount(0) == zed::kNumFxSlots);
+    CHECK(fx.slotType(0, zed::kNumFxSlots - 1) == type("delay"));
+}
+
+TEST_CASE("editor: an effect's row in the chain offers what its help says, presets too", "[editor][fx][menu]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Fx);
+    auto& fx = dynamic_cast<zui::FxPage&>(rig.editor->page(ZederiaEditor::Fx));
+    REQUIRE(fx.insertEffect(0, 0, Registry::get().effectIndex("chorus")));
+    rig.frames(2);
+    zui::Widget* row = nullptr;
+    for (auto* w : all<zui::Widget>(fx))
+        if (w->getTitle().contains("Lane A slot 1: Chorus"))
+            row = w;
+    REQUIRE(row != nullptr);
+    row->mouseDown(mouse(*row, row->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys::rightButtonModifier));
+    auto* menu = juce::Component::getCurrentlyModalComponent();
+    REQUIRE(menu != nullptr);
+    juce::StringArray items;
+    const std::function<void(juce::Component&)> read = [&](juce::Component& c) {
+        if (auto* handler = c.getAccessibilityHandler())
+            items.add(handler->getTitle());
+        for (auto* child : c.getChildren())
+            read(*child);
+    };
+    read(*menu);
+    juce::PopupMenu::dismissAllActiveMenus();
+    ztest::pumpMessages();
+    INFO(items.joinIntoString(", "));
+    for (const char* item : {"Edit", "Move to", "Replace with", "Save effect preset...", "Load effect preset", "Copy effect", "Paste effect here", "Remove"})
+        CHECK(items.contains(item));
+}
+
 TEST_CASE("editor: the MOD page's actions follow the routes, the search and the selection", "[editor][mod]") {
     Rig rig;
     rig.editor->showPage(ZederiaEditor::Mod);
