@@ -62,11 +62,11 @@ public:
 
 private:
     void reload();
-    void showProcessMenu();
-    void showMorphMenu();
-    void showSortMenu();
-    void showResynthMenu();
-    void showExportMenu();
+    void showProcessMenu(Button& under);
+    void showMorphMenu(Button& under);
+    void showSortMenu(Button& under);
+    void showResynthMenu(Button& under);
+    void showExportMenu(Button& under);
     void saveTableAs();
     juce::File tableFile(const juce::String& name) const; // in the person's Wavetables folder
     void saveTable(const juce::String& name); // over a table of that name, if there is one: saveTableAs asks first

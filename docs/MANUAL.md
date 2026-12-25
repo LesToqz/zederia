@@ -203,8 +203,9 @@ The wavetable workshop for the oscillator chosen at the top (Osc 1, 2 or 3). A t
 - **Harmonics**: the level (top) and phase (bottom) of each harmonic of the frame; drag across
   the bars to draw them, and right-click for operations.
 - **Import** makes a table from audio (single cycles, recordings, spectral snapshots) or an
-  image, with a preview before it is kept. **Export** writes the table, the selection or each
-  frame as a single-cycle file. **Process** (normalize, fades, filters, splits and more),
+  image, with a preview before it is kept; **Audition** plays the result, and nothing changes until
+  you keep it. **Export** writes the table, the selection or each frame as a single-cycle file (it
+  asks before it replaces files of those names). **Process** (normalize, fades, filters, splits and more),
   **Morph**, **Sort** (by brightness, partials or fundamental) and **Resynth** (bake a warp or the
   whole sound into a table, or an LFO shape into a frame) work on the selected frames or all.
 - **Save table** keeps it in `Documents\Zederia\Wavetables`, where the oscillator then finds it by

@@ -1133,6 +1133,67 @@ TEST_CASE("editor: an audition in the import wizard leaves the patch and its und
     CHECK(rig.processor.snapshot() == start);
 }
 
+TEST_CASE("editor: the import wizard's parts stand clear of each other", "[editor][table][import]") {
+    // The box for the cycle's length lay over the right end of "Snap to zero crossings".
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    table.showImport();
+    rig.frames(2);
+    auto& wizard = table.importWizard();
+    int parts = 0;
+    for (auto* a : wizard.getChildren()) {
+        if (!a->isVisible())
+            continue;
+        ++parts;
+        INFO(a->getTitle() << " " << a->getBounds().toString());
+        CHECK(wizard.getLocalBounds().contains(a->getBounds()));
+        for (auto* b : wizard.getChildren())
+            if (b != a && b->isVisible()) {
+                INFO(b->getTitle() << " " << b->getBounds().toString());
+                CHECK_FALSE(a->getBounds().intersects(b->getBounds()));
+            }
+    }
+    CHECK(parts > 15);
+    rig.snapshot("table_import");
+}
+
+TEST_CASE("editor: the workshop's menus open at their buttons", "[editor][table][menu]") {
+    // They opened at the bottom left of the page, and Thin's under Reverse.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    rig.frames(2);
+    const auto menuOf = [&](const std::function<void()>& open) {
+        open();
+        auto* menu = juce::Component::getCurrentlyModalComponent();
+        REQUIRE(menu != nullptr);
+        const auto at = menu->getScreenBounds();
+        juce::PopupMenu::dismissAllActiveMenus();
+        ztest::pumpMessages();
+        CHECK(juce::Component::getCurrentlyModalComponent() == nullptr);
+        return at;
+    };
+    for (auto* tabs : all<zui::TabStrip>(table))
+        if (tabs->getTitle() == "Workshop views")
+            tabs->setSelected(2); // the formula view, for its Formulas button
+    rig.frames(1);
+    int tried = 0;
+    for (const char* text : {"Export", "Morph", "Process", "Sort", "Resynth", "Thin", "Formulas"})
+        for (auto* b : all<zui::Button>(table))
+            if (b->text() == text) {
+                INFO(text);
+                const auto button = b->getScreenBounds();
+                const auto menu = menuOf(b->onClick);
+                // Against the button, below or above it, and beginning over it or ending there.
+                CHECK((std::abs(menu.getY() - button.getBottom()) < 12 || std::abs(menu.getBottom() - button.getY()) < 12));
+                CHECK(menu.getX() < button.getRight());
+                CHECK(menu.getRight() > button.getX());
+                ++tried;
+            }
+    CHECK(tried == 7);
+}
+
 TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, the old name selected", "[editor][focus][dialog]") {
     // The first button had the keyboard: what was typed went nowhere, and Enter kept the old name.
     Rig rig;
@@ -1187,6 +1248,47 @@ TEST_CASE("editor: every dialog that asks for a name has the cursor in its box, 
     }
     CHECK(renamed > 0);
     CHECK(rig.processor.session().history().undoLabel() == "Rename macro 3");
+}
+
+TEST_CASE("editor: the frames as files ask before they replace files of those names", "[editor][table][export]") {
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    juce::String told;
+    rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+    const juce::File folder = rig.userFolder.getChildFile("Cycles");
+    folder.createDirectory();
+    table.setFrame(0);
+    table.setFrame(2, false, true); // the first and the third
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    table.exportFrames(folder);
+    CHECK(window() == nullptr);
+    CHECK(folder.getNumberOfChildFiles(juce::File::findFiles) == 2);
+    CHECK(told.startsWith("2 files written to "));
+    const auto files = folder.findChildFiles(juce::File::findFiles, false);
+    REQUIRE(files.size() == 2);
+    REQUIRE(files[0].replaceWithText("mine"));
+    told.clear();
+    table.exportFrames(folder);
+    ztest::pumpMessages(); // the question opens a moment later
+    REQUIRE(window() != nullptr);
+    CHECK(window()->getName() == "Replace files");
+    CHECK(files[0].loadFileAsString() == "mine");
+    window()->exitModalState(0);
+    ztest::pumpMessages();
+    CHECK(files[0].loadFileAsString() == "mine");
+    CHECK(told.isEmpty());
+    table.exportFrames(folder);
+    ztest::pumpMessages();
+    REQUIRE(window() != nullptr);
+    window()->exitModalState(1);
+    ztest::pumpMessages();
+    CHECK(files[0].loadFileAsString() != "mine");
+    table.setFrame(1);
+    REQUIRE(files[1].deleteFile());
+    REQUIRE(files[0].deleteFile());
+    table.exportFrames(folder);
+    CHECK(told.startsWith("1 file written to "));
 }
 
 TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {

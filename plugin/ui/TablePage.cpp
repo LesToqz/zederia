@@ -398,7 +398,7 @@ public:
     void mouseDown(const juce::MouseEvent& e) override {
         grabKeyboardFocus();
         if (e.mods.isPopupMenu()) {
-            showMenu();
+            showMenu(e.getScreenPosition());
             return;
         }
         const auto l = layout();
@@ -439,7 +439,7 @@ public:
             page_.finish(dragPhase_ ? "Draw phases" : "Draw harmonics");
         editing_ = false;
     }
-    void showMenu() {
+    void showMenu(juce::Point<int> at) { // a place on the screen
         juce::PopupMenu menu;
         const auto op = [this](const juce::String& label, zed::HarmonicOp o, int n, double amount) {
             const auto selection = page_.selectedFrames();
@@ -476,7 +476,7 @@ public:
         menu.addSubMenu("Show", show);
         menu.addItem("Draw odd harmonics only", true, parity == 1, [this] { parity = parity == 1 ? 0 : 1; repaint(); });
         menu.addItem("Draw even harmonics only", true, parity == 2, [this] { parity = parity == 2 ? 0 : 2; repaint(); });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(juce::Rectangle<int>(1, 1).withPosition(at)));
     }
 
 private:
@@ -704,8 +704,7 @@ public:
         area.removeFromTop(6);
         row = area.removeFromTop(26);
         placeRow(row, {{&left_, 56}, {&right_, 60}, {&mid_, 50}, {&split_, 200}, {&snap_, 150}}, 4);
-        row.removeFromLeft(470);
-        cycleField_.setBounds(row.removeFromLeft(150));
+        cycleField_.setBounds(row.withLeft(snap_.getRight() + 12).withWidth(210));
         area.removeFromTop(8);
         auto bottom = area.removeFromBottom(30);
         commit_.setBounds(bottom.removeFromRight(100));
@@ -950,6 +949,11 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
         group.push_back(&b);
         return b;
     };
+    // A button that opens a menu, which opens under it.
+    const auto menuButton = [&](std::vector<juce::Component*>& group, const juce::String& text, Glyph glyph, const juce::String& help, std::function<void(Button&)> open) {
+        auto& b = button(group, text, glyph, help, {});
+        b.onClick = [&b, open = std::move(open)] { open(b); };
+    };
     for (int o = 0; o < 3; ++o) {
         oscButtons_[o] = &button(toolbar_, "Osc " + juce::String(o + 1), Glyph::None, "Edit this oscillator's table.", [this, o] { setOsc(o); });
         oscButtons_[o]->toggleRole = true;
@@ -957,12 +961,12 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
     name_ = &parts_.add<Caption>(*this, "", kTextBody, false);
     toolbar_.push_back(name_);
     button(toolbar_, "Import", Glyph::Folder, "Make a table from audio or an image, with a preview before it is kept.", [this] { showImport(); });
-    button(toolbar_, "Export", Glyph::Save, "Write the table, the selection, or each frame as a single-cycle file.", [this] { showExportMenu(); });
+    menuButton(toolbar_, "Export", Glyph::Save, "Write the table, the selection, or each frame as a single-cycle file.", [this](Button& b) { showExportMenu(b); });
     button(toolbar_, "Save table", Glyph::Save, "Save the table in your Wavetables folder; the oscillator then plays it by name.", [this] { saveTableAs(); });
-    button(toolbar_, "Morph", Glyph::None, "How the positions between key frames are made, and baking them into frames.", [this] { showMorphMenu(); });
-    button(toolbar_, "Process", Glyph::None, "Normalize, fades, filters, splits and more, on the selected frames or all.", [this] { showProcessMenu(); });
-    button(toolbar_, "Sort", Glyph::None, "Reorder the frames by brightness, partials or fundamental.", [this] { showSortMenu(); });
-    button(toolbar_, "Resynth", Glyph::Wand, "Bake a warp or the whole sound into a table; turn an LFO shape into a frame.", [this] { showResynthMenu(); });
+    menuButton(toolbar_, "Morph", Glyph::None, "How the positions between key frames are made, and baking them into frames.", [this](Button& b) { showMorphMenu(b); });
+    menuButton(toolbar_, "Process", Glyph::None, "Normalize, fades, filters, splits and more, on the selected frames or all.", [this](Button& b) { showProcessMenu(b); });
+    menuButton(toolbar_, "Sort", Glyph::None, "Reorder the frames by brightness, partials or fundamental.", [this](Button& b) { showSortMenu(b); });
+    menuButton(toolbar_, "Resynth", Glyph::Wand, "Bake a warp or the whole sound into a table; turn an LFO shape into a frame.", [this](Button& b) { showResynthMenu(b); });
 
     button(frameButtons_, "Insert", Glyph::Plus, "Insert a copy of the current frame after it.", [this] {
         const int at = frame_ + 1;
@@ -972,11 +976,11 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
     });
     button(frameButtons_, "Duplicate", Glyph::Copy, "Duplicate the selected frames.", [this] { duplicateSelected(); });
     button(frameButtons_, "Delete", Glyph::Trash, "Delete the selected frames.", [this] { deleteSelected(); });
-    button(frameButtons_, "Thin", Glyph::None, "Keep every second (or Nth) frame.", [this] {
+    menuButton(frameButtons_, "Thin", Glyph::None, "Keep every second (or Nth) frame.", [this](Button& b) {
         juce::PopupMenu menu;
         for (const int n : {2, 3, 4, 8})
             menu.addItem("Keep every " + juce::String(n), [this, n] { apply("Thin frames by " + juce::String(n), [n](zed::Wavetable& t) { return zed::thinFrames(t, n); }); setFrame(0); });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(frameButtons_.back()));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&b));
     });
     button(frameButtons_, "Crop", Glyph::None, "Keep only the selected frames.", [this] {
         const auto selection = selectedFrames();
@@ -1072,7 +1076,7 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
     auto& applyButton = button(formulaParts_, "Apply", Glyph::None, "Write the frames with the formula (Enter).", [this] { applyFormula(); });
     applyButton.accentStyle = true;
     applyButton.family = Family::Sources;
-    button(formulaParts_, "Formulas", Glyph::None, "Factory formulas and yours.", [this] {
+    menuButton(formulaParts_, "Formulas", Glyph::None, "Factory formulas and yours.", [this](Button& under) {
         juce::PopupMenu menu;
         for (const auto& f : kFormulas)
             menu.addItem(f.name, [this, &f] {
@@ -1096,7 +1100,7 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
             userList.getParentDirectory().createDirectory();
             userList.appendText(formula_.getText().trim() + "\n");
         });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
     });
     wizard_ = std::make_unique<ImportWizard>(ctx, *this);
     addChildComponent(*wizard_);
@@ -1296,7 +1300,7 @@ void TablePage::applyFormula() {
     formulaError_.setText(ok ? juce::String("Applied.") : str(error));
 }
 
-void TablePage::showProcessMenu() {
+void TablePage::showProcessMenu(Button& under) {
     juce::PopupMenu menu;
     const auto op = [this](const juce::String& label, zed::ProcessOp o, int n) {
         const auto selection = selectedFrames();
@@ -1343,10 +1347,10 @@ void TablePage::showProcessMenu() {
             });
     menu.addSubMenu("Subtract another oscillator's spectrum", subtract);
     menu.addItem("Trim silent frames", [this] { apply("Trim silent frames", [](zed::Wavetable& t) { return zed::trimSilentFrames(t) > 0 && !t.frames.empty(); }); });
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
 }
 
-void TablePage::showMorphMenu() {
+void TablePage::showMorphMenu(Button& under) {
     juce::PopupMenu menu;
     static const std::pair<const char*, zed::MorphMode> modes[] = {{"None (key frames only)", zed::MorphMode::None}, {"Crossfade", zed::MorphMode::Crossfade},
                                                                   {"Spectral", zed::MorphMode::Spectral}, {"Spectral, fundamental aligned", zed::MorphMode::SpectralAligned},
@@ -1361,10 +1365,10 @@ void TablePage::showMorphMenu() {
     menu.addSeparator();
     for (const int n : {32, 64, 128, 256})
         menu.addItem("Bake the morph into " + juce::String(n) + " frames", [this, n] { apply("Bake morph into " + juce::String(n), [n](zed::Wavetable& t) { zed::bakeMorph(t, n); return true; }); });
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
 }
 
-void TablePage::showSortMenu() {
+void TablePage::showSortMenu(Button& under) {
     juce::PopupMenu menu;
     static const std::pair<const char*, zed::SortKey> keys[] = {{"Brightest peak", zed::SortKey::BrightestPeak}, {"Average brightness", zed::SortKey::Brightness},
                                                                {"Strongest partial", zed::SortKey::StrongestPartial}, {"Number of partials", zed::SortKey::ActivePartials},
@@ -1375,10 +1379,10 @@ void TablePage::showSortMenu() {
         menu.addItem(juce::String("By ") + name + ", descending", [this, k, name] { apply(juce::String("Sort by ") + name, [k](zed::Wavetable& t) { zed::sortFrames(t, k, true); return true; }); });
     }
     menu.addItem("Invert the order", [this] { apply("Invert order", [](zed::Wavetable& t) { zed::reverseFrames(t); return true; }); });
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
 }
 
-void TablePage::showResynthMenu() {
+void TablePage::showResynthMenu(Button& under) {
     juce::PopupMenu menu;
     const juce::String m = "osc" + juce::String(osc_ + 1);
     const int mode = static_cast<int>(ctx_.processor.plainValue(reg().indexOf((m + ".warp_a.mode").toStdString())));
@@ -1419,10 +1423,10 @@ void TablePage::showResynthMenu() {
             apply("LFO " + juce::String(l + 1) + " shape to frame " + juce::String(at + 1), [f, at](zed::Wavetable& t) { t.frames[static_cast<std::size_t>(at)] = f; return true; });
         });
     menu.addSubMenu("Shape to wave (into this frame)", lfos);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
 }
 
-void TablePage::showExportMenu() {
+void TablePage::showExportMenu(Button& under) {
     juce::PopupMenu menu;
     const auto save = [this](zed::Wavetable table, const juce::String& title) {
         auto chooser = std::make_shared<juce::FileChooser>(title, ctx_.prefs.userContentFolder().getChildFile("Wavetables").getChildFile(str(table.name.empty() ? "Table" : table.name) + ".wav"), "*.wav");
@@ -1442,18 +1446,50 @@ void TablePage::showExportMenu() {
     menu.addItem("Each frame as a single-cycle file...", [this] {
         auto chooser = std::make_shared<juce::FileChooser>("Folder for single cycles", ctx_.prefs.userContentFolder());
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, chooser](const juce::FileChooser& fc) {
-            const juce::File folder = fc.getResult();
-            if (!folder.isDirectory())
-                return;
-            const auto files = zed::exportSingleCycles(*table_, selectedFrames());
-            for (std::size_t i = 0; i < files.size(); ++i)
-                folder.getChildFile(str(table_->name.empty() ? "Cycle" : table_->name) + " " + juce::String(static_cast<int>(i) + 1).paddedLeft('0', 3) + ".wav")
-                    .replaceWithData(files[i].data(), files[i].size());
-            if (ctx_.notify)
-                ctx_.notify(juce::String(static_cast<int>(files.size())) + " files written to " + folder.getFullPathName());
+            if (fc.getResult().isDirectory())
+                exportFrames(fc.getResult());
         });
     });
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&under));
+}
+
+void TablePage::exportFrames(const juce::File& folder) {
+    struct Cycle {
+        juce::File file;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::vector<Cycle> cycles;
+    int there = 0;
+    const juce::String name = juce::File::createLegalFileName(str(table_->name.empty() ? "Cycle" : table_->name));
+    for (auto& bytes : zed::exportSingleCycles(*table_, selectedFrames())) {
+        const juce::String number = juce::String(static_cast<int>(cycles.size()) + 1).paddedLeft('0', 3);
+        cycles.push_back({folder.getChildFile(name + " " + number + ".wav"), std::move(bytes)});
+        there += cycles.back().file.exists() ? 1 : 0;
+    }
+    juce::Component::SafePointer<TablePage> safe(this);
+    const auto write = [safe, folder, cycles = std::move(cycles)] {
+        int written = 0;
+        for (const Cycle& c : cycles)
+            written += c.file.replaceWithData(c.bytes.data(), c.bytes.size()) ? 1 : 0;
+        if (safe != nullptr && safe->ctx_.notify)
+            safe->ctx_.notify(written == static_cast<int>(cycles.size()) ? counted(written, "file") + " written to " + folder.getFullPathName()
+                                                                        : "Only " + juce::String(written) + " of " + counted(static_cast<int>(cycles.size()), "file") +
+                                                                              " could be written to " + folder.getFullPathName());
+    };
+    if (there == 0) {
+        write();
+        return;
+    }
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                     .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                     .withTitle("Replace files")
+                                     .withMessage(folder.getFullPathName() + " has " + counted(there, "file") + (there == 1 ? " of that name" : " of those names") + " already. Replace " + (there == 1 ? "it?" : "them?"))
+                                     .withButton("Replace", 1)
+                                     .withButton("Cancel", 0),
+                                 [write](int replace) {
+                                     if (replace == 1)
+                                         write();
+                                 });
 }
 
 void TablePage::saveTableAs() {
