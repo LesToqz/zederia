@@ -125,8 +125,7 @@ public:
         if (key == juce::KeyPress::rightKey) { page_.setFrame(juce::jmin(page_.table().size() - 1, page_.frame() + 1), shift); return true; }
         if (key == juce::KeyPress::leftKey) { page_.setFrame(juce::jmax(0, page_.frame() - 1), shift); return true; }
         if (key == juce::KeyPress::deleteKey) {
-            const auto r = page_.range();
-            page_.apply("Delete frames", [r](zed::Wavetable& t) { return zed::deleteFrames(t, r); });
+            page_.deleteSelected();
             return true;
         }
         return false;
@@ -442,10 +441,9 @@ public:
     void showMenu() {
         juce::PopupMenu menu;
         const auto op = [this](const juce::String& label, zed::HarmonicOp o, int n, double amount) {
-            const auto r = page_.range();
+            const auto selection = page_.selectedFrames();
             page_.apply(label, [=](zed::Wavetable& t) {
-                const int last = r.last < 0 ? t.size() - 1 : r.last;
-                for (int f = r.first; f <= last; ++f)
+                for (const int f : zed::selectedFrames(t, selection))
                     zed::applyHarmonicOp(t.frames[static_cast<std::size_t>(f)], o, n, amount, static_cast<std::uint64_t>(f + 1) * 7919u);
                 return true;
             });
@@ -960,19 +958,19 @@ TablePage::TablePage(Context& ctx) : Page(ctx) {
         apply("Insert frame", [at, copy](zed::Wavetable& t) { return zed::insertFrame(t, at, copy); });
         setFrame(at);
     });
-    button(frameButtons_, "Duplicate", Glyph::Copy, "Duplicate the selected frames.", [this] { const auto r = range(); apply("Duplicate frames", [r](zed::Wavetable& t) { return zed::duplicateFrames(t, r); }); });
-    button(frameButtons_, "Delete", Glyph::Trash, "Delete the selected frames.", [this] {
-        const auto r = range();
-        apply("Delete frames", [r](zed::Wavetable& t) { return zed::deleteFrames(t, r); });
-        setFrame(juce::jmin(frame_, table_->size() - 1));
-    });
+    button(frameButtons_, "Duplicate", Glyph::Copy, "Duplicate the selected frames.", [this] { duplicateSelected(); });
+    button(frameButtons_, "Delete", Glyph::Trash, "Delete the selected frames.", [this] { deleteSelected(); });
     button(frameButtons_, "Thin", Glyph::None, "Keep every second (or Nth) frame.", [this] {
         juce::PopupMenu menu;
         for (const int n : {2, 3, 4, 8})
             menu.addItem("Keep every " + juce::String(n), [this, n] { apply("Thin frames by " + juce::String(n), [n](zed::Wavetable& t) { return zed::thinFrames(t, n); }); setFrame(0); });
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(frameButtons_.back()));
     });
-    button(frameButtons_, "Crop", Glyph::None, "Keep only the selected frames.", [this] { const auto r = range(); apply("Crop to selection", [r](zed::Wavetable& t) { return zed::cropFrames(t, r); }); setFrame(0); });
+    button(frameButtons_, "Crop", Glyph::None, "Keep only the selected frames.", [this] {
+        const auto selection = selectedFrames();
+        apply("Crop to selection", [selection](zed::Wavetable& t) { return zed::cropFrames(t, selection); });
+        setFrame(0);
+    });
     button(frameButtons_, "Reverse", Glyph::None, "Reverse the order of the frames.", [this] { apply("Reverse frames", [](zed::Wavetable& t) { zed::reverseFrames(t); return true; }); });
 
     strip_ = std::make_unique<FrameStrip>(*this);
@@ -1137,10 +1135,40 @@ void TablePage::structureChanged() {
         reload();
 }
 
-zed::FrameSelection TablePage::range() const {
+zed::FrameSelection TablePage::selectedFrames() const {
     if (selection_.empty())
         return zed::oneFrame(frame_);
-    return {*selection_.begin(), *selection_.rbegin()};
+    return zed::pickedFrames({selection_.begin(), selection_.end()});
+}
+
+void TablePage::deleteSelected() {
+    const auto selection = selectedFrames();
+    const int before = table_->size();
+    apply("Delete frames", [selection](zed::Wavetable& t) { return zed::deleteFrames(t, selection); });
+    if (table_->size() < before) // refused when it would leave no frame
+        setFrame(frame_);        // not the frames that moved up to the places of those deleted
+}
+
+void TablePage::duplicateSelected() {
+    const auto selection = selectedFrames();
+    const int before = table_->size();
+    apply("Duplicate frames", [selection](zed::Wavetable& t) { return zed::duplicateFrames(t, selection); });
+    if (table_->size() == before)
+        return;
+    // Where each frame is now: the copies of a run of selected frames went in after its last one.
+    std::vector<int> place;
+    for (int f = 0, at = 0, run = 0; f < before; ++f, ++at) {
+        place.push_back(at);
+        run = selection_.count(f) > 0 ? run + 1 : 0;
+        if (run > 0 && selection_.count(f + 1) == 0)
+            at += run;
+    }
+    std::set<int> moved;
+    for (const int f : selection_)
+        moved.insert(place[static_cast<std::size_t>(f)]);
+    setFrame(place[static_cast<std::size_t>(frame_)]);
+    selection_ = std::move(moved);
+    strip_->repaint();
 }
 
 void TablePage::setFrame(int frame, bool extend, bool toggle) {
@@ -1239,7 +1267,7 @@ void TablePage::applyFormula() {
     request.domain = formulaDomain_ == 0 ? zed::FormulaDomain::Wave : zed::FormulaDomain::Harmonics;
     request.expression = formula_.getText().toStdString();
     request.phaseExpression = phaseFormula_.getText().toStdString();
-    request.scope = formulaScope_ == 0 ? zed::oneFrame(frame_) : formulaScope_ == 1 ? range() : zed::allFrames();
+    request.scope = formulaScope_ == 0 ? zed::oneFrame(frame_) : formulaScope_ == 1 ? selectedFrames() : zed::allFrames();
     request.selectedFrame = frame_;
     request.normalize = true;
     std::string error;
@@ -1254,8 +1282,8 @@ void TablePage::applyFormula() {
 void TablePage::showProcessMenu() {
     juce::PopupMenu menu;
     const auto op = [this](const juce::String& label, zed::ProcessOp o, int n) {
-        const auto r = range();
-        apply(label, [=](zed::Wavetable& t) { zed::processFrames(t, r, o, n); return true; });
+        const auto selection = selectedFrames();
+        apply(label, [=](zed::Wavetable& t) { zed::processFrames(t, selection, o, n); return true; });
     };
     menu.addSectionHeader("On the selected frames (" + juce::String(static_cast<int>(selection_.size())) + ")");
     menu.addItem("Normalize each", [op] { op("Normalize each", zed::ProcessOp::NormalizeEach, 0); });
@@ -1391,7 +1419,7 @@ void TablePage::showExportMenu() {
     menu.addItem("Whole table...", [this, save] { save(*table_, "Export the table"); });
     menu.addItem("Selected frames...", [this, save] {
         zed::Wavetable part = *table_;
-        zed::cropFrames(part, range());
+        zed::cropFrames(part, selectedFrames());
         save(part, "Export the selection");
     });
     menu.addItem("Each frame as a single-cycle file...", [this] {
@@ -1400,7 +1428,7 @@ void TablePage::showExportMenu() {
             const juce::File folder = fc.getResult();
             if (!folder.isDirectory())
                 return;
-            const auto files = zed::exportSingleCycles(*table_, range());
+            const auto files = zed::exportSingleCycles(*table_, selectedFrames());
             for (std::size_t i = 0; i < files.size(); ++i)
                 folder.getChildFile(str(table_->name.empty() ? "Cycle" : table_->name) + " " + juce::String(static_cast<int>(i) + 1).paddedLeft('0', 3) + ".wav")
                     .replaceWithData(files[i].data(), files[i].size());
@@ -1416,32 +1444,54 @@ void TablePage::saveTableAs() {
     dialog->addTextEditor("name", str(table_->name.empty() ? "My Table" : table_->name), "Name");
     dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this, dialog](int result) {
-        if (result != 1)
+    juce::Component::SafePointer<TablePage> safe(this);
+    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog](int result) {
+        if (result != 1 || safe == nullptr)
             return;
         const juce::String name = juce::File::createLegalFileName(dialog->getTextEditorContents("name").trim());
         if (name.isEmpty())
             return;
-        zed::Wavetable table = *table_;
-        table.name = name.toStdString();
-        const auto bytes = zed::encodeWavetable(table);
-        const juce::File file = juce::File(ctx_.processor.library().userDir().empty() ? ctx_.prefs.userContentFolder().getFullPathName()
-                                                                                         : str(ctx_.processor.library().userDir()))
-                                    .getChildFile("Wavetables").getChildFile(name + ".wav");
-        file.getParentDirectory().createDirectory();
-        if (!file.replaceWithData(bytes.data(), bytes.size())) {
-            if (ctx_.notify)
-                ctx_.notify("Could not write " + file.getFullPathName());
+        if (!safe->tableFile(name).existsAsFile()) {
+            safe->saveTable(name);
             return;
         }
-        const std::string ref = "user:" + name.toStdString();
-        ctx_.session.edit("Save table " + name, [&](zed::Patch& p) {
-            p.tables[static_cast<std::size_t>(osc_)] = ref;
-            p.tableData[static_cast<std::size_t>(osc_)] = {};
-            return true;
-        });
-        reload();
+        // Presets and oscillators play a saved table by its name, so replacing one always asks first.
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                         .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                         .withTitle("Replace table")
+                                         .withMessage("\"" + name + "\" is in your Wavetables folder already. Replace it? Every oscillator and preset that uses it plays the new table then.")
+                                         .withButton("Replace", 1)
+                                         .withButton("Cancel", 0),
+                                     [safe, name](int replace) {
+                                         if (replace == 1 && safe != nullptr)
+                                             safe->saveTable(name);
+                                     });
     }), false);
+}
+
+juce::File TablePage::tableFile(const juce::String& name) const {
+    return ctx_.userFolder().getChildFile("Wavetables").getChildFile(name + ".wav");
+}
+
+void TablePage::saveTable(const juce::String& name) {
+    zed::Wavetable table = *table_;
+    table.name = name.toStdString();
+    const auto bytes = zed::encodeWavetable(table);
+    const juce::File file = tableFile(name);
+    file.getParentDirectory().createDirectory();
+    if (!file.replaceWithData(bytes.data(), bytes.size())) {
+        if (ctx_.notify)
+            ctx_.notify("Could not write " + file.getFullPathName());
+        return;
+    }
+    ctx_.processor.tableFileReplaced(file);
+    const std::string ref = "user:" + name.toStdString();
+    ctx_.session.edit("Save table " + name, [&](zed::Patch& p) {
+        p.tables[static_cast<std::size_t>(osc_)] = ref;
+        p.tableData[static_cast<std::size_t>(osc_)] = {};
+        return true;
+    });
+    reload();
 }
 
 namespace {

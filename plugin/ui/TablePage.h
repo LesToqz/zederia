@@ -36,7 +36,9 @@ public:
     int frame() const { return frame_; }
     void setFrame(int frame, bool extendSelection = false, bool toggle = false);
     const std::set<int>& selection() const { return selection_; }
-    zed::FrameSelection range() const; // the selection as one run (first to last selected)
+    zed::FrameSelection selectedFrames() const; // the frames selected, and none between them
+    void deleteSelected();    // the frame at the current one's place is selected then
+    void duplicateSelected(); // the frames selected stay so, in their new places
     // Applies a change to a copy of the table, plays it and records it as one undo step. While
     // `live`, the change is played but not recorded (a stroke in progress; finish() records it).
     void apply(const juce::String& label, const std::function<bool(zed::Wavetable&)>& change, bool live = false);
@@ -63,6 +65,8 @@ private:
     void showResynthMenu();
     void showExportMenu();
     void saveTableAs();
+    juce::File tableFile(const juce::String& name) const; // in the person's Wavetables folder
+    void saveTable(const juce::String& name); // over a table of that name, if there is one: saveTableAs asks first
     void applyFormula();
     void layoutRightTab();
     void updateTools();

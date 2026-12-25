@@ -39,6 +39,10 @@ bool clipFromFile(std::span<const std::uint8_t> bytes, Clip& clip, std::string& 
 // `markers`), and the end of the track at the clip's length.
 std::vector<std::uint8_t> clipToFile(const Clip& clip, int ticksPerQuarter = 960, bool markers = true);
 
+// The same file with an empty track after its own (format 1). FL Studio imports a file of one track over
+// the notes a pattern has, and asks first about one of several.
+std::vector<std::uint8_t> withEmptyTrack(std::span<const std::uint8_t> file);
+
 // "C major", "F# minor", "Bb major" and the like: the tonic's pitch class (0..11) and mode.
 // False when the text does not name a key.
 bool parseKey(std::string_view text, int& tonic, bool& minor);

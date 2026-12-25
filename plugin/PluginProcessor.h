@@ -195,6 +195,8 @@ public:
     // A table edited in the workshop, while the pointer moves: kept in the document at once and
     // built on a worker thread, which hands it to the engine (plan 5.8: audio within 50 ms).
     void setTableLive(int osc, std::shared_ptr<const zed::Wavetable> table);
+    // A table file was written again: the oscillators that play it by name play the new one.
+    void tableFileReplaced(const juce::File& file);
     // Milliseconds from the last setTableLive() to the engine having the new table; -1 while building.
     double lastTableLatencyMs() const { return tableLatencyMs_.load(std::memory_order_relaxed); }
     bool tableBuildPending() const;

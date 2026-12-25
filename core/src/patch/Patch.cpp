@@ -1,8 +1,20 @@
 #include "zederia/patch/Patch.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace zed {
+
+std::uint64_t RouteId::next() {
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+
+void keepRouteIds(Patch& next, const Patch& before) {
+    for (std::size_t r = 0; r < std::min(next.routes.size(), before.routes.size()); ++r)
+        if (next.routes[r] == before.routes[r])
+            next.routes[r].id = before.routes[r].id;
+}
 
 Patch::Patch() {
     const auto& reg = Registry::get();

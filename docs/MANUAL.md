@@ -207,7 +207,9 @@ The wavetable workshop for the oscillator chosen at the top (Osc 1, 2 or 3). A t
   **Morph**, **Sort** (by brightness, partials or fundamental) and **Resynth** (bake a warp or the
   whole sound into a table, or an LFO shape into a frame) work on the selected frames or all.
 - **Save table** keeps it in `Documents\Zederia\Wavetables`, where the oscillator then finds it by
-  name. A table you edit and do not save stays inside the preset.
+  name. Under a name that is there already it asks first: every oscillator and preset that uses the
+  old table plays the new one once it is replaced. A table you edit and do not save stays inside the
+  preset.
 
 ## 8. The PLAY page
 
@@ -292,15 +294,18 @@ page stays in full screen for when you return.
   its notes at its next edit.
 - **Copy to DAW** puts the clip in the host. In FL Studio it goes into the piano roll of Zederia's
   own channel: the click on the button selects the channel, Zederia asks FL to show that channel's
-  piano roll (as F7 does, opening it if it is closed) and the notes go in there, added to the
-  pattern it shows. The clip is on the clipboard too, so Ctrl+V in the piano roll pastes it again.
-  In other hosts the clip is on the Windows clipboard as a MIDI file, as Explorer's Copy puts
-  files: paste it into a host that takes pasted files, or into a folder. **Drag to host** works in
-  every host.
+  piano roll (as F7 does, opening it if it is closed) and the notes go in there, added to those of the
+  pattern it shows. FL's import window opens for a moment on the way: FL would replace the pattern's
+  notes unless **Blend with existing data** is on in it, so Zederia switches that on. Should the window
+  stay open (another version of FL Studio may draw it differently), switch Blend on yourself and press
+  Accept. The clip is on the clipboard too, so Ctrl+V in the piano roll adds it again. In other hosts
+  the clip is on the Windows clipboard as a MIDI file, as Explorer's Copy puts files: paste it into a
+  host that takes pasted files, or into a folder. **Drag to host** works in every host; dropped on
+  FL's piano roll the clip replaces the notes there, as any MIDI file does.
 - **Copy** under Clip puts the clip on the clipboard. **Paste** beside it puts it in another slot, or
-  in another Zederia. In FL Studio, **Ctrl+V** in the piano roll pastes its notes while Zederia's
-  window is open: FL itself pastes only notes it copied, so Zederia hands them over the way a
-  dropped MIDI file comes in. A copy you make in FL's piano roll, or anything copied later, gives
+  in another Zederia. In FL Studio, **Ctrl+V** in the piano roll adds its notes while Zederia's
+  window is open: FL itself pastes only notes it copied, so Zederia hands them over as Copy to DAW
+  does. A copy you make in FL's piano roll, or anything copied later, gives
   Ctrl+V back to FL. The clipboard also holds the notes as a Standard MIDI File, which FL's
   **Tools > Save MIDI clipboard to browser** takes.
 - **Copy** under Notes (Ctrl+C) copies the selected notes, or every note when none is selected; Ctrl+X
@@ -378,7 +383,8 @@ Presets from the factory (`Factory`) and your own (`Yours`).
 - **Search** takes words and `field:value` filters such as `type:bass tag:warm genre:house
   author:me rating:3 fav`.
 - **With presets selected**: ratings, tags, favourites, moving, pack export and Blend (a new
-  sound between two presets).
+  sound between two presets). Moving never replaces a preset: when the folder has one of the same
+  name, the one that moves gets a number after its name.
 - **Import pack** reads a `.zpack` file or a folder of presets into `User Presets/<pack name>`;
   sounds already in the library are skipped. **Find duplicates** selects presets that sound the
   same. **Module presets** save or load a single module (an oscillator, a filter, an envelope, an
@@ -1043,7 +1049,7 @@ What the help strip says for every control, page by page and panel by panel. Pan
 | Add marker | Adds a marker at the playhead (Ctrl+T): a numbered tag for a place in the clip. Double-click a tag to type its name. |
 | Import MIDI | Put a clip from the factory or your Clips folder, or any Standard MIDI File, into this clip slot (or drop a file on the page). |
 | Export MIDI | Save this clip as a Standard MIDI File. |
-| Copy to DAW | In FL Studio, puts the clip in this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
+| Copy to DAW | In FL Studio, adds the clip to this channel's piano roll, opening it. Elsewhere, copies it as a MIDI file to paste into a host or a folder. |
 | Drag to host | Drag from here into your host's arrangement to drop the clip as MIDI. |
 | Quantize | Snap note starts (the selected notes, or all) to a grid. |
 | Clip Loop | Repeats the clip. |

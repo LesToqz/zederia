@@ -1,6 +1,6 @@
 // Zederia's website: the tour of the pages, the client tabs, copy buttons, the preview, the latest
-// release and the repository's numbers from GitHub's API, and the count of visits. Every page works without it: the HTML
-// already holds release 1.1.3, and everything the script folds away is shown.
+// release and the repository's numbers from GitHub's API, and the count of visits. Every page works
+// without it: the HTML already holds release 1.1.4, and everything the script folds away is shown.
 (() => {
   'use strict';
   const repo = 'LesToqz/zederia';
@@ -157,11 +157,11 @@
   }
 
   // --- Counting visits and clicks on the installer, without cookies --------------------------------------
-  // supabase/migrations has the other end, which says what is kept. The key is a publishable one: it is
-  // meant to be in a page and can only call track(). While both are empty nothing is sent.
-  const stats = { url: '', key: '' };
+  // supabase/migrations has the other end, which says what is kept. The key is not a secret: Supabase's
+  // publishable keys are made to be in a page, and this one can call track() but not read the counts.
+  const stats = { url: 'https://dtscdqwddhvczleoaspc.supabase.co', key: 'sb_publishable_vgqSD0umHExLvDTfjINPJA_MeVQwuw3' };
   const track = (event) => {
-    if (!stats.url || !stats.key || location.hostname !== 'lestoqz.github.io' || navigator.webdriver) return;
+    if (location.hostname !== 'lestoqz.github.io' || navigator.webdriver) return;
     fetch(`${stats.url}/rest/v1/rpc/track`, {
       method: 'POST',
       headers: { apikey: stats.key, 'Content-Type': 'application/json' },

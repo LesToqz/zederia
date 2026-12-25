@@ -8,6 +8,7 @@
 #include "zederia/table/Wavetable.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -39,6 +40,18 @@ struct EmbeddedTable {
 enum class Polarity : std::uint8_t { Bi, Uni };
 enum class ModCurve : std::uint8_t { Linear, Exp, Log, S, Drawn };
 
+// Which route a ModRoute is, whatever its place in the list. A new route gets a number of its own
+// and its copies keep it (undo states, the A and B sides), so what the interface holds about a
+// route stays with that route when others come or go. It is no part of the sound: it is not saved,
+// and two routes are equal whatever their numbers.
+struct RouteId {
+    std::uint64_t value = next();
+    bool operator==(const RouteId&) const { return true; }
+
+private:
+    static std::uint64_t next();
+};
+
 // One modulation route. Its amount is the registry parameter mod.N.amount.
 struct ModRoute {
     std::string source;      // a modulation source id, or "ccN"
@@ -49,6 +62,7 @@ struct ModRoute {
     ModCurve curve = ModCurve::Linear;
     Shape curveShape;        // the drawn curve (ModCurve::Drawn): y from 0 to 1 over x from 0 to 1
     bool enabled = true, mute = false, solo = false;
+    RouteId id;
     bool operator==(const ModRoute&) const = default;
 };
 
@@ -208,5 +222,9 @@ private:
     std::vector<double> values_;
     std::array<std::vector<int>, kNumFxLanes> fx_;
 };
+
+// A patch read back from text has new routes throughout. The routes of `next` that `before` holds
+// unchanged at the same place are the same routes: they take the ids they have there.
+void keepRouteIds(Patch& next, const Patch& before);
 
 } // namespace zed

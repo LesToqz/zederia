@@ -339,6 +339,13 @@ TEST_CASE("formula: generating frames in the wave domain", "[formula][table]") {
     REQUIRE(applyFormula(table, request, error));
     CHECK(table.frames[2][7] == 1.0f);
     CHECK(table.frames[4][7] == 0.25f);
+    // Frames picked one by one are written (and normalized) alone.
+    table = Wavetable::silent(5);
+    request.scope = pickedFrames({0, 3});
+    request.normalize = true;
+    REQUIRE(applyFormula(table, request, error));
+    for (int f = 0; f < 5; ++f)
+        CHECK(framePeak(table.frames[static_cast<std::size_t>(f)]) == (f == 0 || f == 3 ? 1.0f : 0.0f));
 
     // rand is noise fixed for each position: the same in every frame, repeatable, seed-dependent.
     request = FormulaRequest{};

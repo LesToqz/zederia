@@ -24,6 +24,7 @@
 #include "ui/TablePage.h"
 #include "zederia/link/Link.h"
 #include "zederia/midi/MidiFile.h"
+#include "zederia/patch/PatchIO.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -665,6 +666,108 @@ TEST_CASE("editor: the MOD page's actions follow the routes, the search and the 
     CHECK(rig.processor.routes()[0].mute);
 }
 
+TEST_CASE("editor: a tick on the MOD page stays with its route when others come and go", "[editor][mod]") {
+    // Ticks were kept by place: when a route above went, each moved on to the next route, and Remove
+    // selected then removed one that was never ticked.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Mod);
+    auto& mod = dynamic_cast<zui::ModPage&>(rig.editor->page(ZederiaEditor::Mod));
+    auto& session = rig.processor.session();
+    const auto& reg = Registry::get();
+    session.addRoute("lfo1", idx("filter1.cutoff"), 0.4);
+    session.addRoute("env2", idx("osc1.position"), 0.3);
+    session.addRoute("macro1", idx("osc1.fine"), 0.2);
+    session.addRoute("macro2", idx("osc2.position"), 0.1);
+    rig.frames(2);
+    using S = std::vector<std::string>;
+    const auto sources = [&] {
+        S out;
+        for (const auto& r : rig.processor.routes())
+            out.push_back(r.source);
+        return out;
+    };
+    // The ticked routes by their source: what the bulk actions take, and what the rows' boxes show.
+    const auto ticked = [&] {
+        S out, shown;
+        const S names = sources();
+        for (const int r : mod.selectedRoutes())
+            out.push_back(names.at(static_cast<std::size_t>(r)));
+        for (std::size_t r = 0; r < names.size(); ++r)
+            for (auto* b : all<zui::Button>(mod))
+                if (b->getTitle() == "Select route " + juce::String(static_cast<int>(r) + 1) && b->toggled())
+                    shown.push_back(names[r]);
+        CHECK(shown == out);
+        return out;
+    };
+    REQUIRE(sources() == S{"lfo1", "env2", "macro1", "macro2"});
+    mod.setSelected(1, true);
+    mod.setSelected(3, true);
+    REQUIRE(ticked() == S{"env2", "macro2"});
+
+    // The first route goes, comes back with an undo and goes again: the ticks stay where they were set.
+    session.removeRoute(0);
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    session.undo();
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    session.redo();
+    rig.frames(2);
+    CHECK(ticked() == S{"env2", "macro2"});
+    // So does the route in the inspector.
+    mod.focusRoute(2);
+    session.removeRoute(1); // Macro 1, which has no tick
+    rig.frames(2);
+    CHECK(rig.ctx().focusRoute == 1);
+    CHECK(ticked() == S{"env2", "macro2"});
+    // A ticked route that goes itself takes its tick along, and comes back without one.
+    session.removeRoute(0);
+    rig.frames(2);
+    CHECK(ticked() == S{"macro2"});
+    CHECK(mod.removeButton().text() == "Remove selected");
+    session.undo();
+    rig.frames(2);
+    CHECK(sources() == S{"env2", "macro2"});
+    CHECK(ticked() == S{"macro2"});
+
+    // An effect that leaves the rack takes its routes with it.
+    const auto chorus = reg.effectIndex("chorus");
+    session.edit("Add Chorus", [&](Patch& p) { return p.insertFxSlot(0, 0, chorus); });
+    session.addRoute("lfo3", reg.fxSlotMix(0, 0), 0.2);
+    session.addRoute("lfo4", idx("osc3.position"), 0.2);
+    rig.frames(2);
+    REQUIRE(sources() == S{"env2", "macro2", "lfo3", "lfo4"});
+    mod.setSelected(3, true);
+    session.edit("Remove Chorus", [&](Patch& p) { return p.removeFxSlot(0, 0); });
+    rig.frames(2);
+    CHECK(sources() == S{"env2", "macro2", "lfo4"});
+    CHECK(ticked() == S{"macro2", "lfo4"});
+
+    // An agent sends the whole patch back as text: the routes it left alone are the same routes.
+    auto edited = loadPatch(savePatch(rig.processor.snapshot())).patch;
+    keepRouteIds(edited, rig.processor.snapshot()); // as the agent link does
+    edited.set("filter1.cutoff", 500.0);
+    REQUIRE(session.applyAgentState("agent: edit", "agent", edited, false));
+    rig.frames(2);
+    CHECK(ticked() == S{"macro2", "lfo4"});
+    // Remove selected removes the ticked routes and no other.
+    mod.removeButton().onClick();
+    rig.frames(2);
+    CHECK(sources() == S{"env2"});
+    CHECK(ticked().empty());
+    CHECK_FALSE(mod.removeButton().isEnabled());
+
+    // Another sound has other routes: no tick carries over, not even to the same route of the same preset.
+    REQUIRE(rig.processor.loadPatchJson(zedtest::readText(zedtest::dataPath("patches/bass.zpreset"))).ok());
+    rig.frames(2);
+    REQUIRE_FALSE(rig.processor.routes().empty());
+    CHECK(ticked().empty());
+    mod.setSelected(0, true);
+    REQUIRE(rig.processor.loadPatchJson(zedtest::readText(zedtest::dataPath("patches/bass.zpreset"))).ok());
+    rig.frames(2);
+    CHECK(ticked().empty());
+}
+
 TEST_CASE("editor: the workshop keeps the frame and the drawing shape in view through a stroke and its undo", "[editor][table]") {
     Rig rig;
     rig.editor->showPage(ZederiaEditor::Table);
@@ -712,6 +815,199 @@ TEST_CASE("editor: the workshop keeps the frame and the drawing shape in view th
     CHECK(buttons[7]->text() == "Arch up");
     CHECK_FALSE(buttons[3]->toggled());
 }
+
+#ifdef _WIN32
+TEST_CASE("editor: the workshop works on the frames picked with Ctrl and leaves those between them", "[editor][table]") {
+    // Frames picked with Ctrl counted as the whole run from the first to the last: Delete, Crop, Duplicate,
+    // Process and the formula took the frames between them too, which were not selected.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    auto& session = rig.processor.session();
+    auto five = std::make_shared<zed::Wavetable>();
+    for (int f = 1; f <= 5; ++f) { // each frame a level of its own, 0.1 to 0.5, to tell them apart
+        five->frames.emplace_back();
+        five->frames.back().fill(static_cast<float>(f) * 0.1f);
+    }
+    table.replaceTable(five, "Five frames");
+    rig.frames(2);
+    using V = std::vector<int>;
+    using Picked = std::set<int>;
+    const auto levels = [&] {
+        V out;
+        for (const auto& f : table.table().frames)
+            out.push_back(juce::roundToInt(f[0] * 10.0f));
+        return out;
+    };
+    const auto undo = [&] {
+        REQUIRE(session.undo());
+        rig.frames(2);
+        REQUIRE(levels() == V{1, 2, 3, 4, 5});
+    };
+    juce::Component* strip = nullptr;
+    for (auto* w : all<zui::Widget>(table))
+        if (w->getTitle() == "Frames")
+            strip = w;
+    REQUIRE(strip != nullptr);
+    // A click on one frame, then Ctrl and a click on another.
+    const auto pick = [&](int first, int second) {
+        for (const auto& [frame, mods] : {std::pair{first, 0}, std::pair{second, static_cast<int>(juce::ModifierKeys::ctrlModifier)}}) {
+            const juce::Point<float> at(static_cast<float>(frame * strip->getWidth() / static_cast<int>(table.table().size()) + 20), 20.0f);
+            strip->mouseDown(mouse(*strip, at, juce::ModifierKeys(mods | juce::ModifierKeys::leftButtonModifier)));
+            strip->mouseUp(mouse(*strip, at, juce::ModifierKeys(mods)));
+        }
+        REQUIRE(table.selection() == Picked{first, second});
+    };
+    const auto button = [&](const juce::String& text) {
+        for (auto* b : all<zui::Button>(table))
+            if (b->text() == text)
+                return b;
+        return static_cast<zui::Button*>(nullptr);
+    };
+    const auto press = [&](const juce::String& text) {
+        auto* b = button(text);
+        REQUIRE(b != nullptr);
+        b->onClick();
+        rig.frames(2);
+    };
+    REQUIRE(levels() == V{1, 2, 3, 4, 5});
+
+    pick(0, 2);
+    press("Delete");
+    CHECK(levels() == V{2, 4, 5});
+    CHECK(table.selection().size() == 1); // no other frame is left selected in their places
+    undo();
+    pick(3, 1);
+    CHECK(strip->keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)));
+    rig.frames(2);
+    CHECK(levels() == V{1, 3, 5});
+    CHECK(table.selection().size() == 1);
+    undo();
+    pick(4, 1);
+    press("Crop");
+    CHECK(levels() == V{2, 5});
+    undo();
+    // A copy follows its frame, and the same frames stay selected.
+    pick(0, 2);
+    press("Duplicate");
+    CHECK(levels() == V{1, 1, 2, 3, 3, 4, 5});
+    CHECK(table.selection() == Picked{0, 3});
+    undo();
+    // Frames next to each other are copied as one run, as before.
+    table.setFrame(1);
+    table.setFrame(2, true);
+    press("Duplicate");
+    CHECK(levels() == V{1, 2, 3, 2, 3, 4, 5});
+    CHECK(table.selection() == Picked{1, 2});
+    undo();
+
+    // Process > Flip polarity, the menu's fourth action.
+    pick(0, 2);
+    button("Process")->onClick();
+    auto* menu = juce::Component::getCurrentlyModalComponent();
+    REQUIRE(menu != nullptr);
+    for (int i = 0; i < 4; ++i)
+        menu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+    menu->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+    ztest::pumpMessages();
+    rig.frames(2);
+    CHECK(zui::str(session.history().label(session.history().current())).startsWith("Flip polarity"));
+    CHECK(levels() == V{-1, 2, -3, 4, 5});
+    undo();
+
+    // The formula, on the selection: it writes its frames at full level.
+    pick(1, 4);
+    for (auto* field : all<zui::TextField>(table))
+        if (field->getTitle() == "Formula")
+            field->setText("0.7", false);
+    press("All frames"); // to This frame
+    press("This frame"); // to Selection
+    press("Apply");
+    CHECK(levels() == V{1, 10, 3, 4, 10});
+    undo();
+}
+
+TEST_CASE("editor: Save table asks before it replaces a table of that name", "[editor][table]") {
+    // It wrote over a table of the same name without a word: the other table was gone, and every
+    // oscillator and preset that used it played the new one.
+    Rig rig;
+    rig.editor->showPage(ZederiaEditor::Table);
+    auto& table = dynamic_cast<zui::TablePage&>(rig.editor->page(ZederiaEditor::Table));
+    rig.frames(2);
+    zui::Button* save = nullptr;
+    for (auto* b : all<zui::Button>(table))
+        if (b->text() == "Save table")
+            save = b;
+    REQUIRE(save != nullptr);
+    const auto window = [] { return dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()); };
+    const auto answer = [&](int result) {
+        REQUIRE(window() != nullptr);
+        window()->exitModalState(result);
+        ztest::pumpMessages();
+        rig.frames(2);
+    };
+    const auto saveAs = [&](const juce::String& name) {
+        save->onClick();
+        REQUIRE(window() != nullptr);
+        REQUIRE(window()->getTextEditor("name") != nullptr);
+        window()->getTextEditor("name")->setText(name);
+        answer(1);
+    };
+    const juce::File file = rig.userFolder.getChildFile("Wavetables").getChildFile("Growl.wav");
+    const auto bytes = [&] {
+        juce::MemoryBlock data;
+        file.loadFileAsData(data);
+        return data;
+    };
+    const auto osc = [&](int o) {
+        const Patch p = rig.processor.snapshot();
+        return p.tables[static_cast<std::size_t>(o)] + (p.tableData[static_cast<std::size_t>(o)] ? " edited" : "");
+    };
+    const auto thin = [](zed::Wavetable& t) { return zed::thinFrames(t, 2); };
+
+    // A new name: saved at once, and the oscillator plays it by that name.
+    saveAs("Growl");
+    CHECK(window() == nullptr);
+    REQUIRE(file.existsAsFile());
+    CHECK(osc(0) == "user:Growl");
+    const auto first = bytes();
+
+    // Another oscillator's table under that name (Windows does not tell capitals apart): asked first.
+    table.setOsc(1);
+    table.apply("Thin frames", thin);
+    REQUIRE(osc(1) == " edited");
+    saveAs("growl");
+    REQUIRE(window() != nullptr);
+    CHECK(window()->getName() == "Replace table");
+    CHECK(bytes() == first);
+    answer(0); // Cancel: the file and the oscillator stay as they were
+    CHECK(window() == nullptr);
+    CHECK(bytes() == first);
+    CHECK(osc(1) == " edited");
+    saveAs("Growl");
+    REQUIRE(window() != nullptr);
+    const auto hash = [&](int o) { return rig.processor.engine().table(o)->hash(); };
+    const auto playedBefore = hash(0);
+    answer(1); // Replace
+    CHECK(window() == nullptr);
+    CHECK(bytes() != first);
+    CHECK(osc(1) == "user:Growl");
+    // Osc 1, which plays Growl by name, plays the new one at once, not first when the project opens again.
+    CHECK(osc(0) == "user:Growl");
+    CHECK(hash(0) != playedBefore);
+    CHECK(hash(0) == hash(1));
+
+    // The first oscillator's own table, edited and saved under its name again: other sounds may use it.
+    const auto second = bytes();
+    table.setOsc(0);
+    table.apply("Thin frames", [](zed::Wavetable& t) { return zed::thinFrames(t, 3); });
+    saveAs("Growl");
+    REQUIRE(window() != nullptr);
+    CHECK(bytes() == second);
+    answer(1);
+    CHECK(bytes() != second);
+}
+#endif
 
 TEST_CASE("editor: the step lane shows the stored pattern neutral, its bypass, and the step that sounds", "[editor][play]") {
     Rig rig("arp_fx.zpreset"); // its arpeggiator is on
@@ -1146,26 +1442,51 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
     {
         ztest::FakeFlStudio fl;
         REQUIRE(fl.ready());
+        juce::String told;
+        rig.ctx().notify = [&told](const juce::String& words) { told = words; };
+        const auto dropped = [&](int drops) { // waits for that many drops, and a while for one too many
+            for (int round = 0; round < 40 && fl.target.drops < drops; ++round)
+                ztest::pumpMessages();
+            for (int round = 0; round < 10; ++round)
+                ztest::pumpMessages();
+            return fl.target.drops == drops;
+        };
+        // The pattern has notes: the clip's come beside them, every time.
+        std::vector<int> pattern = {31, 33};
+        fl.pattern = pattern;
+        const auto withClip = [&] {
+            for (const auto& n : rig.processor.clip(2).notes)
+                pattern.push_back(n.key);
+            return pattern;
+        };
+        const juce::String notes = "(" + juce::String(static_cast<int>(rig.processor.clip(2).notes.size())) + " notes)";
         REQUIRE(play.copyClipForHost(message));
-        CHECK(fl.target.drops == 1);
+        CHECK(message.contains("FL Studio's piano roll"));
+        CHECK(dropped(1));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
-        CHECK(message.contains("FL Studio's piano roll"));
-        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to FL Studio's piano roll " + notes + ".");
+        CHECK(zui::midiOnClipboard() == rig.processor.exportClip(2)); // on the clipboard as well, as a host reads it
+        REQUIRE(zui::filesOnClipboard().size() == 1);
+        juce::MemoryBlock copied;
+        REQUIRE(juce::File(zui::filesOnClipboard()[0]).loadFileAsData(copied));
+        CHECK(copied.getSize() == rig.processor.exportClip(2).size());
 
         // Copy clip, then Ctrl+V in FL's piano roll: the copy is dropped there, from the message loop.
         REQUIRE(play.copyClip(message));
         CHECK(play.hostClipboardKey('V', fl.scroller));
         CHECK(fl.target.drops == 1);
-        ztest::pumpMessages();
-        CHECK(fl.target.drops == 2);
+        CHECK(dropped(2));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to FL Studio's piano roll " + notes + ".");
         // Elsewhere in FL Studio its own paste stays; in the piano roll again, pasted again.
         CHECK_FALSE(play.hostClipboardKey('V', fl.playlist));
         CHECK(play.hostClipboardKey('V', fl.roll));
-        ztest::pumpMessages();
-        CHECK(fl.target.drops == 3);
+        CHECK(dropped(3));
+        CHECK(fl.pattern == withClip());
         // Notes copied in FL's piano roll: Ctrl+V pastes those, FL's own.
         CHECK_FALSE(play.hostClipboardKey('C', fl.roll));
         CHECK_FALSE(play.hostClipboardKey('V', fl.roll));
@@ -1188,22 +1509,24 @@ TEST_CASE("editor: full screen sets the clip's tempo and length, plays with Alt,
         CHECK(message.contains("this channel's piano roll"));
         CHECK(ztest::FakeFlStudio::postedF7(fl.pluginForm) == 1);
         CHECK(fl.target.drops == 3); // not yet: FL shows the piano roll first
-        for (int round = 0; round < 40 && fl.target.drops == 3; ++round)
-            ztest::pumpMessages();
-        for (int round = 0; round < 20; ++round) // long enough for any second drop to come
-            ztest::pumpMessages();
-        CHECK(fl.target.drops == 4);
+        CHECK(dropped(4));
         REQUIRE(fl.target.files.size() == 1);
         CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
+        CHECK(fl.pattern == withClip());
+        CHECK(told == "Added clip 3 to this channel's piano roll " + notes + ".");
         // Copy clip and Ctrl+V in FL's piano roll, FL's loop running in the drop: one drop.
         REQUIRE(play.copyClip(message));
         CHECK(play.hostClipboardKey('V', fl.roll));
-        for (int round = 0; round < 40 && fl.target.drops == 4; ++round)
-            ztest::pumpMessages();
-        for (int round = 0; round < 20; ++round)
-            ztest::pumpMessages();
-        CHECK(fl.target.drops == 5);
+        CHECK(dropped(5));
+        CHECK(fl.pattern == withClip());
         fl.target.loopInDrop = 0;
+        // An import window Zederia does not know stays open, and the help line says what to do in it.
+        fl.importLooks = ztest::FakeFlStudio::Looks::Taller;
+        fl.personAfter = 700;
+        CHECK(play.hostClipboardKey('V', fl.roll));
+        CHECK(dropped(6));
+        CHECK(told.contains("Blend with existing data"));
+        CHECK(fl.pattern == withClip());
         rig.editor->removeFromDesktop();
     }
 #endif
@@ -2579,7 +2902,7 @@ TEST_CASE("editor: inside FL Studio, Ctrl+V in its piano roll pastes the clip Co
     CHECK(fl.target.files[0].endsWithIgnoreCase("Steps.mid"));
     juce::MemoryBlock dropped;
     REQUIRE(juce::File(fl.target.files[0]).loadFileAsData(dropped));
-    const auto clipFile = rig.processor.exportClip(0);
+    const auto clipFile = midi::withEmptyTrack(rig.processor.exportClip(0)); // so that FL asks, and adds the notes
     CHECK(dropped.getSize() == clipFile.size());
     CHECK(std::memcmp(dropped.getData(), clipFile.data(), clipFile.size()) == 0);
 }

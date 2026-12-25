@@ -99,6 +99,51 @@ TEST_CASE("toolkit: frame strip operations", "[toolkit][frames]") {
     CHECK_FALSE(insertFrame(full, 0, sineFrame(1)));
 }
 
+TEST_CASE("toolkit: frames picked one by one are worked on without those between them", "[toolkit][frames]") {
+    using V = std::vector<int>;
+    Wavetable t = ladder(6);
+    CHECK(selectedFrames(t, allFrames()) == V{0, 1, 2, 3, 4, 5});
+    CHECK(selectedFrames(t, {4, 99}) == V{4, 5});
+    CHECK(selectedFrames(t, pickedFrames({4, 1, 4, -1, 6})) == V{1, 4}); // in the table's order, each once
+    // Nothing picked is no frame, not all of them.
+    CHECK(selectedFrames(t, pickedFrames({})).empty());
+    CHECK_FALSE(deleteFrames(t, pickedFrames({})));
+    CHECK_FALSE(cropFrames(t, pickedFrames({9})));
+    CHECK(ids(t) == V{1, 2, 3, 4, 5, 6});
+
+    REQUIRE(deleteFrames(t, pickedFrames({0, 2, 5})));
+    CHECK(ids(t) == V{2, 4, 5});
+    CHECK_FALSE(deleteFrames(t, pickedFrames({0, 1, 2}))); // at least one frame stays
+    t = ladder(5);
+    REQUIRE(cropFrames(t, pickedFrames({3, 0})));
+    CHECK(ids(t) == V{1, 4});
+    // The copies of frames next to each other stay together, after the last of them.
+    t = ladder(6);
+    REQUIRE(duplicateFrames(t, pickedFrames({0, 2, 3, 5})));
+    CHECK(ids(t) == V{1, 1, 2, 3, 4, 3, 4, 5, 6, 6});
+    Wavetable nearlyFull = Wavetable::silent(kMaxFrames - 1);
+    CHECK_FALSE(duplicateFrames(nearlyFull, pickedFrames({0, 2})));
+    CHECK(nearlyFull.size() == kMaxFrames - 1);
+    CHECK(duplicateFrames(nearlyFull, pickedFrames({2})));
+
+    // The shared peak is that of the frames picked: a louder one between them does not count.
+    Wavetable levels;
+    levels.frames = {sineFrame(1, 0, 0.5), sineFrame(2, 0, 0.8), sineFrame(3, 0, 0.25)};
+    const Frame between = levels.frames[1];
+    processFrames(levels, pickedFrames({0, 2}), ProcessOp::NormalizeShared);
+    CHECK(framePeak(levels.frames[0]) == Approx(1.0f).epsilon(1e-5));
+    CHECK(framePeak(levels.frames[2]) == Approx(0.5f).epsilon(1e-5));
+    CHECK(levels.frames[1] == between);
+
+    const Wavetable table = ladder(4);
+    const auto files = exportSingleCycles(table, pickedFrames({0, 3}));
+    REQUIRE(files.size() == 2);
+    WavData wav;
+    std::string error;
+    REQUIRE(decodeWav(files[1], wav, error));
+    CHECK(wav.channels[0][100] == table.frames[3][100]);
+}
+
 TEST_CASE("toolkit: drawing tools", "[toolkit][draw]") {
     Frame f{};
     drawSegment(f, 0.0, 0.5, DrawShape::Flat, 0.5f, 0.0f);

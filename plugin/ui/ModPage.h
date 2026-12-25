@@ -46,6 +46,8 @@ private:
     void rebuild();
     void layoutRows();
     void updateActions();
+    bool ticked(int route) const;
+    void showTicks();
     bool allShownSelected() const;
     void showDestinationMenu(juce::Component& target, const std::function<void(int)>& pick);
 
@@ -57,9 +59,10 @@ private:
     juce::Component list_;
     std::vector<std::unique_ptr<RouteRow>> rows_;
     std::vector<int> shown_;
-    std::set<int> selected_;
+    std::set<std::uint64_t> ticked_; // the checked routes by their ids: a route's place changes when others go
     Sort order_ = Sort::Number;
     int focus_ = -1;
+    std::uint64_t focusId_ = 0;
     juce::String signature_;
     std::unique_ptr<CurveEditor> curve_;
     Caption detailTitle_{"", kTextSmall + 0.5f, false}, detailText_{"", kTextSmall, true};

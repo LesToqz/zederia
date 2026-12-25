@@ -12,13 +12,6 @@ namespace {
 
 constexpr int kTop = kMaxHarmonics - 1; // the highest harmonic the operations touch; 1024 is cosine-only
 
-// Clamps a selection to the table. Returns false when it selects nothing.
-bool resolve(const Wavetable& table, FrameSelection s, int& first, int& last) {
-    first = std::max(s.first, 0);
-    last = s.last < 0 ? table.size() - 1 : std::min(s.last, table.size() - 1);
-    return first <= last;
-}
-
 int cycleIndex(double position) { return std::clamp(static_cast<int>(std::lround(position * kFrameSize)), 0, kFrameSize); }
 
 double wrapPhase(double radians) { return radians - 2.0 * kPi * std::floor((radians + kPi) / (2.0 * kPi)); }
@@ -63,20 +56,49 @@ bool insertFrame(Wavetable& table, int at, const Frame& frame) {
     return true;
 }
 
-bool duplicateFrames(Wavetable& table, FrameSelection selection) {
-    int first = 0, last = 0;
-    if (!resolve(table, selection, first, last) || table.size() + (last - first + 1) > kMaxFrames)
+std::vector<int> selectedFrames(const Wavetable& table, const FrameSelection& selection) {
+    std::vector<int> out;
+    if (selection.picked.empty()) {
+        const int last = selection.last < 0 ? table.size() - 1 : std::min(selection.last, table.size() - 1);
+        for (int f = std::max(selection.first, 0); f <= last; ++f)
+            out.push_back(f);
+        return out;
+    }
+    for (const int f : selection.picked)
+        if (f >= 0 && f < table.size())
+            out.push_back(f);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+bool duplicateFrames(Wavetable& table, const FrameSelection& selection) {
+    const std::vector<int> frames = selectedFrames(table, selection);
+    if (frames.empty() || table.size() + static_cast<int>(frames.size()) > kMaxFrames)
         return false;
-    const std::vector<Frame> copy(table.frames.begin() + first, table.frames.begin() + last + 1);
-    table.frames.insert(table.frames.begin() + last + 1, copy.begin(), copy.end());
+    // Frames next to each other are copied as one run, to the place after its last frame. The last
+    // run first, so the places of those before it still hold.
+    for (std::size_t end = frames.size(); end > 0;) {
+        std::size_t begin = end - 1;
+        while (begin > 0 && frames[begin - 1] == frames[begin] - 1)
+            --begin;
+        const std::vector<Frame> copy(table.frames.begin() + frames[begin], table.frames.begin() + frames[end - 1] + 1);
+        table.frames.insert(table.frames.begin() + frames[end - 1] + 1, copy.begin(), copy.end());
+        end = begin;
+    }
     return true;
 }
 
-bool deleteFrames(Wavetable& table, FrameSelection selection) {
-    int first = 0, last = 0;
-    if (!resolve(table, selection, first, last) || last - first + 1 >= table.size())
+bool deleteFrames(Wavetable& table, const FrameSelection& selection) {
+    const std::vector<int> frames = selectedFrames(table, selection);
+    if (frames.empty() || static_cast<int>(frames.size()) >= table.size())
         return false;
-    table.frames.erase(table.frames.begin() + first, table.frames.begin() + last + 1);
+    std::vector<Frame> kept;
+    kept.reserve(table.frames.size() - frames.size());
+    for (int f = 0; f < table.size(); ++f)
+        if (!std::binary_search(frames.begin(), frames.end(), f))
+            kept.push_back(table.frames[static_cast<std::size_t>(f)]);
+    table.frames = std::move(kept);
     return true;
 }
 
@@ -99,11 +121,15 @@ bool thinFrames(Wavetable& table, int keepEvery) {
     return true;
 }
 
-bool cropFrames(Wavetable& table, FrameSelection selection) {
-    int first = 0, last = 0;
-    if (!resolve(table, selection, first, last))
+bool cropFrames(Wavetable& table, const FrameSelection& selection) {
+    const std::vector<int> frames = selectedFrames(table, selection);
+    if (frames.empty())
         return false;
-    table.frames = std::vector<Frame>(table.frames.begin() + first, table.frames.begin() + last + 1);
+    std::vector<Frame> kept;
+    kept.reserve(frames.size());
+    for (const int f : frames)
+        kept.push_back(table.frames[static_cast<std::size_t>(f)]);
+    table.frames = std::move(kept);
     return true;
 }
 
@@ -264,16 +290,14 @@ bool harmonicOpFromName(std::string_view name, HarmonicOp& out) {
 
 // --- Process -----------------------------------------------------------------------------------
 
-void processFrames(Wavetable& table, FrameSelection selection, ProcessOp op, int n) {
-    int first = 0, last = 0;
-    if (!resolve(table, selection, first, last))
-        return;
+void processFrames(Wavetable& table, const FrameSelection& selection, ProcessOp op, int n) {
+    const std::vector<int> frames = selectedFrames(table, selection);
     float shared = 0.0f;
     if (op == ProcessOp::NormalizeShared)
-        for (int f = first; f <= last; ++f)
+        for (const int f : frames)
             shared = std::max(shared, framePeak(table.frames[static_cast<std::size_t>(f)]));
 
-    for (int f = first; f <= last; ++f) {
+    for (const int f : frames) {
         Frame& frame = table.frames[static_cast<std::size_t>(f)];
         switch (op) {
         case ProcessOp::NormalizeEach:
@@ -588,13 +612,10 @@ int trimSilentFrames(Wavetable& table, double thresholdDb) {
     return removed;
 }
 
-std::vector<std::vector<std::uint8_t>> exportSingleCycles(const Wavetable& table, FrameSelection selection,
+std::vector<std::vector<std::uint8_t>> exportSingleCycles(const Wavetable& table, const FrameSelection& selection,
                                                           TableSampleFormat format) {
     std::vector<std::vector<std::uint8_t>> files;
-    int first = 0, last = 0;
-    if (!resolve(table, selection, first, last))
-        return files;
-    for (int f = first; f <= last; ++f) {
+    for (const int f : selectedFrames(table, selection)) {
         WavData wav;
         wav.sampleRate = 48000.0;
         wav.channels.emplace_back(table.frames[static_cast<std::size_t>(f)].begin(),

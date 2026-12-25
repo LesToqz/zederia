@@ -99,7 +99,12 @@ private:
     void selectedRowsChanged(int lastRow) override;
     void returnKeyPressed(int row) override { loadRow(row); }
 
-    void filter();
+    // The files of the selected presets. Rows change with the order, the search and a rescan, so the
+    // selection is found again by these: rescan and filter select the presets given, where the list has them.
+    std::set<juce::String> selectedFiles() const;
+    void rescan(const std::set<juce::String>& selected);
+    void filter() { filter(selectedFiles()); }
+    void filter(const std::set<juce::String>& selected);
     void setScope(juce::String folder, juce::String facet);
     void rebuildFacets();
     void refreshDetail();
